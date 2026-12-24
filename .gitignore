@@ -6,3 +6,6 @@ dist
 .env.local
 supabase/.temp
 *.zip
+supabase/functions/.env
+e2e/certs
+e2e/out

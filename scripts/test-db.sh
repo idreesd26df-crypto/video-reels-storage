@@ -11,6 +11,7 @@ run "$BIN/pg_ctl -D $DIR/data -o '-p 55433 -k $DIR' -l $DIR/log start >/dev/null
 trap 'run "$BIN/pg_ctl -D $DIR/data stop >/dev/null"; rm -rf "$DIR"' EXIT
 sleep 2
 cp "$ROOT"/supabase/tests/*.sql "$ROOT"/supabase/migrations/*.sql "$DIR"/ && chmod 644 "$DIR"/*.sql
-run "psql -h $DIR -p 55433 -q -v ON_ERROR_STOP=1 -f $DIR/auth_stub.sql -f $DIR/$(basename "$ROOT"/supabase/migrations/*_core.sql)"
+MIGS=""; for m in "$ROOT"/supabase/migrations/*.sql; do MIGS="$MIGS -f $DIR/$(basename "$m")"; done
+run "psql -h $DIR -p 55433 -q -v ON_ERROR_STOP=1 -f $DIR/auth_stub.sql $MIGS"
 echo "MIGRATION OK"
 run "psql -h $DIR -p 55433 -q -f $DIR/rls_test.sql" 2>&1

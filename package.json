@@ -1,14 +1,19 @@
 {
   "name": "video-library",
   "private": true,
-  "version": "0.1.0",
-  "workspaces": ["packages/*", "apps/*"],
+  "version": "0.2.0",
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "workers/*"
+  ],
   "scripts": {
-    "test": "npm run test -w packages/core",
+    "test": "npm run test -w packages/core && npm run test -w apps/extension && npm run test -w apps/web && npm run test -w workers/cron",
     "test:db": "node scripts/integration-test.mjs",
     "build": "npm run build -w apps/extension && npm run build -w apps/web"
   },
   "devDependencies": {
+    "playwright-core": "^1.49.1",
     "supabase": "3.8.0"
   }
 }

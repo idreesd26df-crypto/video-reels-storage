@@ -1,11 +1,25 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { forgetWebConfig, loadWebConfig, saveWebConfig, sb } from './client';
-import { applyFilters, bestStats, emptyFilters, formatCount, tagKey, type Filters, type VideoRow } from './model';
-
-interface Library { id: string; name: string; role: 'owner' | 'editor' | 'viewer' }
+import { Bell, CalendarDays, Clapperboard, KanbanSquare, LogOut, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus } from 'lucide-react';
+import { forgetWebConfig, loadWebConfig, saveWebConfig, sb } from './lib/client';
+import { go, useRoute } from './lib/router';
+import { SessionProvider, useSession } from './lib/session';
+import { Field, Logo, Notice, Spinner, ToastProvider, useToast, Avatar } from './ui/kit';
+import { LibraryPage } from './pages/Library';
+import { AccountsPage } from './pages/Accounts';
+import { AlertsPage } from './pages/Alerts';
+import { PipelinePage } from './pages/Pipeline';
+import { CalendarPage } from './pages/Calendar';
+import { ProductsPage } from './pages/Products';
+import { MembersPage } from './pages/Members';
+import { SettingsPage } from './pages/Settings';
+import { useUnreadAlerts } from './pages/Alerts';
 
 export function App() {
+  return <ToastProvider><Root /></ToastProvider>;
+}
+
+function Root() {
   const [connected, setConnected] = useState(!!loadWebConfig());
   const [session, setSession] = useState<Session | null | undefined>(undefined);
 
@@ -17,203 +31,169 @@ export function App() {
   }, [connected]);
 
   if (!connected) return <Connect onDone={() => setConnected(true)} />;
-  if (session === undefined) return <main className="center">Loading…</main>;
+  if (session === undefined) return <div className="auth-wrap"><Spinner /></div>;
   if (!session) return <Auth />;
-  return <Home userId={session.user.id} email={session.user.email ?? ''} />;
+  return (
+    <SessionProvider userId={session.user.id} email={session.user.email ?? ''}>
+      <Shell />
+    </SessionProvider>
+  );
+}
+
+function AuthCard({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
+  return (
+    <div className="auth-wrap">
+      <div className="auth-card card">
+        <div className="row"><Logo /><strong>Video Library</strong></div>
+        <div className="stack-sm"><h1>{title}</h1>{sub && <p className="muted">{sub}</p>}</div>
+        {children}
+      </div>
+    </div>
+  );
 }
 
 function Connect({ onDone }: { onDone: () => void }) {
   const [url, setUrl] = useState(''); const [key, setKey] = useState(''); const [error, setError] = useState('');
   return (
-    <main className="narrow">
-      <h1>Connect your library</h1>
-      <p className="muted">Use the project URL and public key from your Supabase project (Settings, API). They are stored only in this browser.</p>
-      <form onSubmit={(e) => { e.preventDefault(); const err = saveWebConfig({ supabaseUrl: url, anonKey: key }); if (err) setError(err); else onDone(); }}>
-        <label>Project URL<input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://abcd1234.supabase.co" required /></label>
-        <label>Public (anon) key<input value={key} onChange={(e) => setKey(e.target.value)} required /></label>
-        {error && <p role="alert" className="error">{error}</p>}
-        <button type="submit">Connect</button>
+    <AuthCard title="Connect your library" sub="Paste the Project URL and anon public key from your Supabase project (Project Settings, API). They stay in this browser.">
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); const err = saveWebConfig({ supabaseUrl: url, anonKey: key }); if (err) setError(err); else onDone(); }}>
+        <Field label="Project URL"><input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://abcd1234.supabase.co" required /></Field>
+        <Field label="Public (anon) key"><input className="input" value={key} onChange={(e) => setKey(e.target.value)} required /></Field>
+        {error && <Notice>{error}</Notice>}
+        <button className="btn btn-primary btn-lg" type="submit">Connect</button>
       </form>
-    </main>
+    </AuthCard>
   );
 }
 
 function Auth() {
   const [mode, setMode] = useState<'in' | 'up'>('in');
   const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [name, setName] = useState('');
-  const [msg, setMsg] = useState(''); const [error, setError] = useState('');
+  const [msg, setMsg] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  const inviting = location.hash.startsWith('#/invite/');
   return (
-    <main className="narrow">
-      <h1>{mode === 'in' ? 'Sign in' : 'Create account'}</h1>
-      <form onSubmit={async (e) => {
-        e.preventDefault(); setError(''); setMsg('');
+    <AuthCard title={mode === 'in' ? 'Welcome back' : 'Create your account'} sub={inviting ? 'Sign in or create an account to join the shared library.' : 'Save and share competitor videos with your team.'}>
+      <form className="stack" onSubmit={async (e) => {
+        e.preventDefault(); setError(''); setMsg(''); setBusy(true);
         if (mode === 'in') {
           const { error } = await sb().auth.signInWithPassword({ email: email.trim(), password });
           if (error) setError(error.message);
         } else {
           const { data, error } = await sb().auth.signUp({ email: email.trim(), password, options: { data: { display_name: name.trim() } } });
-          if (error) setError(error.message); else if (!data.session) setMsg('Check your email to confirm, then sign in.');
+          if (error) setError(error.message); else if (!data.session) setMsg('Check your email to confirm your account, then sign in.');
         }
+        setBusy(false);
       }}>
-        {mode === 'up' && <label>Your name<input value={name} onChange={(e) => setName(e.target.value)} required maxLength={60} /></label>}
-        <label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" /></label>
-        <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8}
-          autoComplete={mode === 'in' ? 'current-password' : 'new-password'} /></label>
-        {error && <p role="alert" className="error">{error}</p>}
-        {msg && <p role="status">{msg}</p>}
-        <button type="submit">{mode === 'in' ? 'Sign in' : 'Create account'}</button>
+        {mode === 'up' && <Field label="Your name"><input className="input" value={name} onChange={(e) => setName(e.target.value)} required maxLength={60} autoComplete="name" /></Field>}
+        <Field label="Email"><input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" /></Field>
+        <Field label="Password" hint={mode === 'up' ? 'At least 8 characters' : undefined}>
+          <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} autoComplete={mode === 'in' ? 'current-password' : 'new-password'} />
+        </Field>
+        {error && <Notice>{error}</Notice>}
+        {msg && <Notice kind="success">{msg}</Notice>}
+        <button className="btn btn-primary btn-lg" type="submit" disabled={busy}>{busy ? <span className="spinner" /> : mode === 'in' ? 'Sign in' : 'Create account'}</button>
       </form>
-      <button className="link" onClick={() => setMode(mode === 'in' ? 'up' : 'in')}>
-        {mode === 'in' ? 'New here? Create an account' : 'Have an account? Sign in'}
-      </button>
-      <button className="link" onClick={() => { forgetWebConfig(); location.reload(); }}>Use a different project</button>
-    </main>
+      <div className="row-between small">
+        <button className="link-btn" onClick={() => setMode(mode === 'in' ? 'up' : 'in')}>{mode === 'in' ? 'New here? Create an account' : 'Have an account? Sign in'}</button>
+        <button className="link-btn faint" onClick={() => { forgetWebConfig(); location.reload(); }}>Change project</button>
+      </div>
+    </AuthCard>
   );
 }
 
-function Home({ userId, email }: { userId: string; email: string }) {
-  const [libs, setLibs] = useState<Library[] | null>(null);
-  const [current, setCurrent] = useState<string>(() => localStorage.getItem('vl-web-library') ?? '');
-  const [newName, setNewName] = useState('');
-  const [error, setError] = useState('');
+const NAV = [
+  { path: 'library', label: 'Library', icon: Clapperboard },
+  { path: 'accounts', label: 'Competitors', icon: Radar },
+  { path: 'alerts', label: 'Alerts', icon: Bell },
+  { path: 'pipeline', label: 'Pipeline', icon: KanbanSquare },
+  { path: 'calendar', label: 'Calendar', icon: CalendarDays },
+  { path: 'products', label: 'Products', icon: ShoppingBag },
+  { path: 'members', label: 'Members', icon: Users },
+  { path: 'settings', label: 'Settings', icon: SettingsIcon },
+];
 
-  const loadLibs = async () => {
-    const { data, error } = await sb().from('library_members').select('role, libraries(id, name)').eq('user_id', userId);
-    if (error) return setError(error.message);
-    const list = (data ?? []).flatMap((r: any) => (r.libraries ? [{ id: r.libraries.id, name: r.libraries.name, role: r.role }] : []));
-    setLibs(list);
-    if (!list.some((l) => l.id === current) && list[0]) setCurrent(list[0].id);
-  };
-  useEffect(() => { void loadLibs(); }, []);
-  useEffect(() => { if (current) localStorage.setItem('vl-web-library', current); }, [current]);
+function Shell() {
+  const { libraries, library, setLibraryId, displayName, email, reloadLibraries, userId } = useSession();
+  const route = useRoute();
+  const toast = useToast();
+  const page = route[0] ?? 'library';
+  const unread = useUnreadAlerts(library?.id ?? null, userId);
+
+  // Accept an invite link
+  useEffect(() => {
+    if (route[0] !== 'invite' || !route[1]) return;
+    (async () => {
+      const { data, error } = await sb().rpc('accept_invite', { invite_code: route[1] });
+      if (error) toast(error.message.includes('invite not valid') ? 'This invite link has expired or was already used.' : error.message, 'error');
+      else { await reloadLibraries(); setLibraryId(data as string); toast('You joined the library.'); }
+      go('library');
+    })();
+  }, [route[0], route[1]]);
+
+  if (libraries === null) return <div className="auth-wrap"><Spinner /></div>;
+  if (libraries.length === 0 && page !== 'settings') return <FirstLibrary />;
 
   return (
-    <div className="app">
-      <header className="top">
-        <strong>Video Library</strong>
-        {libs && libs.length > 0 && (
-          <label className="inline">Library
-            <select value={current} onChange={(e) => setCurrent(e.target.value)}>
-              {libs.map((l) => <option key={l.id} value={l.id}>{l.name}{l.role === 'viewer' ? ' (view only)' : ''}</option>)}
-            </select>
-          </label>
+    <div className="shell">
+      <nav className="sidebar" aria-label="Main">
+        <div className="row brand"><Logo /><strong>Video Library</strong></div>
+        <label className="field">
+          <span className="label">Library</span>
+          <select className="select" value={library?.id ?? ''} onChange={(e) => { if (e.target.value === '__new') go('settings/new'); else setLibraryId(e.target.value); }}>
+            {libraries.map((l) => <option key={l.id} value={l.id}>{l.name}{l.role === 'viewer' ? ' · view only' : ''}</option>)}
+            <option value="__new">+ New library</option>
+          </select>
+        </label>
+        <ul className="nav">
+          {NAV.map(({ path, label, icon: Icon }) => (
+            <li key={path}>
+              <a href={`#/${path}`} className={page === path ? 'active' : ''} aria-current={page === path ? 'page' : undefined}>
+                <Icon aria-hidden /> <span className="grow">{label}</span>
+                {path === 'alerts' && unread > 0 && <span className="count" aria-label={`${unread} unread`}>{unread}</span>}
+              </a>
+            </li>
+          ))}
+        </ul>
+        <div className="sidebar-foot">
+          <Avatar name={displayName} />
+          <div className="grow"><div className="ellipsis small" style={{ fontWeight: 600 }}>{displayName}</div><div className="ellipsis faint small">{email}</div></div>
+          <button className="btn btn-ghost btn-icon" onClick={() => sb().auth.signOut()} aria-label="Sign out" title="Sign out"><LogOut /></button>
+        </div>
+      </nav>
+      <main className="content" id="main">
+        {page === 'settings' && route[1] === 'new' ? <SettingsPage creating /> : !library ? <Spinner /> : (
+          page === 'library' || page === 'video' ? <LibraryPage key={library.id} openVideo={page === 'video' ? route[1] : undefined} /> :
+          page === 'accounts' ? <AccountsPage key={library.id} /> :
+          page === 'alerts' ? <AlertsPage key={library.id} /> :
+          page === 'pipeline' ? <PipelinePage key={library.id} /> :
+          page === 'calendar' ? <CalendarPage key={library.id} /> :
+          page === 'products' ? <ProductsPage key={library.id} /> :
+          page === 'members' ? <MembersPage key={library.id} /> :
+          page === 'settings' ? <SettingsPage key={library.id} creating={route[1] === 'new'} /> :
+          <LibraryPage key={library.id} />
         )}
-        <span className="muted">{email}</span>
-        <button className="link" onClick={() => sb().auth.signOut()}>Sign out</button>
-      </header>
-      {error && <p role="alert" className="error">{error}</p>}
-      {libs?.length === 0 && (
-        <main className="narrow">
-          <h1>Create your first library</h1>
-          <form onSubmit={async (e) => {
-            e.preventDefault();
-            const id = crypto.randomUUID();
-            const { error } = await sb().from('libraries').insert({ id, name: newName.trim(), owner_id: userId });
-            if (error) return setError(error.message);
-            setCurrent(id); void loadLibs();
-          }}>
-            <label>Library name<input value={newName} onChange={(e) => setNewName(e.target.value)} required maxLength={80} /></label>
-            <button type="submit">Create</button>
-          </form>
-        </main>
-      )}
-      {current && <LibraryView key={current} libraryId={current} />}
+      </main>
     </div>
   );
 }
 
-const SELECT = 'id, platform, platform_id, format, url, title, caption, notes, thumbnail_url, published_at, created_at, folder_id, ' +
-  'accounts(handle, display_name), profiles(display_name), video_stats(views, likes, comments, taken_at), video_tags(added_by, tags(kind, name))';
-
-function LibraryView({ libraryId }: { libraryId: string }) {
-  const [rows, setRows] = useState<VideoRow[] | null>(null);
-  const [folders, setFolders] = useState<{ id: string; name: string }[]>([]);
-  const [filters, setFilters] = useState<Filters>(emptyFilters);
-  const [error, setError] = useState('');
-
-  const load = async () => {
-    const [v, f] = await Promise.all([
-      sb().from('videos').select(SELECT).eq('library_id', libraryId).order('created_at', { ascending: false }).limit(1000),
-      sb().from('folders').select('id, name').eq('library_id', libraryId).order('name'),
-    ]);
-    if (v.error) return setError(v.error.message);
-    setRows((v.data ?? []) as unknown as VideoRow[]);
-    setFolders(f.data ?? []);
-  };
-
-  useEffect(() => {
-    void load();
-    // Refresh when anyone in the library saves or changes a video.
-    const ch = sb().channel(`lib-${libraryId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'videos', filter: `library_id=eq.${libraryId}` }, () => void load())
-      .subscribe();
-    return () => { void sb().removeChannel(ch); };
-  }, [libraryId]);
-
-  const tags = useMemo(() => {
-    const m = new Map<string, { kind: string; name: string }>();
-    rows?.forEach((r) => r.video_tags.forEach((t) => t.tags && m.set(tagKey(t.tags), t.tags)));
-    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }, [rows]);
-
-  const shown = useMemo(() => (rows ? applyFilters(rows, filters) : []), [rows, filters]);
-  const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setFilters({ ...filters, [k]: v });
-
+function FirstLibrary() {
+  const { userId, reloadLibraries, setLibraryId } = useSession();
+  const [name, setName] = useState(''); const [error, setError] = useState('');
   return (
-    <main>
-      <section className="filters" aria-label="Filters">
-        <input type="search" placeholder="Search captions, creators, tags" value={filters.search} onChange={(e) => set('search', e.target.value)} aria-label="Search" />
-        <select value={filters.platform} onChange={(e) => set('platform', e.target.value as Filters['platform'])} aria-label="Platform">
-          <option value="">All platforms</option><option value="youtube">YouTube</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option>
-        </select>
-        <select value={filters.format} onChange={(e) => set('format', e.target.value as Filters['format'])} aria-label="Format">
-          <option value="">Short and long</option><option value="short">Short</option><option value="long">Long</option>
-        </select>
-        <select value={filters.tag} onChange={(e) => set('tag', e.target.value)} aria-label="Tag">
-          <option value="">All tags</option>
-          {tags.map(([k, t]) => <option key={k} value={k}>{t.kind}: {t.name}</option>)}
-        </select>
-        {folders.length > 0 && (
-          <select value={filters.folder} onChange={(e) => set('folder', e.target.value)} aria-label="Folder">
-            <option value="">All folders</option>{folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-          </select>
-        )}
-        <select value={filters.sort} onChange={(e) => set('sort', e.target.value as Filters['sort'])} aria-label="Sort">
-          <option value="newest">Newest saves</option><option value="views">Most views</option><option value="likes">Most likes</option>
-        </select>
-      </section>
-      {error && <p role="alert" className="error">{error}</p>}
-      {rows === null ? <p>Loading…</p> : shown.length === 0 ? (
-        <p className="muted">{rows.length === 0 ? 'No saves yet. Use the extension\'s Save button on a video.' : 'Nothing matches these filters.'}</p>
-      ) : (
-        <>
-          <p className="muted">{shown.length} of {rows.length} videos</p>
-          <ul className="grid">{shown.map((v) => <VideoCard key={v.id} v={v} />)}</ul>
-        </>
-      )}
-    </main>
-  );
-}
-
-function VideoCard({ v }: { v: VideoRow }) {
-  const s = bestStats(v);
-  const who = v.accounts?.display_name ?? (v.accounts?.handle ? `@${v.accounts.handle}` : null);
-  return (
-    <li className="card">
-      <a href={v.url} target="_blank" rel="noreferrer noopener" className="thumb" aria-label={`Open on ${v.platform}`}>
-        {v.thumbnail_url ? <img src={v.thumbnail_url} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span>{v.platform}</span>}
-        <span className="badge">{v.platform}{v.format === 'short' ? ' · short' : ''}</span>
-      </a>
-      <div className="body">
-        <p className="title">{v.title ?? v.caption ?? v.platform_id}</p>
-        {who && <p className="muted">{who}</p>}
-        <p className="stats">{formatCount(s.views)} views · {formatCount(s.likes)} likes</p>
-        {v.video_tags.length > 0 && (
-          <p className="tags">{v.video_tags.map((t) => t.tags && <span key={tagKey(t.tags)} className={t.added_by === 'ai' ? 'tag ai' : 'tag'}>{t.tags.name}</span>)}</p>
-        )}
-        {v.notes && <p className="notes">{v.notes}</p>}
-        <p className="muted small">Saved {new Date(v.created_at).toLocaleDateString()}{v.profiles ? ` by ${v.profiles.display_name}` : ''}</p>
-      </div>
-    </li>
+    <AuthCard title="Create your first library" sub="A library is a shared swipe file. You can invite friends to it next.">
+      <form className="stack" onSubmit={async (e) => {
+        e.preventDefault();
+        const id = crypto.randomUUID();
+        const { error } = await sb().from('libraries').insert({ id, name: name.trim(), owner_id: userId });
+        if (error) return setError(error.message);
+        await reloadLibraries(); setLibraryId(id); go('library');
+      }}>
+        <Field label="Library name"><input className="input" value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} placeholder="e.g. Kitchen gadgets swipe file" /></Field>
+        {error && <Notice>{error}</Notice>}
+        <button className="btn btn-primary btn-lg" type="submit"><Plus /> Create library</button>
+      </form>
+      <button className="link-btn small faint" onClick={() => sb().auth.signOut()}>Sign out</button>
+    </AuthCard>
   );
 }

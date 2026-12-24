@@ -1,9 +1,13 @@
-import { SavePayloadSchema, type SavePayload } from '@vl/core';
+import { DEFAULT_AI_SETTINGS, SavePayloadSchema, type AiSettings, type Breakdown, type ProfileSnapshot, type SavePayload } from '@vl/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadConfig, saveConfig, validateConfig, type Config } from './config';
 import { counts, enqueue, flush, PermanentError, type QueueDB } from './queue';
 import type { KV } from './storage';
-import type { Folder, Library, Msg, SaveOutcome, SaveRequest, State, Tag } from './messages';
+import type { AlertItem, Folder, Library, Msg, SaveOutcome, SaveRequest, State, Tag } from './messages';
+
+const AI_KEY = 'vl-ai';
+const SNAP_KEY = 'vl-snapshots';
+const SNAP_EVERY_MS = 6 * 3600 * 1000;
 
 export type ClientFactory = (config: Config, kv: KV) => SupabaseClient;
 
@@ -113,7 +117,13 @@ export class Service {
     const r = await this.flush();
     const sent = r.sent.find((s) => s.client_id === parsed.data.client_id);
     const libraryName = lib?.name ?? 'your library';
-    if (sent) return { ok: true, status: 'saved', libraryName, videoId: sent.video_id };
+    if (sent) {
+      if (req.transcript?.trim()) {
+        // Best effort: a missing transcript only means the AI breakdown uses the caption instead.
+        (await this.sb()).rpc('save_video_transcript', { v: sent.video_id, t: req.transcript.slice(0, 100000) }).then(() => undefined, () => undefined);
+      }
+      return { ok: true, status: 'saved', libraryName, videoId: sent.video_id, libraryId: library_id, canEdit: lib?.role !== 'viewer' };
+    }
     const left = await this.db.queue.get(parsed.data.client_id);
     if (left?.status === 'failed') {
       await this.db.queue.delete(parsed.data.client_id);
@@ -144,6 +154,103 @@ export class Service {
     });
   }
 
+  /** Unread outlier alerts in every library this person belongs to, newest first. */
+  async alerts(): Promise<AlertItem[]> {
+    const sb = await this.sb();
+    const { data: u } = await sb.auth.getUser();
+    if (!u.user) return [];
+    const libs = await this.libraries();
+    if (libs.length === 0) return [];
+    const { data, error } = await sb.from('alerts')
+      .select('id, ratio, created_at, library_id, videos(id, platform, format, url, title, caption, thumbnail_url, accounts(handle))')
+      .in('library_id', libs.map((l) => l.id)).not('read_by', 'cs', `{${u.user.id}}`)
+      .order('created_at', { ascending: false }).limit(50);
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((a: any) => ({
+      id: a.id, ratio: Number(a.ratio), created_at: a.created_at, library_id: a.library_id,
+      libraryName: libs.find((l) => l.id === a.library_id)?.name ?? '',
+      video: a.videos ? { id: a.videos.id, platform: a.videos.platform, format: a.videos.format, url: a.videos.url, title: a.videos.title,
+        caption: a.videos.caption, thumbnail_url: a.videos.thumbnail_url, handle: a.videos.accounts?.handle ?? null } : null,
+    }));
+  }
+
+  async markAlertsRead(ids: string[]) {
+    const sb = await this.sb();
+    for (const id of ids.slice(0, 100)) {
+      const { error } = await sb.rpc('mark_alert_read', { alert: id });
+      if (error) throw new Error(error.message);
+    }
+  }
+
+  /** Sends a TikTok profile's visible posts to every library that tracks it, at most every 6 hours per profile. */
+  async profileSnapshot(snap: ProfileSnapshot): Promise<number> {
+    if (!(await loadConfig(this.kv))) return 0;
+    const seen: Record<string, number> = JSON.parse((await this.kv.get(SNAP_KEY)) ?? '{}');
+    const key = `${snap.platform}:${snap.handle.toLowerCase()}`;
+    if (Date.now() - (seen[key] ?? 0) < SNAP_EVERY_MS) return 0;
+    const sb = await this.sb();
+    const { data: s } = await sb.auth.getSession();
+    if (!s.session) return 0;
+    const libs = (await this.libraries()).filter((l) => l.role !== 'viewer');
+    let stored = 0;
+    for (const l of libs) {
+      const { data, error } = await sb.rpc('record_profile_snapshot', { p: { ...snap, library_id: l.id, items: snap.items.slice(0, 60) } });
+      if (!error) stored += Number(data ?? 0);
+    }
+    seen[key] = Date.now();
+    await this.kv.set(SNAP_KEY, JSON.stringify(seen));
+    return stored;
+  }
+
+  async getAi(): Promise<AiSettings> {
+    try { return { ...DEFAULT_AI_SETTINGS, ...JSON.parse((await this.kv.get(AI_KEY)) ?? '{}') }; } catch { return DEFAULT_AI_SETTINGS; }
+  }
+
+  async setAi(s: AiSettings) {
+    if (s.ollamaUrl && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(s.ollamaUrl)) throw new Error('Ollama address should be like http://localhost:11434');
+    await this.kv.set(AI_KEY, JSON.stringify({ order: s.order, geminiKey: s.geminiKey?.trim() || undefined, geminiModel: s.geminiModel || undefined,
+      ollamaUrl: s.ollamaUrl?.trim() || undefined, ollamaModel: s.ollamaModel?.trim() || undefined }));
+  }
+
+  async setWebApp(url: string) {
+    const config = await loadConfig(this.kv);
+    if (!config) throw new Error('Connect first');
+    const next = { ...config, webAppUrl: url.trim() || undefined };
+    const problem = validateConfig(next);
+    if (problem) throw new Error(problem);
+    await saveConfig(this.kv, next);
+  }
+
+  async disconnect() {
+    try { await (await this.sb()).auth.signOut(); } catch { /* not connected */ }
+    await this.kv.remove('vl-config');
+    this.client = null;
+  }
+
+  /** What the AI needs to know about a saved video. */
+  async videoForAi(video_id: string) {
+    const sb = await this.sb();
+    const { data, error } = await sb.from('videos').select('platform, title, caption, transcript, video_tags(tags(kind, name))').eq('id', video_id).single();
+    if (error) throw new Error(error.message);
+    const d = data as any;
+    return { platform: d.platform, title: d.title, caption: d.caption, transcript: d.transcript,
+      existingTags: (d.video_tags ?? []).flatMap((t: any) => (t.tags ? [{ kind: t.tags.kind, name: t.tags.name }] : [])) };
+  }
+
+  async saveBreakdown(video_id: string, library_id: string, b: Breakdown, provider: string) {
+    const sb = await this.sb();
+    const { data: u } = await sb.auth.getUser();
+    if (!u.user) throw new Error('Sign in first');
+    const { error } = await sb.from('breakdowns').upsert({ video_id, library_id, hook: b.hook, structure: b.structure.join('\n'), cta: b.cta,
+      why_it_worked: b.why_it_worked, provider, created_by: u.user.id, updated_at: new Date().toISOString() }, { onConflict: 'video_id' });
+    if (error) throw new Error(error.message);
+    for (const t of b.suggested_tags) {
+      const tag = await sb.from('tags').upsert({ library_id, kind: t.kind, name: t.name.trim().toLowerCase().slice(0, 40) }, { onConflict: 'library_id,kind,name' }).select('id').single();
+      if (tag.error || !tag.data) continue;
+      await sb.from('video_tags').upsert({ library_id, video_id, tag_id: (tag.data as { id: string }).id, added_by: 'ai' }, { onConflict: 'video_id,tag_id', ignoreDuplicates: true });
+    }
+  }
+
   async handle(msg: Msg): Promise<unknown> {
     switch (msg.type) {
       case 'state': return this.state();
@@ -156,6 +263,15 @@ export class Service {
       case 'set-default-library': return this.setDefaultLibrary(msg.library_id);
       case 'library-extras': return this.libraryExtras(msg.library_id);
       case 'save': return this.save(msg.request);
+      case 'alerts': return this.alerts();
+      case 'mark-alerts-read': return this.markAlertsRead(msg.ids);
+      case 'profile-snapshot': return this.profileSnapshot(msg.snapshot);
+      case 'get-ai': return this.getAi();
+      case 'set-ai': return this.setAi(msg.settings);
+      case 'set-web-app': return this.setWebApp(msg.url);
+      case 'disconnect': return this.disconnect();
+      case 'video-for-ai': return this.videoForAi(msg.video_id);
+      case 'save-breakdown': return this.saveBreakdown(msg.video_id, msg.library_id, msg.breakdown, msg.provider);
       default: throw new Error('Unknown message');
     }
   }

@@ -1,0 +1,8 @@
+name = "video-library-cron"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[triggers]
+crons = ["0 20 * * *"] # once a day (UTC)
+
+# Set these with: npx wrangler secret put FUNCTION_URL / ANON_KEY / CRON_SECRET

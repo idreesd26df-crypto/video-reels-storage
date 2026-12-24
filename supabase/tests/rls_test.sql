@@ -75,12 +75,47 @@ set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
 insert into accounts (id, library_id, platform, handle, url) values ('55555555-5555-5555-5555-555555555555','11111111-1111-1111-1111-111111111111','tiktok','test','https://example.com/@test');
 do $$ declare i int; vid uuid; begin
   for i in 1..6 loop
-    vid := save_video(jsonb_build_object('library_id','11111111-1111-1111-1111-111111111111','platform','tiktok','platform_id','p'||i,'format','short','url','https://example.com/p'||i,'client_id',gen_random_uuid(),'stats',jsonb_build_object('views',1000)));
-    update videos set account_id = '55555555-5555-5555-5555-555555555555', published_at = now() - (i||' days')::interval where id = vid;
+    vid := save_video(jsonb_build_object('library_id','11111111-1111-1111-1111-111111111111','platform','tiktok','platform_id','p'||i,'format','short','url','https://example.com/p'||i,'author_handle','test','published_at',(now() - (i||' days')::interval)::text,'client_id',gen_random_uuid(),'stats',jsonb_build_object('views',1000)));
   end loop;
-  vid := save_video(jsonb_build_object('library_id','11111111-1111-1111-1111-111111111111','platform','tiktok','platform_id','big','format','short','url','https://example.com/big','client_id',gen_random_uuid(),'stats',jsonb_build_object('views',5000)));
-  update videos set account_id = '55555555-5555-5555-5555-555555555555', published_at = now() where id = vid;
+  vid := save_video(jsonb_build_object('library_id','11111111-1111-1111-1111-111111111111','platform','tiktok','platform_id','big','format','short','url','https://example.com/big','author_handle','test','published_at',now()::text,'client_id',gen_random_uuid(),'stats',jsonb_build_object('views',5000)));
 end $$;
 select pg_temp.check((select outlier_ratio(id) from videos where platform_id = 'big') = 5, 'outlier ratio is 5 for 5,000 views against 1,000');
+select pg_temp.check((select count(*) from alerts a join videos v on v.id = a.video_id where v.platform_id = 'big') = 1, 'outlier post creates one alert');
+
+-- Phase 2: members
+select pg_temp.check((select count(*) from library_people('11111111-1111-1111-1111-111111111111')) = 3, 'owner sees the member list with names');
+update library_members set role = 'editor' where user_id = '00000000-0000-0000-0000-00000000000c';
+select pg_temp.check((select role from library_members where user_id = '00000000-0000-0000-0000-00000000000c') = 'editor', 'owner can change a member''s role');
+update library_members set role = 'viewer' where user_id = '00000000-0000-0000-0000-00000000000c';
+select pg_temp.refused($$update library_members set role = 'owner' where user_id = '00000000-0000-0000-0000-00000000000b'$$, 'making a second owner');
+select pg_temp.refused($$update library_members set role = 'editor' where user_id = '00000000-0000-0000-0000-00000000000a'$$, 'demoting the owner');
+select pg_temp.refused($$select leave_library('11111111-1111-1111-1111-111111111111')$$, 'owner leaving their own library');
+
+-- Phase 4: tracked profile snapshot
+update accounts set tracked = true where id = '55555555-5555-5555-5555-555555555555';
+select pg_temp.check(record_profile_snapshot('{"library_id":"11111111-1111-1111-1111-111111111111","platform":"tiktok","handle":"@test","followers":12000,"items":[{"platform_id":"p1","url":"https://www.tiktok.com/@test/video/p1","views":1100},{"platform_id":"new1","url":"https://www.tiktok.com/@test/video/new1","views":9000}]}') = 2, 'profile snapshot stores visible posts');
+select pg_temp.check((select source from videos where platform_id = 'new1') = 'tracked', 'unsaved posts are marked as tracked');
+select pg_temp.check((select count(*) from alerts a join videos v on v.id = a.video_id where v.platform_id = 'new1') = 1, 'a tracked post far above usual views raises an alert');
+select pg_temp.check(record_profile_snapshot('{"library_id":"11111111-1111-1111-1111-111111111111","platform":"tiktok","handle":"someone-untracked","items":[{"platform_id":"x","url":"https://www.tiktok.com/@x/video/x","views":1}]}') = 0, 'untracked accounts are ignored');
+
+-- Phase 5: pipeline with version check
+insert into pipeline_items (id, library_id, title) values ('88888888-8888-8888-8888-888888888888', '11111111-1111-1111-1111-111111111111', 'Script the gadget video');
+select pg_temp.check(move_pipeline_item('88888888-8888-8888-8888-888888888888', 'scripted', null, 1) = 2, 'moving a pipeline card bumps its version');
+select pg_temp.refused($$select move_pipeline_item('88888888-8888-8888-8888-888888888888', 'made', null, 1)$$, 'moving a card someone else already moved');
+insert into products (library_id, name, price, currency, commission_pct) values ('11111111-1111-1111-1111-111111111111', 'Made-up gadget', 19.99, 'AUD', 12);
+select pg_temp.check((select count(*) from products) = 1, 'owner adds a TikTok Shop product');
+
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select pg_temp.refused($$insert into products (library_id, name) values ('11111111-1111-1111-1111-111111111111', 'x')$$, 'viewer adding a product');
+select pg_temp.refused($$select move_pipeline_item('88888888-8888-8888-8888-888888888888', 'made', null, 2)$$, 'viewer moving a pipeline card');
+select leave_library('11111111-1111-1111-1111-111111111111');
+select pg_temp.check((select count(*) from videos) = 0, 'after leaving, the viewer sees nothing');
+
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select count(*) from library_people('11111111-1111-1111-1111-111111111111')) = 0, 'outsider cannot list members');
+
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+delete from libraries where id = '11111111-1111-1111-1111-111111111111';
+select pg_temp.check((select count(*) from libraries) = 0, 'owner can delete the whole library');
 reset role;
 select 'ALL ROLE TESTS PASSED' as result;

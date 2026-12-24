@@ -28,3 +28,30 @@ describe('parseTikTokOembed', () => {
   });
   it('ignores non-http thumbnails', () => expect(parseTikTokOembed({ thumbnail_url: 'javascript:x' })).toEqual({}));
 });
+
+import { uploadsPlaylistId, parsePlaylistVideoIds, parseYouTubeVideos, parseSubscriberCount, formatFromDuration, alertMessage } from './enrich';
+
+describe('tracking helpers', () => {
+  it('derives the uploads playlist from a channel ID', () => {
+    expect(uploadsPlaylistId('UCmadeup0000000000000000')).toBe('UUmadeup0000000000000000');
+    expect(uploadsPlaylistId('not-a-channel')).toBeNull();
+  });
+  it('reads video IDs from a playlist answer and drops junk', () => {
+    expect(parsePlaylistVideoIds({ items: [{ contentDetails: { videoId: 'abcDEF12345' } }, { contentDetails: { videoId: '../etc' } }, {}] })).toEqual(['abcDEF12345']);
+  });
+  it('reads several videos with their IDs', () => {
+    const r = parseYouTubeVideos({ items: [{ id: 'a1234567', snippet: { title: 'T' }, statistics: { viewCount: '5' }, contentDetails: { duration: 'PT30S' } }, { snippet: {} }] });
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ id: 'a1234567', title: 'T', duration_seconds: 30, stats: { views: 5 } });
+  });
+  it('reads subscribers and guesses format from duration', () => {
+    expect(parseSubscriberCount({ items: [{ statistics: { subscriberCount: '1200' } }] })).toBe(1200);
+    expect(formatFromDuration(45)).toBe('short');
+    expect(formatFromDuration(600)).toBe('long');
+    expect(formatFromDuration(null)).toBe('long');
+  });
+  it('writes a short alert message', () => {
+    expect(alertMessage({ library: 'Swipe file', account: 'Made Up Channel', title: 'Big video', ratio: 4.2, url: 'https://www.youtube.com/watch?v=x' }))
+      .toBe('Swipe file: "Big video" by Made Up Channel has 4.2x its usual views.\nhttps://www.youtube.com/watch?v=x');
+  });
+});

@@ -1,7 +1,7 @@
 // Fills a saved video's details from official sources after a save.
 // Runs with the caller's own login, so row-level security decides what they may change.
-import { createClient } from 'npm:@supabase/supabase-js@2';
 import { parseTikTokOembed, parseYouTubeVideo } from '../_shared/enrich.ts';
+import { Rest } from '../_shared/rest.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -22,11 +22,10 @@ Deno.serve(async (req) => {
   try { ({ videoId } = await req.json()); } catch { return json({ error: 'bad JSON' }, 400); }
   if (typeof videoId !== 'string' || !UUID.test(videoId)) return json({ error: 'videoId must be a UUID' }, 400);
 
-  const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
-    global: { headers: { Authorization: auth } },
-  });
-  const { data: video, error } = await db.from('videos').select('*').eq('id', videoId).maybeSingle();
-  if (error) return json({ error: error.message }, 500);
+  const db = new Rest(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, auth);
+  let video: any;
+  try { [video] = await db.select('videos', `id=eq.${videoId}&select=*`); }
+  catch (e) { return json({ error: (e as Error).message }, 500); }
   if (!video) return json({ error: 'not found' }, 404);
 
   const filled: string[] = [];
@@ -34,7 +33,7 @@ Deno.serve(async (req) => {
     if (video.platform === 'youtube') {
       const key = Deno.env.get('YOUTUBE_API_KEY');
       if (!key) return json({ filled, note: 'YOUTUBE_API_KEY is not set' });
-      const api = new URL('https://www.googleapis.com/youtube/v3/videos');
+      const api = new URL(`${Deno.env.get('YOUTUBE_API_BASE') ?? 'https://www.googleapis.com/youtube/v3'}/videos`);
       api.searchParams.set('part', 'snippet,statistics,contentDetails');
       api.searchParams.set('id', video.platform_id);
       api.searchParams.set('key', key);
@@ -45,24 +44,24 @@ Deno.serve(async (req) => {
 
       let accountId: string | null = video.account_id;
       if (yt.channel_id) {
-        const { data: acc } = await db.from('accounts').upsert({
+        const [acc] = await db.upsert('accounts', {
           library_id: video.library_id, platform: 'youtube', handle: yt.channel_id,
           platform_account_id: yt.channel_id, display_name: yt.channel_title ?? null,
           url: `https://www.youtube.com/channel/${yt.channel_id}`, updated_at: new Date().toISOString(),
-        }, { onConflict: 'library_id,platform,handle' }).select('id').single();
+        }, 'library_id,platform,handle');
         if (acc) { accountId = acc.id; filled.push('account'); }
       }
-      await db.from('videos').update({
+      await db.update('videos', `id=eq.${video.id}`, {
         title: yt.title ?? video.title,
         caption: video.caption ?? yt.caption ?? null,
         published_at: yt.published_at ?? video.published_at,
         thumbnail_url: yt.thumbnail_url ?? video.thumbnail_url,
         account_id: accountId,
         updated_at: new Date().toISOString(),
-      }).eq('id', video.id);
+      });
       filled.push('title', 'published_at', 'thumbnail_url');
       if (Object.keys(yt.stats).length) {
-        await db.from('video_stats').insert({ library_id: video.library_id, video_id: video.id, ...yt.stats, source: 'api' });
+        await db.insert('video_stats', { library_id: video.library_id, video_id: video.id, ...yt.stats, source: 'api' });
         filled.push('stats');
       }
     } else if (video.platform === 'tiktok') {
@@ -75,7 +74,7 @@ Deno.serve(async (req) => {
       if (!video.title && o.title) patch.title = o.title;
       if (!video.thumbnail_url && o.thumbnail_url) patch.thumbnail_url = o.thumbnail_url;
       if (Object.keys(patch).length) {
-        await db.from('videos').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', video.id);
+        await db.update('videos', `id=eq.${video.id}`, { ...patch, updated_at: new Date().toISOString() });
         filled.push(...Object.keys(patch));
       }
     }

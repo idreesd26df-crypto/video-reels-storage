@@ -1,0 +1,116 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { AlertCircle, CheckCircle2, Info, X, Bookmark } from 'lucide-react';
+import type { Platform } from '@vl/core';
+import { initials } from '../lib/model';
+
+export function Logo() { return <span className="logo" aria-hidden><Bookmark /></span>; }
+
+export function PlatformBadge({ platform, short }: { platform: Platform; short?: boolean }) {
+  const label = platform === 'youtube' ? (short ? 'Shorts' : 'YouTube') : platform === 'tiktok' ? 'TikTok' : 'Reels';
+  return <span className={`badge badge-${platform}`}>{label}</span>;
+}
+
+export function Avatar({ name, title }: { name: string | null | undefined; title?: string }) {
+  return <span className="avatar" title={title ?? name ?? undefined} aria-hidden>{initials(name)}</span>;
+}
+
+export function Empty({ icon, title, children, action }: { icon: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="empty">
+      <div className="empty-icon" aria-hidden>{icon}</div>
+      <h3>{title}</h3>
+      {children && <p>{children}</p>}
+      {action}
+    </div>
+  );
+}
+
+export function Notice({ kind = 'error', children }: { kind?: 'error' | 'info' | 'success' | 'warning'; children: ReactNode }) {
+  const Icon = kind === 'success' ? CheckCircle2 : kind === 'info' ? Info : AlertCircle;
+  return <div className={`alert alert-${kind}`} role={kind === 'error' ? 'alert' : 'status'}><Icon aria-hidden /><div>{children}</div></div>;
+}
+
+export function Spinner({ label = 'Loading' }: { label?: string }) {
+  return <span className="row muted"><span className="spinner" aria-hidden /> <span>{label}…</span></span>;
+}
+
+export function Field({ label, hint, children, htmlFor }: { label: string; hint?: ReactNode; children: ReactNode; htmlFor?: string }) {
+  return (
+    <label className="field" htmlFor={htmlFor}>
+      <span className="label">{label}</span>
+      {children}
+      {hint && <span className="hint">{hint}</span>}
+    </label>
+  );
+}
+
+/* Toasts */
+type Toast = { id: number; text: string; kind: 'info' | 'error' };
+const ToastCtx = createContext<(text: string, kind?: Toast['kind']) => void>(() => {});
+export const useToast = () => useContext(ToastCtx);
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [list, setList] = useState<Toast[]>([]);
+  const n = useRef(0);
+  const push = useCallback((text: string, kind: Toast['kind'] = 'info') => {
+    const id = ++n.current;
+    setList((l) => [...l, { id, text, kind }]);
+    setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), 4000);
+  }, []);
+  return (
+    <ToastCtx.Provider value={push}>
+      {children}
+      <div className="toasts" aria-live="polite">
+        {list.map((t) => <div key={t.id} className={`toast ${t.kind === 'error' ? 'toast-error' : ''}`}>{t.text}</div>)}
+      </div>
+    </ToastCtx.Provider>
+  );
+}
+
+/* Side panel */
+export function Drawer({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    ref.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('keydown', onKey); prev?.focus?.(); };
+  }, [onClose]);
+  return (
+    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <aside className={`drawer ${wide ? 'drawer-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
+        <header className="drawer-head">
+          <h2>{title}</h2>
+          <button className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><X /></button>
+        </header>
+        <div className="drawer-body">{children}</div>
+      </aside>
+    </div>
+  );
+}
+
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div className="overlay overlay-center" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal card" role="dialog" aria-modal="true" aria-label={title}>
+        <header className="row-between"><h2>{title}</h2><button className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><X /></button></header>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function Thumb({ src, platform, alt = '' }: { src: string | null; platform: Platform; alt?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) return <div className={`thumb-fallback thumb-${platform}`} aria-hidden><PlatformGlyph platform={platform} /></div>;
+  return <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+}
+
+export function PlatformGlyph({ platform }: { platform: Platform }) {
+  return <span className="glyph">{platform === 'youtube' ? '▶' : platform === 'tiktok' ? '♪' : '◎'}</span>;
+}

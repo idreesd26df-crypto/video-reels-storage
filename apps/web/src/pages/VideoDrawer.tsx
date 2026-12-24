@@ -1,0 +1,238 @@
+import { useState } from 'react';
+import { ExternalLink, Sparkles, Trash2, Send, CalendarPlus, X, Plus, Flame } from 'lucide-react';
+import type { Breakdown } from '@vl/core';
+import { sb } from '../lib/client';
+import { useLive, must } from '../lib/data';
+import { breakdown as runAi } from '../lib/ai';
+import { bestStats, formatCount, outlier, timeAgo, VIDEO_SELECT, type VideoRow } from '../lib/model';
+import { canEdit, useSession } from '../lib/session';
+import { Avatar, Drawer, Empty, Notice, PlatformBadge, Spinner, Thumb, useToast } from '../ui/kit';
+
+type Full = VideoRow & { transcript: string | null };
+interface BreakdownRow { hook: string | null; structure: string | null; cta: string | null; why_it_worked: string | null; provider: string; updated_at: string }
+interface CommentRow { id: string; body: string; created_at: string; user_id: string; profiles: { display_name: string } | null }
+
+export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; onClose: () => void; onChanged: () => void }) {
+  const { library, userId } = useSession();
+  const lib = library!;
+  const edit = canEdit(lib);
+  const toast = useToast();
+
+  const video = useLive(async () => must(sb().from('videos').select(`${VIDEO_SELECT}, transcript`).eq('id', videoId).maybeSingle()) as Promise<Full | null>,
+    ['videos', 'video_tags', 'video_products', 'video_stats'], lib.id, [videoId]);
+  const bd = useLive(async () => must(sb().from('breakdowns').select('hook, structure, cta, why_it_worked, provider, updated_at').eq('video_id', videoId).maybeSingle()) as Promise<BreakdownRow | null>,
+    ['breakdowns'], lib.id, [videoId]);
+  const comments = useLive(async () => must(sb().from('comments').select('id, body, created_at, user_id, profiles(display_name)').eq('video_id', videoId).order('created_at')) as Promise<CommentRow[]>,
+    ['comments'], lib.id, [videoId]);
+  const folders = useLive(async () => must(sb().from('folders').select('id, name').eq('library_id', lib.id).order('name')) as Promise<{ id: string; name: string }[]>, [], lib.id);
+  const products = useLive(async () => must(sb().from('products').select('id, name').eq('library_id', lib.id).order('name')) as Promise<{ id: string; name: string }[]>, [], lib.id);
+
+  const v = video.data;
+  const [notes, setNotes] = useState<string | null>(null);
+  const [tagKind, setTagKind] = useState<'hook' | 'format' | 'product' | 'custom'>('hook');
+  const [tagName, setTagName] = useState('');
+  const [comment, setComment] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiDraft, setAiDraft] = useState<{ breakdown: Breakdown; provider: string } | null>(null);
+  const [aiError, setAiError] = useState('');
+
+  const fail = (e: { message: string } | null | undefined) => { if (e) { toast(e.message, 'error'); return true; } return false; };
+  const done = (msg: string) => { toast(msg); onChanged(); void video.reload(); };
+
+  if (video.error) return <Drawer title="Video" onClose={onClose}><Notice>{video.error}</Notice></Drawer>;
+  if (!video.data && video.data !== null) return <Drawer title="Video" onClose={onClose}><Spinner /></Drawer>;
+  if (!v) return <Drawer title="Video" onClose={onClose}><Empty icon={<X />} title="This video is gone">Someone may have deleted it.</Empty></Drawer>;
+
+  const s = bestStats(v);
+  const o = outlier(v);
+  const who = v.accounts?.display_name ?? (v.accounts?.handle ? `@${v.accounts.handle}` : null);
+
+  async function saveNotes() {
+    if (notes === null || notes === (v!.notes ?? '')) return;
+    if (!fail((await sb().from('videos').update({ notes: notes.slice(0, 5000) || null }).eq('id', v!.id)).error)) done('Notes saved');
+  }
+  async function setFolder(id: string) {
+    if (!fail((await sb().from('videos').update({ folder_id: id || null }).eq('id', v!.id)).error)) done('Folder updated');
+  }
+  async function addTag(kind: string, name: string, by: 'member' | 'ai' = 'member') {
+    const clean = name.trim().toLowerCase().slice(0, 40);
+    if (!clean) return false;
+    const t = await sb().from('tags').upsert({ library_id: lib.id, kind, name: clean }, { onConflict: 'library_id,kind,name' }).select('id').single();
+    if (fail(t.error)) return false;
+    const r = await sb().from('video_tags').upsert({ library_id: lib.id, video_id: v!.id, tag_id: t.data!.id, added_by: by }, { onConflict: 'video_id,tag_id', ignoreDuplicates: true });
+    return !fail(r.error);
+  }
+  async function removeTag(tagId: string) {
+    if (!fail((await sb().from('video_tags').delete().eq('video_id', v!.id).eq('tag_id', tagId)).error)) done('Tag removed');
+  }
+  async function linkProduct(pid: string) {
+    if (!pid) return;
+    if (!fail((await sb().from('video_products').insert({ library_id: lib.id, video_id: v!.id, product_id: pid })).error)) done('Product linked');
+  }
+  async function unlinkProduct(pid: string) {
+    if (!fail((await sb().from('video_products').delete().eq('video_id', v!.id).eq('product_id', pid)).error)) done('Product unlinked');
+  }
+  async function runBreakdown() {
+    setAiBusy(true); setAiError(''); setAiDraft(null);
+    try {
+      const r = await runAi({ platform: v!.platform, title: v!.title, caption: v!.caption, transcript: v!.transcript,
+        existingTags: v!.video_tags.flatMap((t) => (t.tags ? [{ kind: t.tags.kind, name: t.tags.name }] : [])) });
+      setAiDraft(r);
+    } catch (e) { setAiError((e as Error).message); } finally { setAiBusy(false); }
+  }
+  async function keepBreakdown() {
+    if (!aiDraft) return;
+    const b = aiDraft.breakdown;
+    const r = await sb().from('breakdowns').upsert({ video_id: v!.id, library_id: lib.id, hook: b.hook, structure: b.structure.join('\n'), cta: b.cta, why_it_worked: b.why_it_worked,
+      provider: aiDraft.provider, created_by: userId, updated_at: new Date().toISOString() }, { onConflict: 'video_id' });
+    if (fail(r.error)) return;
+    for (const t of b.suggested_tags) await addTag(t.kind, t.name, 'ai');
+    setAiDraft(null); void bd.reload(); done('Breakdown saved');
+  }
+  async function postComment() {
+    const body = comment.trim();
+    if (!body) return;
+    if (!fail((await sb().from('comments').insert({ library_id: lib.id, video_id: v!.id, user_id: userId, body: body.slice(0, 2000) })).error)) { setComment(''); void comments.reload(); }
+  }
+  async function deleteComment(id: string) {
+    if (!fail((await sb().from('comments').delete().eq('id', id)).error)) void comments.reload();
+  }
+  async function addToPipeline() {
+    const title = (v!.title ?? v!.caption ?? 'Remake idea').slice(0, 120);
+    if (!fail((await sb().from('pipeline_items').insert({ library_id: lib.id, video_id: v!.id, title, stage: 'saved' })).error)) toast('Added to the pipeline as a saved idea');
+  }
+  async function remove() {
+    if (!confirm('Delete this video from the library for everyone? This cannot be undone.')) return;
+    if (!fail((await sb().from('videos').delete().eq('id', v!.id)).error)) { toast('Video deleted'); onChanged(); onClose(); }
+  }
+
+  const linked = v.video_products.flatMap((p) => (p.products ? [p.products] : []));
+  const unlinked = (products.data ?? []).filter((p) => !linked.some((l) => l.id === p.id));
+  const saved = bd.data;
+
+  return (
+    <Drawer title={v.title ?? v.caption?.slice(0, 60) ?? 'Video'} onClose={onClose} wide>
+      <div className="detail">
+        <div className="detail-media"><Thumb src={v.thumbnail_url} platform={v.platform} /></div>
+        <div className="stack">
+          <div className="row wrap">
+            <PlatformBadge platform={v.platform} short={v.format === 'short'} />
+            {v.source === 'tracked' && <span className="badge badge-neutral">Tracked post</span>}
+            {o && <span className="badge badge-outlier"><Flame /> {o}x usual views</span>}
+          </div>
+          {who && <p className="muted">{who}</p>}
+          <dl className="stats">
+            <div><dt>Views</dt><dd className="tabular">{formatCount(s.views)}</dd></div>
+            <div><dt>Likes</dt><dd className="tabular">{formatCount(s.likes)}</dd></div>
+            <div><dt>Comments</dt><dd className="tabular">{formatCount(s.comments)}</dd></div>
+          </dl>
+          <p className="faint small">{v.profiles?.display_name ? `Saved by ${v.profiles.display_name} · ` : ''}{timeAgo(v.created_at)}</p>
+          <div className="row wrap">
+            <a className="btn btn-secondary btn-sm" href={v.url} target="_blank" rel="noreferrer noopener"><ExternalLink /> Open original</a>
+            {edit && <button className="btn btn-secondary btn-sm" onClick={addToPipeline}><CalendarPlus /> Add to pipeline</button>}
+            {edit && <button className="btn btn-ghost btn-sm danger-text" onClick={remove}><Trash2 /> Delete</button>}
+          </div>
+        </div>
+      </div>
+
+      {v.caption && <section className="section"><h3>Caption</h3><p className="prewrap small">{v.caption}</p></section>}
+
+      <section className="section">
+        <h3>Tags</h3>
+        <div className="row wrap">
+          {v.video_tags.length === 0 && <span className="faint small">No tags yet.</span>}
+          {v.video_tags.map((t) => t.tags && (
+            <span key={t.tags.id} className={`chip ${t.added_by === 'ai' ? 'chip-ai' : ''}`} title={t.added_by === 'ai' ? 'Suggested by AI' : 'Added by a member'}>
+              <span className="faint">{t.tags.kind}</span> {t.tags.name}
+              {edit && <button className="chip-x" onClick={() => removeTag(t.tags!.id)} aria-label={`Remove tag ${t.tags.name}`}><X /></button>}
+            </span>
+          ))}
+        </div>
+        {edit && (
+          <form className="row" onSubmit={async (e) => { e.preventDefault(); if (await addTag(tagKind, tagName)) { setTagName(''); done('Tag added'); } }}>
+            <select className="select w-auto" value={tagKind} onChange={(e) => setTagKind(e.target.value as typeof tagKind)} aria-label="Tag kind">
+              <option value="hook">Hook</option><option value="format">Format</option><option value="product">Product</option><option value="custom">Custom</option>
+            </select>
+            <input className="input grow" value={tagName} onChange={(e) => setTagName(e.target.value)} placeholder="Add a tag, like question hook" maxLength={40} aria-label="Tag name" />
+            <button className="btn btn-secondary" disabled={!tagName.trim()}><Plus /> Add</button>
+          </form>
+        )}
+      </section>
+
+      <section className="section">
+        <div className="row-between"><h3>AI breakdown</h3>
+          {edit && <button className="btn btn-secondary btn-sm" onClick={runBreakdown} disabled={aiBusy}><Sparkles /> {saved ? 'Run again' : 'Break it down'}</button>}
+        </div>
+        {aiBusy && <Spinner label="Reading the video's words" />}
+        {aiError && <Notice>{aiError}</Notice>}
+        {aiDraft && (
+          <div className="ai-draft stack-sm">
+            <BreakdownView b={{ hook: aiDraft.breakdown.hook, structure: aiDraft.breakdown.structure, cta: aiDraft.breakdown.cta, why: aiDraft.breakdown.why_it_worked }} />
+            {aiDraft.breakdown.suggested_tags.length > 0 && <div className="row wrap">{aiDraft.breakdown.suggested_tags.map((t) => <span key={t.kind + t.name} className="chip chip-ai">{t.kind}: {t.name}</span>)}</div>}
+            <div className="row"><button className="btn btn-primary btn-sm" onClick={keepBreakdown}>Save for everyone</button><button className="btn btn-ghost btn-sm" onClick={() => setAiDraft(null)}>Discard</button>
+              <span className="faint small">Made with {aiDraft.provider === 'nano' ? 'Chrome built-in AI' : aiDraft.provider === 'gemini' ? 'Gemini' : 'Ollama'}</span></div>
+          </div>
+        )}
+        {!aiDraft && saved && <BreakdownView b={{ hook: saved.hook ?? '', structure: (saved.structure ?? '').split('\n').filter(Boolean), cta: saved.cta ?? '', why: saved.why_it_worked ?? '' }} />}
+        {!aiDraft && !saved && !aiBusy && <p className="faint small">{v.transcript ? 'Transcript saved. ' : ''}No breakdown yet.{edit ? ' It uses the caption, title and transcript.' : ''}</p>}
+      </section>
+
+      <section className="section grid-2">
+        <div className="stack-sm">
+          <h3>Folder</h3>
+          <select className="select" value={v.folder_id ?? ''} onChange={(e) => setFolder(e.target.value)} disabled={!edit} aria-label="Folder">
+            <option value="">No folder</option>{folders.data?.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+          </select>
+        </div>
+        <div className="stack-sm">
+          <h3>Products</h3>
+          <div className="row wrap">{linked.length === 0 && <span className="faint small">None linked.</span>}
+            {linked.map((p) => <span key={p.id} className="chip">{p.name}{edit && <button className="chip-x" onClick={() => unlinkProduct(p.id)} aria-label={`Unlink ${p.name}`}><X /></button>}</span>)}</div>
+          {edit && unlinked.length > 0 && (
+            <select className="select" value="" onChange={(e) => linkProduct(e.target.value)} aria-label="Link a product">
+              <option value="">Link a product…</option>{unlinked.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          )}
+        </div>
+      </section>
+
+      <section className="section">
+        <h3>Notes</h3>
+        <textarea className="textarea" rows={3} value={notes ?? v.notes ?? ''} onChange={(e) => setNotes(e.target.value)} onBlur={saveNotes} disabled={!edit}
+          placeholder={edit ? 'What to copy, what to change, which product fits' : 'No notes'} maxLength={5000} aria-label="Notes" />
+      </section>
+
+      <section className="section">
+        <h3>Comments{comments.data?.length ? ` (${comments.data.length})` : ''}</h3>
+        <ul className="comments">
+          {comments.data?.map((c) => (
+            <li key={c.id} className="comment">
+              <Avatar name={c.profiles?.display_name} />
+              <div className="grow">
+                <p className="small"><strong>{c.profiles?.display_name ?? 'Member'}</strong> <span className="faint">{timeAgo(c.created_at)}</span></p>
+                <p className="prewrap">{c.body}</p>
+              </div>
+              {(c.user_id === userId || lib.role === 'owner') && <button className="btn btn-ghost btn-icon btn-sm" onClick={() => deleteComment(c.id)} aria-label="Delete comment"><Trash2 /></button>}
+            </li>
+          ))}
+          {comments.data?.length === 0 && <li className="faint small">No comments yet. Everyone in the library can comment, viewers too.</li>}
+        </ul>
+        <form className="row" onSubmit={(e) => { e.preventDefault(); void postComment(); }}>
+          <input className="input grow" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Write a comment" maxLength={2000} aria-label="Comment" />
+          <button className="btn btn-primary" disabled={!comment.trim()} aria-label="Post comment"><Send /></button>
+        </form>
+      </section>
+    </Drawer>
+  );
+}
+
+function BreakdownView({ b }: { b: { hook: string; structure: string[]; cta: string; why: string } }) {
+  return (
+    <dl className="breakdown">
+      <dt>Hook</dt><dd>{b.hook}</dd>
+      {b.structure.length > 0 && <><dt>Structure</dt><dd><ol>{b.structure.map((s, i) => <li key={i}>{s}</li>)}</ol></dd></>}
+      {b.cta && <><dt>Call to action</dt><dd>{b.cta}</dd></>}
+      <dt>Why it worked</dt><dd>{b.why}</dd>
+    </dl>
+  );
+}

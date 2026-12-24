@@ -37,7 +37,7 @@ describe('Service.save', () => {
     const f = fakeClient();
     const s = new Service(kv, db, () => f.client);
     const r = await s.save({ read, tags: [{ kind: 'hook', name: 'question' }] });
-    expect(r).toEqual({ ok: true, status: 'saved', libraryName: 'Test library', videoId: 'video-1' });
+    expect(r).toEqual({ ok: true, status: 'saved', libraryName: 'Test library', videoId: 'video-1', libraryId: LIB, canEdit: true });
     const sent = (f.rpc.mock.calls[0] as unknown[])[1] as { p: Record<string, unknown> };
     expect(sent.p).toMatchObject({ library_id: LIB, platform_id: '7300000000000000001', tags: [{ kind: 'hook', name: 'question' }] });
     expect(f.invoke).toHaveBeenCalledWith('enrich-video', { body: { videoId: 'video-1' } });
@@ -89,5 +89,54 @@ describe('Service.flush', () => {
     await enqueue(db, { client_id: '00000000-0000-4000-8000-000000000009', library_id: LIB, platform: 'tiktok', platform_id: '9', format: 'short', url: 'https://www.tiktok.com/@a/video/9' });
     await Promise.all([s.flush(), s.flush()]);
     expect(calls).toBe(1);
+  });
+});
+
+describe('v0.2 background features', () => {
+  it('stores the YouTube transcript after a save', async () => {
+    const f = fakeClient();
+    const s = new Service(kv, db, () => f.client);
+    await s.save({ read: { ...read, platform: 'youtube', platform_id: 'madeupid001', url: 'https://www.youtube.com/watch?v=madeupid001' }, transcript: 'made-up words' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.rpc).toHaveBeenCalledWith('save_video_transcript', { v: 'video-1', t: 'made-up words' });
+  });
+
+  it('sends a TikTok profile snapshot to each library it can edit, then waits 6 hours', async () => {
+    const f = fakeClient({ rpc: async () => ({ data: 3, error: null }) });
+    const s = new Service(kv, db, () => f.client);
+    const snap = { platform: 'tiktok' as const, handle: 'madeupcreator', followers: 1000, items: [{ platform_id: '7300000000000000009', url: 'https://www.tiktok.com/@madeupcreator/video/7300000000000000009', views: 50 }] };
+    expect(await s.profileSnapshot(snap)).toBe(3);
+    expect(f.rpc).toHaveBeenCalledWith('record_profile_snapshot', { p: expect.objectContaining({ library_id: LIB, handle: 'madeupcreator' }) });
+    expect(await s.profileSnapshot(snap)).toBe(0);
+    expect(f.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not send snapshots for a viewer-only library', async () => {
+    const f = fakeClient({ role: 'viewer', rpc: async () => ({ data: 3, error: null }) });
+    const s = new Service(kv, db, () => f.client);
+    expect(await s.profileSnapshot({ platform: 'tiktok', handle: 'x_demo', items: [] })).toBe(0);
+    expect(f.rpc).not.toHaveBeenCalled();
+  });
+
+  it('keeps AI settings, and only allows a local Ollama address', async () => {
+    const s = new Service(kv, db, () => fakeClient().client);
+    await s.setAi({ order: ['gemini', 'ollama', 'nano'], geminiKey: ' made-up-key ', ollamaUrl: 'http://localhost:11434' });
+    expect(await s.getAi()).toMatchObject({ order: ['gemini', 'ollama', 'nano'], geminiKey: 'made-up-key' });
+    await expect(s.setAi({ order: ['nano'], ollamaUrl: 'https://evil.example' })).rejects.toThrow(/localhost/);
+  });
+
+  it('forgets the project on disconnect', async () => {
+    const f = fakeClient();
+    f.client.auth.signOut = vi.fn().mockResolvedValue({});
+    const s = new Service(kv, db, () => f.client);
+    await s.disconnect();
+    expect((await s.state()).configured).toBe(false);
+  });
+
+  it('refuses a web app address that is not http(s)', async () => {
+    const s = new Service(kv, db, () => fakeClient().client);
+    await expect(s.setWebApp('javascript:alert(1)')).rejects.toThrow();
+    await s.setWebApp('https://my-library.pages.dev');
+    expect((await s.state()).webAppUrl).toBe('https://my-library.pages.dev');
   });
 });

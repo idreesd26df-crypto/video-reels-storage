@@ -1,0 +1,144 @@
+import type { Platform, TagKind } from '@vl/core';
+
+export type Role = 'owner' | 'editor' | 'viewer';
+export interface Library { id: string; name: string; role: Role; outlier_threshold: number }
+
+export interface VideoRow {
+  id: string;
+  platform: Platform;
+  platform_id: string;
+  format: 'long' | 'short';
+  source: 'saved' | 'tracked';
+  url: string;
+  title: string | null;
+  caption: string | null;
+  notes: string | null;
+  thumbnail_url: string | null;
+  published_at: string | null;
+  created_at: string;
+  folder_id: string | null;
+  account_id: string | null;
+  accounts: { handle: string; display_name: string | null } | null;
+  profiles: { display_name: string } | null;
+  video_stats: { views: number | null; likes: number | null; comments: number | null; taken_at: string }[];
+  video_tags: { added_by: 'member' | 'ai'; tags: { id: string; kind: TagKind; name: string } | null }[];
+  /** One alert per video at most, so the API returns an object or null (older shapes: an array). */
+  alerts: { ratio: number } | { ratio: number }[] | null;
+  video_products: { products: { id: string; name: string } | null }[];
+}
+
+export const VIDEO_SELECT = 'id, platform, platform_id, format, source, url, title, caption, notes, thumbnail_url, published_at, created_at, folder_id, account_id, ' +
+  'accounts(handle, display_name), profiles(display_name), video_stats(views, likes, comments, taken_at), ' +
+  'video_tags(added_by, tags(id, kind, name)), alerts(ratio), video_products(products(id, name))';
+
+export interface Filters {
+  search: string;
+  platform: Platform | '';
+  format: 'long' | 'short' | '';
+  tag: string; // "kind:name"
+  folder: string;
+  product: string;
+  includeTracked: boolean;
+  sort: 'newest' | 'views' | 'likes' | 'outlier';
+}
+
+export const emptyFilters: Filters = { search: '', platform: '', format: '', tag: '', folder: '', product: '', includeTracked: false, sort: 'newest' };
+
+/** Latest known value of each count, even if the newest reading left it empty. */
+export function bestStats(v: Pick<VideoRow, 'video_stats'>) {
+  const sorted = [...v.video_stats].sort((a, b) => b.taken_at.localeCompare(a.taken_at));
+  const pick = (k: 'views' | 'likes' | 'comments') => sorted.find((s) => s[k] != null)?.[k] ?? null;
+  return { views: pick('views'), likes: pick('likes'), comments: pick('comments') };
+}
+
+export function outlier(v: Pick<VideoRow, 'alerts'>): number | null {
+  const list = v.alerts == null ? [] : Array.isArray(v.alerts) ? v.alerts : [v.alerts];
+  return list.length ? Math.max(...list.map((a) => Number(a.ratio))) : null;
+}
+
+export function tagKey(t: { kind: TagKind; name: string }) { return `${t.kind}:${t.name}`; }
+
+export function applyFilters(rows: VideoRow[], f: Filters): VideoRow[] {
+  const q = f.search.trim().toLowerCase();
+  const out = rows.filter((v) => {
+    if (!f.includeTracked && v.source === 'tracked') return false;
+    if (f.platform && v.platform !== f.platform) return false;
+    if (f.format && v.format !== f.format) return false;
+    if (f.folder && v.folder_id !== f.folder) return false;
+    if (f.product && !v.video_products.some((p) => p.products?.id === f.product)) return false;
+    if (f.tag && !v.video_tags.some((vt) => vt.tags && tagKey(vt.tags) === f.tag)) return false;
+    if (q) {
+      const hay = [v.title, v.caption, v.notes, v.accounts?.handle, v.accounts?.display_name,
+        ...v.video_tags.map((t) => t.tags?.name), ...v.video_products.map((p) => p.products?.name)].filter(Boolean).join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  const val = (v: VideoRow, k: 'views' | 'likes') => bestStats(v)[k] ?? -1;
+  if (f.sort === 'views') out.sort((a, b) => val(b, 'views') - val(a, 'views'));
+  else if (f.sort === 'likes') out.sort((a, b) => val(b, 'likes') - val(a, 'likes'));
+  else if (f.sort === 'outlier') out.sort((a, b) => (outlier(b) ?? 0) - (outlier(a) ?? 0) || b.created_at.localeCompare(a.created_at));
+  else out.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  return out;
+}
+
+export function formatCount(n: number | null | undefined): string {
+  if (n == null) return '—';
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1).replace(/\.0$/, '')}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K`;
+  return String(n);
+}
+
+export function timeAgo(iso: string, now = Date.now()): string {
+  const s = Math.max(0, (now - Date.parse(iso)) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+export function initials(name: string | null | undefined): string {
+  const parts = (name ?? '?').trim().split(/\s+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? '?') + (parts[1]?.[0] ?? '')).toUpperCase();
+}
+
+/** Parses a pasted profile or channel link into a trackable account. */
+export function parseAccountUrl(raw: string): { platform: Platform; handle: string; url: string; platform_account_id?: string } | null {
+  let u: URL;
+  try { u = new URL(raw.trim()); } catch { return null; }
+  const host = u.hostname.replace(/^www\.|^m\./, '');
+  if (host === 'tiktok.com') {
+    const m = u.pathname.match(/^\/@([A-Za-z0-9._]{2,30})\/?$/);
+    return m ? { platform: 'tiktok', handle: m[1]!, url: `https://www.tiktok.com/@${m[1]}` } : null;
+  }
+  if (host === 'instagram.com') {
+    const m = u.pathname.match(/^\/([A-Za-z0-9._]{1,30})\/?$/);
+    if (!m || ['reel', 'reels', 'p', 'explore', 'accounts'].includes(m[1]!)) return null;
+    return { platform: 'instagram', handle: m[1]!, url: `https://www.instagram.com/${m[1]}/` };
+  }
+  if (host === 'youtube.com') {
+    const m = u.pathname.match(/^\/channel\/(UC[A-Za-z0-9_-]{22})\/?$/);
+    return m ? { platform: 'youtube', handle: m[1]!, platform_account_id: m[1]!, url: `https://www.youtube.com/channel/${m[1]}` } : null;
+  }
+  return null;
+}
+
+export type Stage = 'saved' | 'scripted' | 'made' | 'posted';
+export const STAGES: { id: Stage; label: string }[] = [
+  { id: 'saved', label: 'Saved idea' }, { id: 'scripted', label: 'Scripted' }, { id: 'made', label: 'Made' }, { id: 'posted', label: 'Posted' },
+];
+
+/** Days shown in a month grid, starting on Monday, as YYYY-MM-DD strings. */
+export function monthGrid(year: number, month0: number): { date: string; inMonth: boolean }[] {
+  const first = new Date(Date.UTC(year, month0, 1));
+  const lead = (first.getUTCDay() + 6) % 7;
+  const start = Date.UTC(year, month0, 1 - lead);
+  const daysInMonth = new Date(Date.UTC(year, month0 + 1, 0)).getUTCDate();
+  const total = Math.ceil((lead + daysInMonth) / 7) * 7;
+  return Array.from({ length: total }, (_, i) => {
+    const d = new Date(start + i * 86400000);
+    return { date: d.toISOString().slice(0, 10), inMonth: d.getUTCMonth() === month0 };
+  });
+}
