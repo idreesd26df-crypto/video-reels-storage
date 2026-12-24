@@ -1,0 +1,35 @@
+:root { color-scheme: light dark; font: 15px/1.45 system-ui, sans-serif; --line: #8884; }
+body { margin: 0; }
+main { padding: 16px 20px; }
+.narrow { max-width: 420px; margin: 40px auto; display: grid; gap: 12px; }
+.center { text-align: center; margin-top: 80px; }
+h1 { font-size: 20px; margin: 0; }
+form { display: grid; gap: 10px; }
+label { display: grid; gap: 4px; font-weight: 600; font-size: 13px; }
+label.inline { display: flex; align-items: center; gap: 6px; }
+input, select, textarea { font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+button { font: inherit; font-weight: 600; padding: 8px 14px; border: 0; border-radius: 6px; background: #111; color: #fff; cursor: pointer; }
+.link { background: none; color: inherit; text-decoration: underline; padding: 0; font-weight: 400; justify-self: start; }
+:focus-visible { outline: 2px solid #4c9ffe; outline-offset: 2px; }
+.muted { opacity: .7; margin: 0; }
+.small { font-size: 12px; }
+.error { color: #c0392b; }
+.top { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding: 10px 20px; border-bottom: 1px solid var(--line); }
+.top .muted { margin-left: auto; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.filters input[type=search] { flex: 1 1 240px; }
+.grid { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.card { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+.thumb { position: relative; display: block; aspect-ratio: 9 / 12; background: #8882; color: inherit; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb > span:first-child { position: absolute; inset: 0; display: grid; place-items: center; }
+.badge { position: absolute; left: 8px; top: 8px; background: #000a; color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 4px; }
+.body { padding: 10px; display: grid; gap: 4px; }
+.body p { margin: 0; overflow-wrap: anywhere; }
+.title { font-weight: 600; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.stats { font-variant-numeric: tabular-nums; }
+.tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.tag { font-size: 12px; padding: 1px 7px; border-radius: 999px; background: #8883; }
+.tag.ai { border: 1px dashed currentColor; background: none; }
+.notes { font-size: 13px; font-style: italic; }
+@media (prefers-color-scheme: dark) { button:not(.link) { background: #eee; color: #111; } }

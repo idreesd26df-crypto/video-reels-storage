@@ -1,0 +1,22 @@
+:root { color-scheme: light dark; font: 14px/1.4 system-ui, sans-serif; }
+body { margin: 0; width: 360px; }
+main { padding: 14px; display: grid; gap: 10px; }
+h1 { font-size: 16px; margin: 0; }
+form { display: grid; gap: 8px; }
+label, .field { display: grid; gap: 4px; font-weight: 600; font-size: 12px; }
+input, select, textarea { font: inherit; font-weight: 400; padding: 6px 8px; border: 1px solid #8886; border-radius: 6px; background: transparent; color: inherit; }
+button { font: inherit; font-weight: 600; padding: 8px 12px; border-radius: 6px; border: 0; background: #111; color: #fff; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #4c9ffe; outline-offset: 1px; }
+.link { background: none; color: inherit; text-decoration: underline; padding: 0; font-weight: 400; justify-self: start; }
+.row { display: flex; justify-content: space-between; align-items: center; }
+.muted { opacity: .7; margin: 0; font-size: 12px; }
+.error { color: #c0392b; margin: 0; }
+.ok { color: #1e7e34; margin: 0; }
+.card { display: flex; gap: 10px; align-items: center; border: 1px solid #8884; border-radius: 8px; padding: 8px; }
+.card img { width: 56px; height: 72px; object-fit: cover; border-radius: 4px; }
+.card p, .card strong { margin: 0; display: block; overflow-wrap: anywhere; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.chips input { flex: 1; min-width: 100px; }
+.chip { background: #8883; color: inherit; padding: 3px 8px; font-weight: 400; border-radius: 999px; }
+@media (prefers-color-scheme: dark) { button:not(.link):not(.chip) { background: #eee; color: #111; } }

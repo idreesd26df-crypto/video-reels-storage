@@ -1,0 +1,14 @@
+{
+  "name": "video-library",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "test": "npm run test -w packages/core",
+    "test:db": "node scripts/integration-test.mjs",
+    "build": "npm run build -w apps/extension && npm run build -w apps/web"
+  },
+  "devDependencies": {
+    "supabase": "3.8.0"
+  }
+}

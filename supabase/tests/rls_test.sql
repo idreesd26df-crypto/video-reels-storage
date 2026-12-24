@@ -1,0 +1,86 @@
+-- Role tests with made-up users. Each check raises an error if the rule doesn't hold.
+\set ON_ERROR_STOP 1
+grant usage on schema public to authenticated;
+grant all on all tables in schema public to authenticated;
+grant usage on all sequences in schema public to authenticated;
+grant execute on all functions in schema public to authenticated;
+
+insert into auth.users (id, email) values
+  ('00000000-0000-0000-0000-00000000000a','owner@example.com'),
+  ('00000000-0000-0000-0000-00000000000b','editor@example.com'),
+  ('00000000-0000-0000-0000-00000000000c','viewer@example.com'),
+  ('00000000-0000-0000-0000-00000000000d','outsider@example.com');
+
+create function pg_temp.check(ok boolean, what text) returns void language plpgsql as $$
+begin
+  if not ok then raise exception 'FAIL: %', what; end if;
+  raise notice 'PASS: %', what;
+end $$;
+create function pg_temp.refused(stmt text, what text) returns void language plpgsql as $$
+begin
+  begin execute stmt; exception when others then raise notice 'PASS: % (refused: %)', what, sqlerrm; return; end;
+  raise exception 'FAIL: % was allowed', what;
+end $$;
+grant execute on function pg_temp.check(boolean, text), pg_temp.refused(text, text) to authenticated;
+
+select pg_temp.check((select count(*) from profiles) = 4, 'sign-up trigger makes a profile for each user');
+
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into libraries (id, name, owner_id) values ('11111111-1111-1111-1111-111111111111', 'Test library', '00000000-0000-0000-0000-00000000000a');
+select pg_temp.check((select role from library_members where user_id = auth.uid()) = 'owner', 'creator becomes owner');
+insert into invites (code, library_id, role, created_by) values
+  ('edit1', '11111111-1111-1111-1111-111111111111', 'editor', '00000000-0000-0000-0000-00000000000a'),
+  ('view1', '11111111-1111-1111-1111-111111111111', 'viewer', '00000000-0000-0000-0000-00000000000a');
+select pg_temp.refused($$insert into invites (code, library_id, role, created_by) values ('own1','11111111-1111-1111-1111-111111111111','owner','00000000-0000-0000-0000-00000000000a')$$, 'invite that grants owner');
+
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.check(accept_invite('edit1') = '11111111-1111-1111-1111-111111111111', 'editor joins by invite');
+select save_video('{"library_id":"11111111-1111-1111-1111-111111111111","platform":"tiktok","platform_id":"v1","format":"short","url":"https://example.com/v1","caption":"test","client_id":"22222222-2222-2222-2222-222222222222","stats":{"views":1000},"tags":[{"kind":"hook","name":"question"}]}');
+select save_video('{"library_id":"11111111-1111-1111-1111-111111111111","platform":"tiktok","platform_id":"v1","format":"short","url":"https://example.com/v1","client_id":"33333333-3333-3333-3333-333333333333","stats":{"views":1500}}');
+select pg_temp.check((select count(*) from videos) = 1, 'saving the same video twice keeps one row');
+select pg_temp.check((select count(*) from video_stats) = 2, 'each save adds a stats row');
+select pg_temp.check((select caption from videos) = 'test', 'an empty field does not overwrite a filled one');
+select pg_temp.check((select count(*) from video_tags) = 1, 'tags saved with the video');
+select save_video('{"library_id":"11111111-1111-1111-1111-111111111111","platform":"tiktok","platform_id":"v9","format":"short","url":"https://example.com/v9","author_handle":"@madeup","client_id":"66666666-6666-6666-6666-666666666666"}');
+select pg_temp.check((select a.url from videos v join accounts a on a.id = v.account_id where v.platform_id = 'v9') = 'https://www.tiktok.com/@madeup', 'TikTok save links the creator account');
+delete from videos where platform_id = 'v9';
+select pg_temp.refused($$select save_video('{"library_id":"11111111-1111-1111-1111-111111111111","platform":"tiktok","platform_id":"bad","format":"short","url":"javascript:alert(1)","client_id":"77777777-7777-7777-7777-777777777777"}')$$, 'saving a javascript: link');
+select pg_temp.refused($$insert into invites (code, library_id, role, created_by) values ('e2','11111111-1111-1111-1111-111111111111','viewer','00000000-0000-0000-0000-00000000000b')$$, 'editor creating an invite');
+
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select pg_temp.check(accept_invite('view1') is not null, 'viewer joins by invite');
+select pg_temp.check((select count(*) from videos) = 1, 'viewer can read videos');
+select pg_temp.refused($$select save_video('{"library_id":"11111111-1111-1111-1111-111111111111","platform":"youtube","platform_id":"y1","format":"long","url":"https://example.com/y1","client_id":"44444444-4444-4444-4444-444444444444"}')$$, 'viewer saving a video');
+insert into comments (library_id, video_id, user_id, body) select library_id, id, auth.uid(), 'nice hook' from videos limit 1;
+select pg_temp.check((select count(*) from comments) = 1, 'viewer can comment');
+update library_members set role = 'owner' where user_id = auth.uid();
+select pg_temp.check((select role from library_members where user_id = auth.uid()) = 'viewer', 'viewer cannot promote themselves');
+update videos set notes = 'changed';
+select pg_temp.check((select notes from videos) is null, 'viewer cannot edit a video');
+
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+delete from library_members where user_id = '00000000-0000-0000-0000-00000000000c';
+select pg_temp.check((select count(*) from library_members) = 3, 'editor cannot remove a member');
+select pg_temp.refused($$insert into comments (library_id, video_id, user_id, body) select library_id, id, '00000000-0000-0000-0000-00000000000c', 'fake' from videos limit 1$$, 'commenting as someone else');
+
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select count(*) from videos) = 0, 'outsider sees no videos');
+select pg_temp.check((select count(*) from libraries) = 0, 'outsider sees no libraries');
+select pg_temp.check((select count(*) from profiles) = 1, 'outsider sees only their own profile');
+select pg_temp.refused($$select accept_invite('edit1')$$, 'reusing a spent invite');
+select pg_temp.refused($$select save_video('{"library_id":"11111111-1111-1111-1111-111111111111","platform":"youtube","platform_id":"y2","format":"long","url":"https://example.com/y2","client_id":"55555555-5555-5555-5555-555555555555"}')$$, 'outsider saving into the library');
+
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into accounts (id, library_id, platform, handle, url) values ('55555555-5555-5555-5555-555555555555','11111111-1111-1111-1111-111111111111','tiktok','test','https://example.com/@test');
+do $$ declare i int; vid uuid; begin
+  for i in 1..6 loop
+    vid := save_video(jsonb_build_object('library_id','11111111-1111-1111-1111-111111111111','platform','tiktok','platform_id','p'||i,'format','short','url','https://example.com/p'||i,'client_id',gen_random_uuid(),'stats',jsonb_build_object('views',1000)));
+    update videos set account_id = '55555555-5555-5555-5555-555555555555', published_at = now() - (i||' days')::interval where id = vid;
+  end loop;
+  vid := save_video(jsonb_build_object('library_id','11111111-1111-1111-1111-111111111111','platform','tiktok','platform_id','big','format','short','url','https://example.com/big','client_id',gen_random_uuid(),'stats',jsonb_build_object('views',5000)));
+  update videos set account_id = '55555555-5555-5555-5555-555555555555', published_at = now() where id = vid;
+end $$;
+select pg_temp.check((select outlier_ratio(id) from videos where platform_id = 'big') = 5, 'outlier ratio is 5 for 5,000 views against 1,000');
+reset role;
+select 'ALL ROLE TESTS PASSED' as result;
