@@ -44,3 +44,4 @@ body { min-height: 200px; }
 .stack-xs { display: grid; gap: 2px; }
 .row-xs { display: inline-flex; align-items: center; gap: 2px; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+

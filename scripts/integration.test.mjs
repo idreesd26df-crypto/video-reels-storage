@@ -122,3 +122,56 @@ test('daily tracking refreshes a tracked channel and raises an outlier alert (lo
   const { data: snap } = await users.viewer.c.from('account_snapshots').select('followers').eq('account_id', acc.id);
   assert.equal(snap[0]?.followers, 48200);
 });
+
+// ---------- v0.3 ----------
+test('v0.3: a YouTube @name account finds its channel and merges with the same channel (local stand-in)', { skip: !process.env.MOCK_YOUTUBE && 'needs MOCK_YOUTUBE=1' }, async () => {
+  const lib2 = crypto.randomUUID();
+  assert.ifError((await users.owner.c.from('libraries').insert({ id: lib2, name: `V03 ${run}`, owner_id: users.owner.id })).error);
+  const { data: a, error } = await users.owner.c.from('accounts').insert({ library_id: lib2, platform: 'youtube', handle: '@madeupchannel', url: 'https://www.youtube.com/@madeupchannel', tracked: true }).select('id').single();
+  assert.ifError(error);
+  const r = await users.owner.c.functions.invoke('enrich-video', { body: { accountId: a.id } });
+  assert.ifError(r.error);
+  assert.equal(r.data.ok, true, JSON.stringify(r.data));
+  const { data: acc } = await users.owner.c.from('accounts').select('handle, platform_account_id, display_name, url, last_error').eq('id', a.id).single();
+  assert.equal(acc.platform_account_id, 'UCmadeup0000000000000000');
+  assert.equal(acc.display_name, 'Made Up Channel');
+  assert.equal(acc.url, 'https://www.youtube.com/@madeupchannel');
+  const { data: snap } = await users.owner.c.from('account_snapshots').select('followers').eq('account_id', a.id);
+  assert.equal(snap[0]?.followers, 48200);
+  // An unknown @name is stored as a clear problem, not a crash
+  const { data: b } = await users.owner.c.from('accounts').insert({ library_id: lib2, platform: 'youtube', handle: '@nosuchchannel', url: 'https://www.youtube.com/@nosuchchannel', tracked: true }).select('id').single();
+  const r2 = await users.owner.c.functions.invoke('enrich-video', { body: { accountId: b.id } });
+  assert.equal(r2.data.ok, false);
+  const { data: bad } = await users.owner.c.from('accounts').select('last_error').eq('id', b.id).single();
+  assert.match(bad.last_error, /no channel/);
+  // A viewer of another library can't touch these accounts
+  const r3 = await users.outsider.c.functions.invoke('enrich-video', { body: { accountId: a.id } });
+  assert.equal(r3.data?.ok ?? false, false);
+  await users.owner.c.from('libraries').delete().eq('id', lib2);
+});
+
+test('v0.3: Instagram tracking reads Reels, followers and raises an outlier alert (local Graph API stand-in)', { skip: !process.env.MOCK_YOUTUBE && 'needs MOCK_YOUTUBE=1' }, async () => {
+  const lib3 = crypto.randomUUID();
+  assert.ifError((await users.owner.c.from('libraries').insert({ id: lib3, name: `IG ${run}`, owner_id: users.owner.id })).error);
+  const { data: ok } = await users.owner.c.from('accounts').insert({ library_id: lib3, platform: 'instagram', handle: 'madeup.reels', url: 'https://www.instagram.com/madeup.reels/', tracked: true }).select('id').single();
+  const { data: personal } = await users.owner.c.from('accounts').insert({ library_id: lib3, platform: 'instagram', handle: 'madeup.personal', url: 'https://www.instagram.com/madeup.personal/', tracked: true }).select('id').single();
+  const check = await users.owner.c.functions.invoke('enrich-video', { body: { accountId: ok.id } });
+  assert.equal(check.data.ok, true, JSON.stringify(check.data));
+  const r = await fetch(`${URL_}/functions/v1/track-accounts`, { method: 'POST', headers: { Authorization: `Bearer ${ANON}`, 'x-cron-secret': 'test-cron-secret-not-real-0001' } });
+  const report = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(report));
+  assert.ok(report.instagram >= 1, JSON.stringify(report));
+  const { data: posts } = await users.owner.c.from('videos').select('platform_id, url, caption, source, video_stats(views, likes)').eq('library_id', lib3);
+  assert.equal(posts.length, 7, 'Reels only, the photo is skipped');
+  assert.ok(posts.every((p) => p.source === 'tracked' && p.url.startsWith('https://www.instagram.com/reel/')));
+  assert.ok(posts.some((p) => p.platform_id === 'Cdemo6reel' && p.video_stats.some((s) => s.views === 50000)));
+  const { data: alerts } = await users.owner.c.from('alerts').select('ratio, videos(platform_id)').eq('library_id', lib3);
+  assert.ok(alerts.some((a) => a.videos.platform_id === 'Cdemo6reel' && Number(a.ratio) >= 3), JSON.stringify(alerts));
+  const { data: accs } = await users.owner.c.from('accounts').select('handle, display_name, last_checked_at, last_error, account_snapshots(followers)').eq('library_id', lib3);
+  const good = accs.find((a) => a.handle === 'madeup.reels'); const bad = accs.find((a) => a.handle === 'madeup.personal');
+  assert.equal(good.display_name, 'Made Up Reels');
+  assert.ok(good.account_snapshots.some((s) => s.followers === 7300));
+  assert.equal(good.last_error, null);
+  assert.ok(bad.last_checked_at && /Business or Creator/.test(bad.last_error), JSON.stringify(bad));
+  await users.owner.c.from('libraries').delete().eq('id', lib3);
+});

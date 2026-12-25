@@ -11,11 +11,15 @@ const SNAP_EVERY_MS = 6 * 3600 * 1000;
 
 export type ClientFactory = (config: Config, kv: KV) => SupabaseClient;
 
+/** Opens the Google sign-in window and returns the address it finished on (chrome.identity in the real extension). */
+export interface OAuthWindow { redirectUrl(): string; open(url: string): Promise<string> }
+
 /** Background logic, kept free of chrome.* so it can be tested with a fake client. */
 export class Service {
   private client: SupabaseClient | null = null;
   private flushing: Promise<import('./queue').FlushResult> | null = null;
-  constructor(private kv: KV, private db: QueueDB, private makeClient: ClientFactory, private uuid = () => crypto.randomUUID()) {}
+  constructor(private kv: KV, private db: QueueDB, private makeClient: ClientFactory, private uuid = () => crypto.randomUUID(),
+    private oauth?: OAuthWindow, private fetcher: typeof fetch = (...a) => fetch(...a)) {}
 
   private async sb(): Promise<SupabaseClient> {
     if (this.client) return this.client;
@@ -57,6 +61,39 @@ export class Service {
   }
 
   async signOut() { await (await this.sb()).auth.signOut(); }
+
+  /** True when Google sign-in is turned on in this Supabase project. */
+  async googleAvailable(): Promise<boolean> {
+    const config = await loadConfig(this.kv);
+    if (!config) return false;
+    try {
+      const r = await this.fetcher(`${config.supabaseUrl}/auth/v1/settings`, { headers: { apikey: config.anonKey } });
+      const j = (await r.json()) as { external?: { google?: boolean } };
+      return r.ok && j.external?.google === true;
+    } catch { return false; }
+  }
+
+  async signInWithGoogle(): Promise<void> {
+    if (!this.oauth) throw new Error('Google sign-in is not available here');
+    const sb = await this.sb();
+    const redirectTo = this.oauth.redirectUrl();
+    const { data, error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo, skipBrowserRedirect: true } });
+    if (error || !data?.url) throw new Error(error?.message ?? 'Could not start Google sign-in');
+    const config = await loadConfig(this.kv);
+    if (!config || !data.url.startsWith(`${config.supabaseUrl}/auth/v1/authorize`)) throw new Error('Unexpected sign-in address');
+    let finished: string;
+    try { finished = await this.oauth.open(data.url); } catch (e) { throw new Error(/cancel|closed|did not approve/i.test(String(e)) ? 'Google sign-in was cancelled' : `Google sign-in failed: ${(e as Error).message}`); }
+    if (!finished.startsWith(redirectTo)) throw new Error('Google sign-in came back to an unexpected address');
+    const back = new URL(finished);
+    const params = new URLSearchParams(back.hash.slice(1));
+    back.searchParams.forEach((v, k) => params.set(k, v));
+    const problem = params.get('error_description') ?? params.get('error');
+    if (problem) throw new Error(`Google sign-in failed: ${problem.replace(/\+/g, ' ').slice(0, 200)}`);
+    const code = params.get('code');
+    if (!code) throw new Error('Google sign-in did not return a code');
+    const ex = await sb.auth.exchangeCodeForSession(code);
+    if (ex.error) throw new Error(ex.error.message);
+  }
 
   async libraries(): Promise<Library[]> {
     const sb = await this.sb();
@@ -258,6 +295,8 @@ export class Service {
       case 'sign-in': return this.signIn(msg.email, msg.password);
       case 'sign-up': return this.signUp(msg.email, msg.password, msg.displayName);
       case 'sign-out': return this.signOut();
+      case 'google-available': return this.googleAvailable();
+      case 'sign-in-google': return this.signInWithGoogle();
       case 'libraries': return this.libraries();
       case 'create-library': return this.createLibrary(msg.name);
       case 'set-default-library': return this.setDefaultLibrary(msg.library_id);

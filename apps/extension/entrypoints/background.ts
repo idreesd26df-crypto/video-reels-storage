@@ -6,14 +6,21 @@ import type { Msg, SaveOutcome } from '../lib/messages';
 import type { ReadResult } from '@vl/core';
 
 export default defineBackground(() => {
-  const service = new Service(chromeKV, new QueueDB(), makeClient);
+  const service = new Service(chromeKV, new QueueDB(), makeClient, undefined, {
+    redirectUrl: () => chrome.identity.getRedirectURL(),
+    open: async (url) => {
+      const done = await chrome.identity.launchWebAuthFlow({ url, interactive: true });
+      if (!done) throw new Error('cancelled');
+      return done;
+    },
+  });
 
   chrome.runtime.onMessage.addListener((msg: Msg, _sender, reply) => {
     service.handle(msg)
       .then((data) => {
         reply({ ok: true, data });
         if (msg.type === 'alerts' && Array.isArray(data)) void chrome.action.setBadgeText({ text: data.length ? String(Math.min(data.length, 99)) : '' });
-        if (msg.type === 'mark-alerts-read' || msg.type === 'sign-in' || msg.type === 'profile-snapshot') void checkAlerts(false);
+        if (msg.type === 'mark-alerts-read' || msg.type === 'sign-in' || msg.type === 'sign-in-google' || msg.type === 'profile-snapshot') void checkAlerts(false);
         if (msg.type === 'sign-out' || msg.type === 'disconnect') void chrome.action.setBadgeText({ text: '' });
       })
       .catch((e: unknown) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }));

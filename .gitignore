@@ -9,3 +9,4 @@ supabase/.temp
 supabase/functions/.env
 e2e/certs
 e2e/out
+supabase/.env

@@ -1,8 +1,9 @@
-// Daily job: refresh tracked YouTube channels and send new outlier alerts to Telegram.
+// Daily job: refresh tracked YouTube channels and Instagram Business/Creator accounts, then send new outlier alerts to Telegram.
 // Called by the Cloudflare cron worker with the shared secret. Uses the service key, so it checks the secret first.
 import { Rest } from '../_shared/rest.ts';
 import {
-  alertMessage, formatFromDuration, parsePlaylistVideoIds, parseSubscriberCount, parseYouTubeVideos, uploadsPlaylistId,
+  alertMessage, channelLookup, formatFromDuration, igDiscoveryUrl, igErrorMessage, IG_MEDIA_FIELDS, parseChannel, parseIgDiscovery,
+  parsePlaylistVideoIds, parseSubscriberCount, parseYouTubeVideos, uploadsPlaylistId,
 } from '../_shared/enrich.ts';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -32,9 +33,23 @@ Deno.serve(async (req) => {
     return r.json();
   };
 
-  const report = { channels: 0, posts: 0, errors: [] as string[], alertsSent: 0 };
+  const report = { channels: 0, instagram: 0, posts: 0, errors: [] as string[], alertsSent: 0 };
+  const now = () => new Date().toISOString();
+  const status = (ids: string[], error: string | null) =>
+    ids.length ? db.update('accounts', `id=in.(${ids.join(',')})`, { last_checked_at: now(), last_error: error?.slice(0, 300) ?? null }).catch(() => undefined) : undefined;
 
   if (ytKey) {
+    // Channels added by @name or /user/ name: find their channel ID first
+    const unresolved: any[] = await db.select('accounts', 'tracked=eq.true&platform=eq.youtube&platform_account_id=is.null&select=id,handle');
+    for (const a of unresolved) {
+      const look = channelLookup(a.handle);
+      if (!look) { await status([a.id], 'Not a YouTube channel link'); continue; }
+      try {
+        const ch = parseChannel(await yt('channels', { part: 'id,snippet', ...look }));
+        if (!ch) { await status([a.id], 'YouTube has no channel with this name'); continue; }
+        await db.rpc('resolve_youtube_account', { acc: a.id, channel_id: ch.id, title: ch.title ?? null });
+      } catch (e) { report.errors.push(`${a.handle}: ${(e as Error).message}`); }
+    }
     const accounts: any[] = await db.select('accounts', 'tracked=eq.true&platform=eq.youtube&select=id,library_id,platform_account_id,post_limit');
     // One API read per channel even if several libraries track it
     const byChannel = new Map<string, any[]>();
@@ -48,6 +63,7 @@ Deno.serve(async (req) => {
         const videos = ids.length ? parseYouTubeVideos(await yt('videos', { part: 'snippet,statistics,contentDetails', id: ids.join(',') })) : [];
         const subs = parseSubscriberCount(await yt('channels', { part: 'statistics', id: channelId }));
         report.channels++;
+        await status(accs.map((a) => a.id), null);
         for (const a of accs) {
           if (subs !== undefined) await db.insert('account_snapshots', { library_id: a.library_id, account_id: a.id, followers: subs, source: 'api' });
           // Oldest first, so each post's outlier check compares it with the posts before it
@@ -66,6 +82,52 @@ Deno.serve(async (req) => {
         }
       } catch (e) {
         report.errors.push(`${channelId}: ${(e as Error).message}`);
+        await status(accs.map((a) => a.id), (e as Error).message);
+      }
+    }
+  }
+
+  // Instagram: official Graph API Business Discovery, read through your own Business or Creator account
+  const igUser = Deno.env.get('IG_USER_ID'); const igToken = Deno.env.get('IG_ACCESS_TOKEN');
+  if (igUser && igToken) {
+    const igBase = Deno.env.get('IG_GRAPH_BASE') ?? 'https://graph.facebook.com/v27.0';
+    const igAccounts: any[] = await db.select('accounts', 'tracked=eq.true&platform=eq.instagram&select=id,library_id,handle,post_limit');
+    const byName = new Map<string, any[]>();
+    for (const a of igAccounts) byName.set(a.handle.toLowerCase(), [...(byName.get(a.handle.toLowerCase()) ?? []), a]);
+    for (const [name, accs] of byName) {
+      const ids = accs.map((a) => a.id);
+      const url = igDiscoveryUrl(igBase, igUser, name, Math.max(...accs.map((a) => a.post_limit ?? 20)), IG_MEDIA_FIELDS);
+      if (!url) { await status(ids, 'Not an Instagram username'); continue; }
+      try {
+        const res = await fetch(`${url}&access_token=${encodeURIComponent(igToken)}`, { signal: AbortSignal.timeout(15000) });
+        const body = await res.json().catch(() => ({}));
+        const p = res.ok ? parseIgDiscovery(body) : null;
+        if (!p) {
+          const msg = igErrorMessage(body, res.status);
+          await status(ids, msg); report.errors.push(`@${name}: ${msg}`);
+          if (/token/.test(msg)) break; // the same token fails for every account
+          continue;
+        }
+        report.instagram++;
+        await status(ids, null);
+        for (const a of accs) {
+          if (p.name) await db.update('accounts', `id=eq.${a.id}`, { display_name: p.name });
+          if (p.followers !== undefined) await db.insert('account_snapshots', { library_id: a.library_id, account_id: a.id, followers: p.followers, source: 'api' });
+          for (const post of [...p.posts].sort((x, y) => (x.published_at ?? '').localeCompare(y.published_at ?? ''))) {
+            const videoId: string = await db.rpc('upsert_tracked_video', { p: {
+              library_id: a.library_id, account_id: a.id, platform: 'instagram', platform_id: post.platform_id, format: 'short', url: post.url,
+              title: null, published_at: post.published_at ?? null, thumbnail_url: post.thumbnail_url ?? null,
+            } });
+            if (post.caption) await db.update('videos', `id=eq.${videoId}&caption=is.null`, { caption: post.caption });
+            if (videoId && (post.views !== undefined || post.likes !== undefined)) {
+              await db.insert('video_stats', { library_id: a.library_id, video_id: videoId, views: post.views ?? null, likes: post.likes ?? null, comments: post.comments ?? null, source: 'api' });
+              report.posts++;
+            }
+          }
+        }
+      } catch (e) {
+        report.errors.push(`@${name}: ${(e as Error).message}`);
+        await status(ids, (e as Error).message);
       }
     }
   }

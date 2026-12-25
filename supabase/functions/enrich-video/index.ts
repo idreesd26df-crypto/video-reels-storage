@@ -1,6 +1,6 @@
 // Fills a saved video's details from official sources after a save.
 // Runs with the caller's own login, so row-level security decides what they may change.
-import { parseTikTokOembed, parseYouTubeVideo } from '../_shared/enrich.ts';
+import { channelLookup, igDiscoveryUrl, igErrorMessage, parseChannel, parseIgDiscovery, parseTikTokOembed, parseYouTubeVideo } from '../_shared/enrich.ts';
 import { Rest } from '../_shared/rest.ts';
 
 const cors = {
@@ -18,11 +18,15 @@ Deno.serve(async (req) => {
   const auth = req.headers.get('Authorization');
   if (!auth) return json({ error: 'login required' }, 401);
 
-  let videoId: unknown;
-  try { ({ videoId } = await req.json()); } catch { return json({ error: 'bad JSON' }, 400); }
+  let videoId: unknown, accountId: unknown;
+  try { ({ videoId, accountId } = await req.json()); } catch { return json({ error: 'bad JSON' }, 400); }
+  const db = new Rest(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, auth);
+  if (typeof accountId === 'string') {
+    if (!UUID.test(accountId)) return json({ error: 'accountId must be a UUID' }, 400);
+    return json(await checkAccount(db, accountId));
+  }
   if (typeof videoId !== 'string' || !UUID.test(videoId)) return json({ error: 'videoId must be a UUID' }, 400);
 
-  const db = new Rest(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, auth);
   let video: any;
   try { [video] = await db.select('videos', `id=eq.${videoId}&select=*`); }
   catch (e) { return json({ error: (e as Error).message }, 500); }
@@ -83,3 +87,49 @@ Deno.serve(async (req) => {
     return json({ filled, note: `lookup failed: ${(e as Error).message}` });
   }
 });
+
+/** Right after someone adds a competitor: find the YouTube channel behind an @name, or check an Instagram account can be tracked. */
+async function checkAccount(db: Rest, accountId: string): Promise<{ ok: boolean; accountId?: string; note?: string }> {
+  let acc: any;
+  try { [acc] = await db.select('accounts', `id=eq.${accountId}&select=id,library_id,platform,handle,post_limit`); } catch (e) { return { ok: false, note: (e as Error).message }; }
+  if (!acc) return { ok: false, note: 'not found' };
+  const now = new Date().toISOString();
+  if (acc.platform === 'youtube') {
+    const key = Deno.env.get('YOUTUBE_API_KEY');
+    if (!key) return { ok: false, note: 'YOUTUBE_API_KEY is not set' };
+    const look = channelLookup(acc.handle);
+    if (!look) return { ok: false, note: 'not a YouTube channel link' };
+    const u = new URL(`${Deno.env.get('YOUTUBE_API_BASE') ?? 'https://www.googleapis.com/youtube/v3'}/channels`);
+    u.searchParams.set('part', 'id,snippet,statistics');
+    for (const [k, v] of Object.entries(look)) u.searchParams.set(k, v);
+    u.searchParams.set('key', key);
+    const res = await fetch(u, { signal: AbortSignal.timeout(8000) }).catch(() => null);
+    const ch = res?.ok ? parseChannel(await res.json()) : null;
+    if (!ch) {
+      await db.update('accounts', `id=eq.${acc.id}`, { last_checked_at: now, last_error: 'YouTube has no channel with this name' });
+      return { ok: false, note: 'channel not found' };
+    }
+    const id: string = await db.rpc('resolve_youtube_account', { acc: acc.id, channel_id: ch.id, title: ch.title ?? null });
+    await db.update('accounts', `id=eq.${id}`, { last_checked_at: now, last_error: null });
+    if (ch.subscribers !== undefined) await db.insert('account_snapshots', { library_id: acc.library_id, account_id: id, followers: ch.subscribers, source: 'api' });
+    return { ok: true, accountId: id };
+  }
+  if (acc.platform === 'instagram') {
+    const igUser = Deno.env.get('IG_USER_ID'); const token = Deno.env.get('IG_ACCESS_TOKEN');
+    if (!igUser || !token) return { ok: false, note: 'Instagram tracking is not set up (README step 7)' };
+    const url = igDiscoveryUrl(Deno.env.get('IG_GRAPH_BASE') ?? 'https://graph.facebook.com/v27.0', igUser, acc.handle, 1, 'id');
+    if (!url) return { ok: false, note: 'not an Instagram username' };
+    const res = await fetch(`${url}&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(8000) }).catch(() => null);
+    const body = res ? await res.json().catch(() => ({})) : {};
+    const p = res?.ok ? parseIgDiscovery(body) : null;
+    if (!p) {
+      const msg = res ? igErrorMessage(body, res.status) : 'Instagram did not answer';
+      await db.update('accounts', `id=eq.${acc.id}`, { last_checked_at: now, last_error: msg });
+      return { ok: false, note: msg };
+    }
+    await db.update('accounts', `id=eq.${acc.id}`, { display_name: p.name ?? null, last_checked_at: now, last_error: null });
+    if (p.followers !== undefined) await db.insert('account_snapshots', { library_id: acc.library_id, account_id: acc.id, followers: p.followers, source: 'api' });
+    return { ok: true, accountId: acc.id };
+  }
+  return { ok: true, accountId: acc.id, note: 'nothing to check for this platform' };
+}

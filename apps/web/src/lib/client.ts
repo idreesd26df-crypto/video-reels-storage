@@ -22,6 +22,23 @@ export function sb(): SupabaseClient {
   if (client) return client;
   const c = loadWebConfig();
   if (!c) throw new Error('Not connected');
-  client = createClient(c.supabaseUrl, c.anonKey);
+  // pkce: Google sign-in comes back with ?code=, which the client swaps for a session on load
+  client = createClient(c.supabaseUrl, c.anonKey, { auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true } });
   return client;
 }
+
+/** True when Google sign-in is turned on in this Supabase project. */
+export async function googleEnabled(): Promise<boolean> {
+  const c = loadWebConfig();
+  if (!c) return false;
+  try {
+    const r = await fetch(`${c.supabaseUrl}/auth/v1/settings`, { headers: { apikey: c.anonKey } });
+    const j = await r.json();
+    return r.ok && j?.external?.google === true;
+  } catch { return false; }
+}
+
+const PENDING_INVITE = 'vl-pending-invite';
+/** Keeps an invite code through the trip to Google and back. */
+export function rememberInvite(code: string | null) { if (code && /^[0-9a-f]{6,64}$/i.test(code)) localStorage.setItem(PENDING_INVITE, code); }
+export function takeRememberedInvite(): string | null { const c = localStorage.getItem(PENDING_INVITE); localStorage.removeItem(PENDING_INVITE); return c; }

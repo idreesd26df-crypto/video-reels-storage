@@ -107,7 +107,8 @@ export function initials(name: string | null | undefined): string {
 /** Parses a pasted profile or channel link into a trackable account. */
 export function parseAccountUrl(raw: string): { platform: Platform; handle: string; url: string; platform_account_id?: string } | null {
   let u: URL;
-  try { u = new URL(raw.trim()); } catch { return null; }
+  const t = raw.trim();
+  try { u = new URL(/^https?:\/\//i.test(t) ? t : `https://${t}`); } catch { return null; }
   const host = u.hostname.replace(/^www\.|^m\./, '');
   if (host === 'tiktok.com') {
     const m = u.pathname.match(/^\/@([A-Za-z0-9._]{2,30})\/?$/);
@@ -116,11 +117,16 @@ export function parseAccountUrl(raw: string): { platform: Platform; handle: stri
   if (host === 'instagram.com') {
     const m = u.pathname.match(/^\/([A-Za-z0-9._]{1,30})\/?$/);
     if (!m || ['reel', 'reels', 'p', 'explore', 'accounts'].includes(m[1]!)) return null;
-    return { platform: 'instagram', handle: m[1]!, url: `https://www.instagram.com/${m[1]}/` };
+    return { platform: 'instagram', handle: m[1]!.toLowerCase(), url: `https://www.instagram.com/${m[1]!.toLowerCase()}/` };
   }
   if (host === 'youtube.com') {
-    const m = u.pathname.match(/^\/channel\/(UC[A-Za-z0-9_-]{22})\/?$/);
-    return m ? { platform: 'youtube', handle: m[1]!, platform_account_id: m[1]!, url: `https://www.youtube.com/channel/${m[1]}` } : null;
+    const ch = u.pathname.match(/^\/channel\/(UC[A-Za-z0-9_-]{22})(\/[a-z]*)?\/?$/);
+    if (ch) return { platform: 'youtube', handle: ch[1]!, platform_account_id: ch[1]!, url: `https://www.youtube.com/channel/${ch[1]}` };
+    const at = u.pathname.match(/^\/@([A-Za-z0-9._-]{3,30})(\/[a-z]*)?\/?$/);
+    if (at) return { platform: 'youtube', handle: `@${at[1]!.toLowerCase()}`, url: `https://www.youtube.com/@${at[1]!.toLowerCase()}` };
+    const user = u.pathname.match(/^\/user\/([A-Za-z0-9]{1,40})(\/[a-z]*)?\/?$/);
+    if (user) return { platform: 'youtube', handle: `user:${user[1]}`, url: `https://www.youtube.com/user/${user[1]}` };
+    return null;
   }
   return null;
 }
@@ -141,4 +147,11 @@ export function monthGrid(year: number, month0: number): { date: string; inMonth
     const d = new Date(start + i * 86400000);
     return { date: d.toISOString().slice(0, 10), inMonth: d.getUTCMonth() === month0 };
   });
+}
+
+/** How to name a creator in lists: their display name, else @handle (YouTube channel IDs are not shown). */
+export function accountLabel(a: { platform: Platform; handle: string; display_name: string | null }): string {
+  if (a.display_name) return a.display_name;
+  if (a.platform === 'youtube') return a.handle.startsWith('@') ? a.handle : a.handle.startsWith('user:') ? a.handle.slice(5) : 'YouTube channel';
+  return `@${a.handle}`;
 }

@@ -88,3 +88,78 @@ export function alertMessage(a: { library: string; account: string | null; title
   const what = a.title ? `"${a.title.slice(0, 120)}"` : 'A post';
   return `${a.library}: ${what} by ${who} has ${a.ratio}x its usual views.\n${a.url}`;
 }
+
+// ---------- YouTube channel by @name or /user/ name ----------
+
+/** Which channels.list filter to use for an account handle saved as "@name", "user:name" or a UC… channel ID. */
+export function channelLookup(handle: string): { forHandle?: string; forUsername?: string; id?: string } | null {
+  if (/^UC[A-Za-z0-9_-]{22}$/.test(handle)) return { id: handle };
+  const at = handle.match(/^@([A-Za-z0-9._-]{3,30})$/);
+  if (at) return { forHandle: `@${at[1]}` };
+  const user = handle.match(/^user:([A-Za-z0-9]{1,40})$/);
+  if (user) return { forUsername: user[1] };
+  return null;
+}
+
+export function parseChannel(body: unknown): { id: string; title?: string; subscribers?: number } | null {
+  const item = (obj(body).items as unknown[] | undefined)?.[0];
+  const id = s(obj(item).id);
+  if (!id || !/^UC[A-Za-z0-9_-]{22}$/.test(id)) return null;
+  return { id, title: s(obj(obj(item).snippet).title), subscribers: n(obj(obj(item).statistics).subscriberCount) };
+}
+
+// ---------- Instagram (official Graph API, Business Discovery) ----------
+
+export const IG_MEDIA_FIELDS = 'id,caption,like_count,comments_count,view_count,media_type,media_product_type,permalink,timestamp,thumbnail_url';
+
+/** The Business Discovery request for one username; `limit` posts, newest first. */
+export function igDiscoveryUrl(base: string, igUserId: string, username: string, limit: number, mediaFields = IG_MEDIA_FIELDS): string | null {
+  if (!/^\d{5,25}$/.test(igUserId) || !/^[A-Za-z0-9._]{1,30}$/.test(username)) return null;
+  const fields = `business_discovery.username(${username}){username,name,followers_count,media_count,media.limit(${Math.min(Math.max(limit, 1), 50)}){${mediaFields}}}`;
+  const u = new URL(`${base.replace(/\/$/, '')}/${igUserId}`);
+  u.searchParams.set('fields', fields);
+  return u.toString();
+}
+
+export interface IgPost { platform_id: string; url: string; caption?: string; published_at?: string; thumbnail_url?: string; views?: number; likes?: number; comments?: number }
+export interface IgProfile { username: string; name?: string; followers?: number; posts: IgPost[] }
+
+/** Reads a Business Discovery answer. Keeps video posts (Reels and videos) only, since this is a video library. */
+export function parseIgDiscovery(body: unknown): IgProfile | null {
+  const bd = obj(obj(body).business_discovery);
+  const username = s(bd.username);
+  if (!username) return null;
+  const data = obj(bd.media).data;
+  const posts: IgPost[] = (Array.isArray(data) ? data : []).flatMap((m) => {
+    const o = obj(m);
+    const isVideo = o.media_type === 'VIDEO' || o.media_product_type === 'REELS';
+    const permalink = s(o.permalink);
+    const code = permalink?.match(/^https:\/\/www\.instagram\.com\/(?:[A-Za-z0-9._]+\/)?(?:reel|reels|p|tv)\/([A-Za-z0-9_-]{5,40})\/?/)?.[1];
+    const id = code ?? s(o.id);
+    if (!isVideo || !id) return [];
+    const url = code ? `https://www.instagram.com/reel/${code}/` : permalink && /^https:\/\//.test(permalink) ? permalink : null;
+    if (!url) return [];
+    const thumb = s(o.thumbnail_url);
+    return [{
+      platform_id: id, url,
+      ...(s(o.caption) ? { caption: s(o.caption)!.slice(0, 5000) } : {}),
+      ...(s(o.timestamp) ? { published_at: s(o.timestamp) } : {}),
+      ...(thumb && /^https:\/\//.test(thumb) ? { thumbnail_url: thumb } : {}),
+      ...(n(o.view_count) !== undefined ? { views: n(o.view_count) } : {}),
+      ...(n(o.like_count) !== undefined ? { likes: n(o.like_count) } : {}),
+      ...(n(o.comments_count) !== undefined ? { comments: n(o.comments_count) } : {}),
+    }];
+  });
+  return { username, ...(s(bd.name) ? { name: s(bd.name) } : {}), ...(n(bd.followers_count) !== undefined ? { followers: n(bd.followers_count) } : {}), posts };
+}
+
+/** Turns a Graph API error into a short message people can act on. */
+export function igErrorMessage(body: unknown, status: number): string {
+  const e = obj(obj(body).error);
+  const code = n(e.code);
+  const msg = s(e.message) ?? `Instagram answered ${status}`;
+  if (code === 190) return 'Instagram access token expired or is invalid; make a new one (README step 7)';
+  if (code === 110 || /business_discovery|Cannot find User|does not exist/i.test(msg)) return 'Not found as a Business or Creator account; only those can be tracked';
+  if (code === 4 || code === 17 || code === 32 || code === 613) return 'Instagram rate limit reached; it will try again tomorrow';
+  return msg.slice(0, 200);
+}

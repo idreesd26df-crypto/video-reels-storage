@@ -126,3 +126,9 @@ a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: un
 /* Logo mark */
 .logo { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(135deg, var(--accent), #c04cf0); color: #fff; }
 .logo svg { width: 16px; height: 16px; }
+
+/* Sign in with Google */
+.btn-google { gap: 10px; font-weight: 600; }
+.btn-google svg { width: 18px; height: 18px; }
+.or { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 12px; }
+.or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--border); }

@@ -117,5 +117,35 @@ select pg_temp.check((select count(*) from library_people('11111111-1111-1111-11
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
 delete from libraries where id = '11111111-1111-1111-1111-111111111111';
 select pg_temp.check((select count(*) from libraries) = 0, 'owner can delete the whole library');
+
+-- v0.3: YouTube @name accounts become the real channel, merging with one the library already has
+insert into libraries (id, name, owner_id) values ('11111111-1111-1111-1111-111111111112', 'V03 library', '00000000-0000-0000-0000-00000000000a');
+insert into accounts (id, library_id, platform, handle, platform_account_id, url) values ('aaaaaaaa-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111112', 'youtube',
+  'UCv03chan000000000000001', 'UCv03chan000000000000001', 'https://www.youtube.com/channel/UCv03chan000000000000001');
+insert into videos (library_id, account_id, platform, platform_id, format, url, saved_by, client_id) values ('11111111-1111-1111-1111-111111111112', 'aaaaaaaa-0000-0000-0000-000000000001',
+  'youtube', 'v03vid00001', 'long', 'https://www.youtube.com/watch?v=v03vid00001', auth.uid(), gen_random_uuid());
+insert into accounts (id, library_id, platform, handle, url, tracked) values ('aaaaaaaa-0000-0000-0000-000000000002', '11111111-1111-1111-1111-111111111112', 'youtube',
+  '@madeupv03', 'https://www.youtube.com/@madeupv03', true);
+select pg_temp.check(resolve_youtube_account('aaaaaaaa-0000-0000-0000-000000000002', 'UCv03chan000000000000001', 'Made Up V03') = 'aaaaaaaa-0000-0000-0000-000000000001', 'v0.3: @name account merges into the channel already in the library');
+select pg_temp.check((select tracked and display_name = 'Made Up V03' and url = 'https://www.youtube.com/@madeupv03' from accounts where id = 'aaaaaaaa-0000-0000-0000-000000000001'), 'v0.3: merged channel keeps tracking, its name and the @ link');
+select pg_temp.check((select count(*) from accounts where library_id = '11111111-1111-1111-1111-111111111112') = 1, 'v0.3: the @name row is gone after merging');
+insert into accounts (id, library_id, platform, handle, url, tracked) values ('aaaaaaaa-0000-0000-0000-000000000003', '11111111-1111-1111-1111-111111111112', 'youtube',
+  '@freshv03', 'https://www.youtube.com/@freshv03', true);
+select pg_temp.check(resolve_youtube_account('aaaaaaaa-0000-0000-0000-000000000003', 'UCv03chan000000000000002', null) = 'aaaaaaaa-0000-0000-0000-000000000003', 'v0.3: a new @name account keeps its row');
+select pg_temp.check((select handle = 'UCv03chan000000000000002' and platform_account_id = handle from accounts where id = 'aaaaaaaa-0000-0000-0000-000000000003'), 'v0.3: it takes the channel ID');
+select pg_temp.refused($$select resolve_youtube_account('aaaaaaaa-0000-0000-0000-000000000003', 'not-a-channel', null)$$, 'v0.3: resolving to something that is not a channel ID');
+update accounts set last_checked_at = now(), last_error = 'Instagram token expired' where id = 'aaaaaaaa-0000-0000-0000-000000000003';
+select pg_temp.check((select last_error from accounts where id = 'aaaaaaaa-0000-0000-0000-000000000003') = 'Instagram token expired', 'v0.3: tracking status is stored on the account');
+
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000d';
+select pg_temp.refused($$select resolve_youtube_account('aaaaaaaa-0000-0000-0000-000000000003', 'UCv03chan000000000000003', 'x')$$, 'v0.3: an outsider resolving an account');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+delete from libraries where id = '11111111-1111-1111-1111-111111111112';
 reset role;
+
+-- v0.3: Google sign-in gives full_name, which becomes the display name
+insert into auth.users (id, email, raw_user_meta_data) values ('00000000-0000-0000-0000-0000000000f7', 'google.madeup@example.com', '{"full_name":"Made Up Google"}');
+select pg_temp.check((select display_name from profiles where id = '00000000-0000-0000-0000-0000000000f7') = 'Made Up Google', 'v0.3: Google sign-in uses the Google name');
+
 select 'ALL ROLE TESTS PASSED' as result;
+

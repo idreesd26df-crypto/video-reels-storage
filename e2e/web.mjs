@@ -118,10 +118,28 @@ const shot = async (page, name) => {
 };
 
 try {
-  // Sign-in screens
-  const p0 = await ctx.newPage(); await p0.setViewportSize({ width: 1440, height: 900 });
+  // Sign-in screens, and Google sign-in up to Google's own page (no real Google account here)
+  const gctx = await browser.newContext();
+  const p0 = await gctx.newPage(); await p0.setViewportSize({ width: 1440, height: 900 });
   await p0.goto('http://127.0.0.1:5174/'); await shot(p0, '00-connect');
-  await p0.close();
+  await p0.getByLabel('Project URL').fill(SB_URL);
+  await p0.getByLabel('Public (anon) key').fill(ANON);
+  await p0.getByRole('button', { name: 'Connect' }).click();
+  await p0.getByRole('button', { name: 'Continue with Google' }).waitFor({ timeout: 10000 });
+  check(true, 'Google button shows when the project has Google sign-in on');
+  await shot(p0, '01-sign-in-google');
+  let googleUrl = '';
+  p0.on('request', (r) => { if (r.url().startsWith('https://accounts.google.com/')) googleUrl = r.url(); });
+  await p0.goto('http://127.0.0.1:5174/#/invite/abcdef123456');
+  await p0.getByRole('button', { name: 'Continue with Google' }).click();
+  for (let i = 0; i < 30 && !googleUrl; i++) await sleep(500);
+  const g = googleUrl ? new URL(googleUrl) : null;
+  check(!!g && g.searchParams.get('client_id') === 'made-up-client-id.apps.googleusercontent.com' && g.searchParams.get('redirect_to') === 'http://127.0.0.1:5174/',
+    'Continue with Google goes through Supabase to Google with the right return address', googleUrl.slice(0, 200));
+  await p0.goto('http://127.0.0.1:5174/?error=access_denied&error_description=Made-up%20refusal');
+  check(await p0.evaluate(() => localStorage.getItem('vl-pending-invite')) === 'abcdef123456', 'an invite link is kept through the Google sign-in');
+  await p0.getByText('Google sign-in failed: Made-up refusal').waitFor({ timeout: 10000 }).then(() => check(true, 'a refused Google sign-in shows a clear message'), () => check(false, 'a refused Google sign-in shows a clear message'));
+  await gctx.close();
 
   const page = await openAs(owner, 'owner');
   await page.getByRole('heading', { name: 'Library' }).waitFor({ timeout: 15000 });
@@ -177,6 +195,18 @@ try {
   await page.goto('http://127.0.0.1:5174/#/accounts');
   await page.getByText('48.2K').waitFor({ timeout: 5000 });
   check(true, 'competitors page shows followers from the profile snapshot');
+  // v0.3: YouTube @name link and Instagram accounts (made-up API stand-in must be running)
+  const track = async (link) => { await page.getByLabel('Track a competitor').fill(link); await page.getByRole('button', { name: 'Track', exact: true }).click(); };
+  await track('https://www.youtube.com/@MadeUpChannel');
+  await page.getByText('Made Up Channel').waitFor({ timeout: 15000 }).then(() => check(true, 'a YouTube @name link finds the channel and its name'), () => check(false, 'a YouTube @name link finds the channel and its name'));
+  await track('instagram.com/madeup.reels');
+  await page.getByText('Made Up Reels').waitFor({ timeout: 15000 }).then(() => check(true, 'an Instagram Business account is checked and named'), () => check(false, 'an Instagram Business account is checked and named'));
+  await track('https://www.instagram.com/madeup.personal/');
+  await page.getByText(/only those can be tracked/).first().waitFor({ timeout: 15000 }).then(() => check(true, 'a personal Instagram account shows why it cannot be tracked'), () => check(false, 'a personal Instagram account shows why it cannot be tracked'));
+  await shot(page, '21-competitors-v03-light');
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  await shot(page, '21-competitors-v03-dark');
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
   await page.goto('http://127.0.0.1:5174/#/alerts');
   await page.locator('.alert-item').first().waitFor();
   check(await page.locator('.nav .count').count() === 1, 'unread alert count shows in the sidebar');
@@ -216,9 +246,11 @@ try {
   const fpage = await openAs(friend, 'friend', ctx2);
   await fpage.getByRole('heading', { name: 'Create your first library' }).waitFor({ timeout: 10000 });
   await shot(fpage, '30-friend-first-library');
-  await fpage.goto(link);
+  // Same path as a friend coming back from Google sign-in with an invite kept
+  await fpage.evaluate((code) => localStorage.setItem('vl-pending-invite', code), link.split('/').pop());
+  await fpage.reload();
   await fpage.locator('.vcard').first().waitFor({ timeout: 15000 }).catch(async (e) => { await fpage.screenshot({ path: join(out, 'fail-friend.png') }); console.log('friend url', fpage.url()); throw e; });
-  check(await fpage.locator('.vcard').count() === 8, 'friend opens the invite link and sees the shared library');
+  check(await fpage.locator('.vcard').count() === 8, 'friend joins through an invite kept across sign-in and sees the shared library');
   // Realtime: owner saves a new video, friend sees it without reloading
   await owner.c.rpc('save_video', { p: { library_id: lib, platform: 'tiktok', platform_id: '7399999999999999999', format: 'short', url: 'https://www.tiktok.com/@newcreator_demo/video/7399999999999999999',
     caption: 'Brand new save from the owner', client_id: crypto.randomUUID(), author_handle: 'newcreator_demo' } }).throwOnError();

@@ -5,7 +5,9 @@ export default defineConfig({
   manifest: {
     name: 'Video Library',
     description: 'Save competitor videos from YouTube, TikTok and Instagram into a library you share with friends.',
-    permissions: ['storage', 'contextMenus', 'alarms', 'activeTab', 'notifications'],
+    // Fixed extension ID (aimilfijkimeccbcamhalplfhclaeehb) for everyone who loads it, so one Google sign-in redirect works for all
+    key: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxuu7UgHi+oslHTQBFrn5KxnfvvwU1xgYJETVcShDRmirQ9wFqpJKB3ukn1Rv/YyEN/fcUVAL3H4iR2MgmGjOkMno8D/eqqEP1jD/5aUETl9KaQW5Xp8tcJw7AiS+1vCyyYmXNKiRAVd8uIYwBmpEu0HPsnyx7cIr2yOx41RXZm48wh0Jmz/ezxq59mMBENcXVILCTiBYqvIAKb9i1FONSuclTHpm4MdHYv7x7r6zk1Eypz8n8XCpzoA0GrewscnbSA4+V4gJx5g9XxzCp0PezujLYDCWyfyHc+5Z8mxU+WuzQH0loHomvVOVoaOP//frE7DRoQyKoybU5GcYAgoXbQIDAQAB',
+    permissions: ['storage', 'contextMenus', 'alarms', 'activeTab', 'notifications', 'identity'],
     host_permissions: [
       'https://www.youtube.com/*',
       'https://m.youtube.com/*',

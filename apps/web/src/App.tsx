@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Bell, CalendarDays, Clapperboard, KanbanSquare, LogOut, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus } from 'lucide-react';
-import { forgetWebConfig, loadWebConfig, saveWebConfig, sb } from './lib/client';
+import { forgetWebConfig, googleEnabled, loadWebConfig, rememberInvite, saveWebConfig, sb, takeRememberedInvite } from './lib/client';
 import { go, useRoute } from './lib/router';
 import { SessionProvider, useSession } from './lib/session';
-import { Field, Logo, Notice, Spinner, ToastProvider, useToast, Avatar } from './ui/kit';
+import { Field, GoogleMark, Logo, Notice, Spinner, ToastProvider, useToast, Avatar } from './ui/kit';
 import { LibraryPage } from './pages/Library';
 import { AccountsPage } from './pages/Accounts';
 import { AlertsPage } from './pages/Alerts';
@@ -71,8 +71,29 @@ function Auth() {
   const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [name, setName] = useState('');
   const [msg, setMsg] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const inviting = location.hash.startsWith('#/invite/');
+  const [google, setGoogle] = useState(false);
+  useEffect(() => { void googleEnabled().then(setGoogle); }, []);
+  // A Google sign-in that failed comes back with ?error_description=...
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    const problem = q.get('error_description') ?? q.get('error');
+    if (problem) { setError(`Google sign-in failed: ${problem.slice(0, 200)}`); history.replaceState(null, '', location.pathname + location.hash); }
+  }, []);
+  async function withGoogle() {
+    setError(''); setBusy(true);
+    // Read the address now, not at first render: the invite link may have been opened after this page
+    if (location.hash.startsWith('#/invite/')) rememberInvite(location.hash.split('/')[2] ?? null);
+    const { error } = await sb().auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${location.origin}${location.pathname}` } });
+    if (error) { setError(error.message); setBusy(false); }
+  }
   return (
     <AuthCard title={mode === 'in' ? 'Welcome back' : 'Create your account'} sub={inviting ? 'Sign in or create an account to join the shared library.' : 'Save and share competitor videos with your team.'}>
+      {google && (
+        <div className="stack">
+          <button type="button" className="btn btn-secondary btn-lg btn-google" onClick={withGoogle} disabled={busy}><GoogleMark /> Continue with Google</button>
+          <div className="or"><span>or use email</span></div>
+        </div>
+      )}
       <form className="stack" onSubmit={async (e) => {
         e.preventDefault(); setError(''); setMsg(''); setBusy(true);
         if (mode === 'in') {
@@ -118,6 +139,9 @@ function Shell() {
   const toast = useToast();
   const page = route[0] ?? 'library';
   const unread = useUnreadAlerts(library?.id ?? null, userId);
+
+  // An invite link opened before a Google sign-in
+  useEffect(() => { const code = takeRememberedInvite(); if (code && route[0] !== 'invite') go(`invite/${code}`); }, []);
 
   // Accept an invite link
   useEffect(() => {

@@ -59,7 +59,12 @@ describe('helpers', () => {
     expect(parseAccountUrl('https://instagram.com/madeupbrand/')).toMatchObject({ platform: 'instagram', handle: 'madeupbrand' });
     expect(parseAccountUrl('https://www.youtube.com/channel/UCmadeup0000000000000000')).toMatchObject({ platform: 'youtube', platform_account_id: 'UCmadeup0000000000000000' });
     expect(parseAccountUrl('https://www.instagram.com/reel/abc/')).toBeNull();
-    expect(parseAccountUrl('https://www.youtube.com/@somehandle')).toBeNull();
+    expect(parseAccountUrl('https://www.youtube.com/@SomeHandle/videos')).toEqual({ platform: 'youtube', handle: '@somehandle', url: 'https://www.youtube.com/@somehandle' });
+    expect(parseAccountUrl('youtube.com/@madeup.shop')).toMatchObject({ handle: '@madeup.shop' });
+    expect(parseAccountUrl('https://www.youtube.com/user/MadeUpOld')).toMatchObject({ handle: 'user:MadeUpOld', url: 'https://www.youtube.com/user/MadeUpOld' });
+    expect(parseAccountUrl('https://www.youtube.com/c/MadeUpCustom')).toBeNull();
+    expect(parseAccountUrl('https://www.youtube.com/watch?v=abc')).toBeNull();
+    expect(parseAccountUrl('https://www.instagram.com/MadeUpBrand/')).toMatchObject({ handle: 'madeupbrand' });
     expect(parseAccountUrl('not a url')).toBeNull();
   });
   it('builds a Monday-first month grid', () => {
@@ -78,5 +83,16 @@ describe('outlier', () => {
     expect(outlier({ alerts: { ratio: 4.5 } })).toBe(4.5);
     expect(outlier({ alerts: [{ ratio: 3 }, { ratio: 5 }] })).toBe(5);
     expect(outlier({ alerts: [] })).toBeNull();
+  });
+});
+
+import { accountLabel } from '../src/lib/model';
+describe('accountLabel', () => {
+  it('names creators without showing channel IDs', () => {
+    expect(accountLabel({ platform: 'youtube', handle: 'UCmadeup0000000000000000', display_name: null })).toBe('YouTube channel');
+    expect(accountLabel({ platform: 'youtube', handle: '@madeup', display_name: null })).toBe('@madeup');
+    expect(accountLabel({ platform: 'youtube', handle: 'user:MadeUp', display_name: null })).toBe('MadeUp');
+    expect(accountLabel({ platform: 'instagram', handle: 'madeup', display_name: 'Made Up' })).toBe('Made Up');
+    expect(accountLabel({ platform: 'tiktok', handle: 'madeup', display_name: null })).toBe('@madeup');
   });
 });

@@ -26,6 +26,8 @@ export type Msg =
   | { type: 'sign-in'; email: string; password: string }
   | { type: 'sign-up'; email: string; password: string; displayName: string }
   | { type: 'sign-out' }
+  | { type: 'google-available' }
+  | { type: 'sign-in-google' }
   | { type: 'libraries' }
   | { type: 'create-library'; name: string }
   | { type: 'set-default-library'; library_id: string }

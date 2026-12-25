@@ -4,7 +4,7 @@ import type { Breakdown } from '@vl/core';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { breakdown as runAi } from '../lib/ai';
-import { bestStats, formatCount, outlier, timeAgo, VIDEO_SELECT, type VideoRow } from '../lib/model';
+import { accountLabel, bestStats, formatCount, outlier, timeAgo, VIDEO_SELECT, type VideoRow } from '../lib/model';
 import { canEdit, useSession } from '../lib/session';
 import { Avatar, Drawer, Empty, Notice, PlatformBadge, Spinner, Thumb, useToast } from '../ui/kit';
 
@@ -45,7 +45,7 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
 
   const s = bestStats(v);
   const o = outlier(v);
-  const who = v.accounts?.display_name ?? (v.accounts?.handle ? `@${v.accounts.handle}` : null);
+  const who = v.accounts ? accountLabel({ platform: v.platform, handle: v.accounts.handle, display_name: v.accounts.display_name }) : null;
 
   async function saveNotes() {
     if (notes === null || notes === (v!.notes ?? '')) return;

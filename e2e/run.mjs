@@ -73,6 +73,7 @@ try {
   let sw = ctx.serviceWorkers()[0] ?? await ctx.waitForEvent('serviceworker', { timeout: 15000 });
   const extId = new URL(sw.url()).host;
   check(!!extId, 'extension loads in Chromium');
+  check(extId === 'aimilfijkimeccbcamhalplfhclaeehb', `extension has the fixed ID for Google sign-in (${extId})`);
 
   // Popup: connect, create account, create library
   const run = Date.now().toString(36);
@@ -85,6 +86,8 @@ try {
   await popup.getByLabel('Public (anon) key').fill(ANON);
   await popup.getByLabel('Web app address (optional)').fill('http://127.0.0.1:5173');
   await popup.getByRole('button', { name: 'Connect' }).click();
+  await popup.getByRole('button', { name: 'Continue with Google' }).waitFor({ timeout: 10000 }).then(() => check(true, 'popup offers Continue with Google'), () => check(false, 'popup offers Continue with Google'));
+  await popup.screenshot({ path: join(out, '01b-popup-sign-in-google.png') });
   await popup.getByRole('button', { name: /new here/i }).click();
   await popup.getByLabel('Your name').fill('E2E Tester');
   await popup.getByLabel('Email').fill(email);

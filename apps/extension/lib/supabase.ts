@@ -9,6 +9,8 @@ export function makeClient(config: Config, kv: KV) {
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: false,
+      // Google sign-in returns a one-time code that is swapped for a session here
+      flowType: 'pkce',
     },
   });
 }
