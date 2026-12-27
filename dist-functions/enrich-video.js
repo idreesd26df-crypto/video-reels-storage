@@ -1,0 +1,459 @@
+// _shared/enrich.ts
+var obj = (v) => v && typeof v === "object" ? v : {};
+var s = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
+var n = (v) => typeof v === "string" && /^\d+$/.test(v) ? Number(v) : typeof v === "number" ? v : void 0;
+var httpUrl = (v) => {
+  const u = s(v);
+  return u && /^https?:\/\//i.test(u) ? u : void 0;
+};
+function isoDurationSeconds(d) {
+  const m = d.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
+  if (!m || d === "P" || d === "PT") return null;
+  const [, days, h, min, sec] = m.map((x) => Number(x ?? 0));
+  return days * 86400 + h * 3600 + min * 60 + sec;
+}
+function parseYouTubeVideo(body) {
+  const item = obj(body).items?.[0];
+  if (!item) return null;
+  const sn = obj(obj(item).snippet), st = obj(obj(item).statistics), cd = obj(obj(item).contentDetails);
+  const th = obj(sn.thumbnails);
+  const stats = {};
+  const views = n(st.viewCount), likes = n(st.likeCount), comments = n(st.commentCount);
+  if (views !== void 0) stats.views = views;
+  if (likes !== void 0) stats.likes = likes;
+  if (comments !== void 0) stats.comments = comments;
+  const out = { stats };
+  const put = (k, v) => {
+    if (v !== void 0) out[k] = v;
+  };
+  put("title", s(sn.title));
+  put("caption", s(sn.description));
+  put("published_at", s(sn.publishedAt));
+  put("thumbnail_url", httpUrl(obj(th.high).url) ?? httpUrl(obj(th.medium).url) ?? httpUrl(obj(th.default).url));
+  put("channel_id", s(sn.channelId));
+  put("channel_title", s(sn.channelTitle));
+  const dur = s(cd.duration);
+  put("duration_seconds", dur ? isoDurationSeconds(dur) : void 0);
+  return out;
+}
+function parseTikTokOembed(body) {
+  const b = obj(body);
+  const out = {};
+  const t = s(b.title), a = s(b.author_unique_id), th = httpUrl(b.thumbnail_url);
+  if (t) out.title = t;
+  if (a) out.author_handle = a;
+  if (th) out.thumbnail_url = th;
+  return out;
+}
+function formatFromDuration(seconds) {
+  return seconds != null && seconds <= 180 ? "short" : "long";
+}
+function channelLookup(handle) {
+  if (/^UC[A-Za-z0-9_-]{22}$/.test(handle)) return { id: handle };
+  const at = handle.match(/^@([A-Za-z0-9._-]{3,30})$/);
+  if (at) return { forHandle: `@${at[1]}` };
+  const user = handle.match(/^user:([A-Za-z0-9]{1,40})$/);
+  if (user) return { forUsername: user[1] };
+  return null;
+}
+function parseChannel(body) {
+  const item = obj(body).items?.[0];
+  const id = s(obj(item).id);
+  if (!id || !/^UC[A-Za-z0-9_-]{22}$/.test(id)) return null;
+  return { id, title: s(obj(obj(item).snippet).title), subscribers: n(obj(obj(item).statistics).subscriberCount) };
+}
+var IG_MEDIA_FIELDS = "id,caption,like_count,comments_count,view_count,media_type,media_product_type,permalink,timestamp,thumbnail_url";
+function igDiscoveryUrl(base, igUserId, username, limit, mediaFields = IG_MEDIA_FIELDS) {
+  if (!/^\d{5,25}$/.test(igUserId) || !/^[A-Za-z0-9._]{1,30}$/.test(username)) return null;
+  const fields = `business_discovery.username(${username}){username,name,followers_count,media_count,media.limit(${Math.min(Math.max(limit, 1), 50)}){${mediaFields}}}`;
+  const u = new URL(`${base.replace(/\/$/, "")}/${igUserId}`);
+  u.searchParams.set("fields", fields);
+  return u.toString();
+}
+function parseIgDiscovery(body) {
+  const bd = obj(obj(body).business_discovery);
+  const username = s(bd.username);
+  if (!username) return null;
+  const data = obj(bd.media).data;
+  const posts = (Array.isArray(data) ? data : []).flatMap((m) => {
+    const o = obj(m);
+    const isVideo = o.media_type === "VIDEO" || o.media_product_type === "REELS";
+    const permalink = s(o.permalink);
+    const code = permalink?.match(/^https:\/\/www\.instagram\.com\/(?:[A-Za-z0-9._]+\/)?(?:reel|reels|p|tv)\/([A-Za-z0-9_-]{5,40})\/?/)?.[1];
+    const id = code ?? s(o.id);
+    if (!isVideo || !id) return [];
+    const url = code ? `https://www.instagram.com/reel/${code}/` : permalink && /^https:\/\//.test(permalink) ? permalink : null;
+    if (!url) return [];
+    const thumb = s(o.thumbnail_url);
+    return [{
+      platform_id: id,
+      url,
+      ...s(o.caption) ? { caption: s(o.caption).slice(0, 5e3) } : {},
+      ...s(o.timestamp) ? { published_at: s(o.timestamp) } : {},
+      ...thumb && /^https:\/\//.test(thumb) ? { thumbnail_url: thumb } : {},
+      ...n(o.view_count) !== void 0 ? { views: n(o.view_count) } : {},
+      ...n(o.like_count) !== void 0 ? { likes: n(o.like_count) } : {},
+      ...n(o.comments_count) !== void 0 ? { comments: n(o.comments_count) } : {}
+    }];
+  });
+  return { username, ...s(bd.name) ? { name: s(bd.name) } : {}, ...n(bd.followers_count) !== void 0 ? { followers: n(bd.followers_count) } : {}, posts };
+}
+function igErrorMessage(body, status) {
+  const e = obj(obj(body).error);
+  const code = n(e.code);
+  const msg = s(e.message) ?? `Instagram answered ${status}`;
+  if (code === 190) return "Instagram access token expired or is invalid; make a new one (README step 7)";
+  if (code === 110 || /business_discovery|Cannot find User|does not exist/i.test(msg)) return "Not found as a Business or Creator account; only those can be tracked";
+  if (code === 4 || code === 17 || code === 32 || code === 613) return "Instagram rate limit reached; it will try again tomorrow";
+  return msg.slice(0, 200);
+}
+
+// _shared/enrich-run.ts
+var env = (k) => typeof Deno !== "undefined" ? Deno.env.get(k) : void 0;
+async function enrichVideo(db, video) {
+  const filled = [];
+  try {
+    if (video.platform === "youtube") {
+      const key = env("YOUTUBE_API_KEY");
+      if (!key) return { filled, note: "YOUTUBE_API_KEY is not set" };
+      const api = new URL(`${env("YOUTUBE_API_BASE") ?? "https://www.googleapis.com/youtube/v3"}/videos`);
+      api.searchParams.set("part", "snippet,statistics,contentDetails");
+      api.searchParams.set("id", video.platform_id);
+      api.searchParams.set("key", key);
+      const res = await fetch(api, { signal: AbortSignal.timeout(8e3) });
+      if (!res.ok) return { filled, note: `YouTube API answered ${res.status}` };
+      const yt = parseYouTubeVideo(await res.json());
+      if (!yt) return { filled, note: "video not found on YouTube" };
+      let accountId = video.account_id;
+      if (yt.channel_id) {
+        const [acc] = await db.upsert("accounts", {
+          library_id: video.library_id,
+          platform: "youtube",
+          handle: yt.channel_id,
+          platform_account_id: yt.channel_id,
+          display_name: yt.channel_title ?? null,
+          url: `https://www.youtube.com/channel/${yt.channel_id}`,
+          updated_at: (/* @__PURE__ */ new Date()).toISOString()
+        }, "library_id,platform,handle");
+        if (acc) {
+          accountId = acc.id;
+          filled.push("account");
+        }
+      }
+      const patch = {
+        title: yt.title ?? video.title,
+        caption: video.caption ?? yt.caption ?? null,
+        published_at: yt.published_at ?? video.published_at,
+        thumbnail_url: yt.thumbnail_url ?? video.thumbnail_url,
+        account_id: accountId,
+        updated_at: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      if (!["extension", "tracked"].includes(video.saved_via ?? "extension") && yt.duration_seconds != null && !String(video.url).includes("/shorts/")) {
+        patch.format = formatFromDuration(yt.duration_seconds);
+        if (patch.format === "short") patch.url = `https://www.youtube.com/shorts/${video.platform_id}`;
+        filled.push("format");
+      }
+      await db.update("videos", `id=eq.${video.id}`, patch);
+      filled.push("title", "published_at", "thumbnail_url");
+      if (Object.keys(yt.stats).length) {
+        await db.insert("video_stats", { library_id: video.library_id, video_id: video.id, ...yt.stats, source: "api" });
+        filled.push("stats");
+      }
+    } else if (video.platform === "tiktok") {
+      const api = new URL(env("TIKTOK_OEMBED_URL") ?? "https://www.tiktok.com/oembed");
+      api.searchParams.set("url", video.url);
+      const res = await fetch(api, { signal: AbortSignal.timeout(8e3) });
+      if (!res.ok) return { filled, note: `TikTok oEmbed answered ${res.status}` };
+      const o = parseTikTokOembed(await res.json());
+      const patch = {};
+      if (!video.title && o.title) patch.title = o.title;
+      if (!video.thumbnail_url && o.thumbnail_url) patch.thumbnail_url = o.thumbnail_url;
+      if (!video.account_id && o.author_handle && /^[A-Za-z0-9._]{1,40}$/.test(o.author_handle)) {
+        const [acc] = await db.upsert("accounts", {
+          library_id: video.library_id,
+          platform: "tiktok",
+          handle: o.author_handle,
+          url: `https://www.tiktok.com/@${o.author_handle}`,
+          updated_at: (/* @__PURE__ */ new Date()).toISOString()
+        }, "library_id,platform,handle");
+        if (acc) patch.account_id = acc.id;
+        if (/\/@\/video\/|\/share\/video\/|\/embed\//.test(video.url)) patch.url = `https://www.tiktok.com/@${o.author_handle}/video/${video.platform_id}`;
+      }
+      if (Object.keys(patch).length) {
+        await db.update("videos", `id=eq.${video.id}`, { ...patch, updated_at: (/* @__PURE__ */ new Date()).toISOString() });
+        filled.push(...Object.keys(patch));
+      }
+    }
+    return { filled };
+  } catch (e) {
+    return { filled, note: `lookup failed: ${e.message}` };
+  }
+}
+
+// _shared/webpush.ts
+var enc = new TextEncoder();
+function b64u(bytes) {
+  let s2 = "";
+  for (const b of bytes) s2 += String.fromCharCode(b);
+  return btoa(s2).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function fromB64u(s2) {
+  const pad = s2.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s2.length + 3) % 4);
+  const bin = atob(pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+var concat = (...a) => {
+  const out = new Uint8Array(a.reduce((n2, x) => n2 + x.length, 0));
+  let o = 0;
+  for (const x of a) {
+    out.set(x, o);
+    o += x.length;
+  }
+  return out;
+};
+async function hkdf(salt, ikm, info, bytes) {
+  const key = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, key, bytes * 8));
+}
+async function encryptPayload(target, payload, salt = crypto.getRandomValues(new Uint8Array(16))) {
+  const uaPublic = fromB64u(target.p256dh);
+  const authSecret = fromB64u(target.auth);
+  if (uaPublic.length !== 65 || authSecret.length < 16) throw new Error("bad subscription keys");
+  const as = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", as.publicKey));
+  const uaKey = await crypto.subtle.importKey("raw", uaPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, as.privateKey, 256));
+  const ikm = await hkdf(authSecret, shared, concat(enc.encode("WebPush: info\0"), uaPublic, asPublic), 32);
+  const cek = await hkdf(salt, ikm, enc.encode("Content-Encoding: aes128gcm\0"), 16);
+  const nonce = await hkdf(salt, ikm, enc.encode("Content-Encoding: nonce\0"), 12);
+  const key = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, key, concat(payload, new Uint8Array([2]))));
+  const header = new Uint8Array(16 + 4 + 1 + 65);
+  header.set(salt, 0);
+  new DataView(header.buffer).setUint32(16, 4096);
+  header[20] = 65;
+  header.set(asPublic, 21);
+  return concat(header, cipher);
+}
+async function vapidAuth(endpoint, keys, now = Math.floor(Date.now() / 1e3)) {
+  const pub = fromB64u(keys.publicKey);
+  if (pub.length !== 65) throw new Error("VAPID public key must be 65 bytes");
+  const jwk = { kty: "EC", crv: "P-256", x: b64u(pub.slice(1, 33)), y: b64u(pub.slice(33, 65)), d: keys.privateKey, ext: true };
+  const key = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const head = b64u(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const body = b64u(enc.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: now + 12 * 3600, sub: keys.subject })));
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(`${head}.${body}`)));
+  return `vapid t=${head}.${body}.${b64u(sig)}, k=${keys.publicKey}`;
+}
+function knownPushService(endpoint) {
+  let u;
+  try {
+    u = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "https:" || u.port) return false;
+  const h = u.hostname.toLowerCase();
+  return h === "fcm.googleapis.com" || h === "updates.push.services.mozilla.com" || h === "web.push.apple.com" || h.endsWith(".push.apple.com") || h.endsWith(".notify.windows.com");
+}
+async function sendPush(target, message, keys, f = fetch) {
+  if (!knownPushService(target.endpoint)) return "gone";
+  const body = await encryptPayload(target, enc.encode(JSON.stringify(message)));
+  const res = await f(target.endpoint, {
+    method: "POST",
+    headers: { Authorization: await vapidAuth(target.endpoint, keys), "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: "86400", Urgency: "normal" },
+    body,
+    signal: AbortSignal.timeout(8e3)
+  }).catch(() => null);
+  if (!res) return "failed";
+  try {
+    await res.body?.cancel();
+  } catch {
+  }
+  if (res.status === 404 || res.status === 410) return "gone";
+  return res.ok ? "ok" : "failed";
+}
+
+// _shared/push-run.ts
+function vapidKeys() {
+  const publicKey = Deno.env.get("VAPID_PUBLIC_KEY");
+  const privateKey = Deno.env.get("VAPID_PRIVATE_KEY");
+  if (!publicKey || !privateKey) return null;
+  return { publicKey, privateKey, subject: Deno.env.get("VAPID_SUBJECT") ?? "mailto:video-library@example.com" };
+}
+function appLink(path) {
+  const base = Deno.env.get("APP_URL");
+  return base && /^https?:\/\//.test(base) ? `${base.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}` : void 0;
+}
+async function pushToUsers(service, userIds, message, onlyFriendSaves = false) {
+  const keys = vapidKeys();
+  if (!keys || !userIds.length) return 0;
+  const subs = await service.select(
+    "push_subscriptions",
+    `user_id=in.(${userIds.join(",")})${onlyFriendSaves ? "&friend_saves=eq.true" : ""}&select=id,endpoint,p256dh,auth`
+  );
+  let sent = 0;
+  for (const s2 of subs) {
+    const r = await sendPush(s2, message, keys).catch(() => "failed");
+    if (r === "ok") sent++;
+    if (r === "gone") await service.call("DELETE", `push_subscriptions?id=eq.${s2.id}`).catch(() => void 0);
+  }
+  return sent;
+}
+async function notifyFriends(service, videoId) {
+  const recent = new Date(Date.now() - 10 * 60 * 1e3).toISOString();
+  const rows = await service.call(
+    "PATCH",
+    `videos?id=eq.${videoId}&friends_notified_at=is.null&source=eq.saved&created_at=gt.${recent}`,
+    { friends_notified_at: (/* @__PURE__ */ new Date()).toISOString() },
+    "return=representation"
+  );
+  const v = rows?.[0];
+  if (!v || !v.saved_by) return 0;
+  const [who] = await service.select("profiles", `id=eq.${v.saved_by}&select=display_name`);
+  const members = await service.select("library_members", `library_id=eq.${v.library_id}&user_id=neq.${v.saved_by}&select=user_id`);
+  return pushToUsers(service, members.map((m) => m.user_id), {
+    title: `${who?.display_name ?? "A friend"} saved a video`,
+    body: v.title ?? v.url,
+    url: appLink(`#/inbox`),
+    tag: `save-${v.id}`
+  }, true);
+}
+
+// _shared/rest.ts
+var Rest = class {
+  constructor(base, apikey, auth) {
+    this.base = base;
+    this.apikey = apikey;
+    this.auth = auth;
+  }
+  async call(method, path, body, prefer) {
+    const res = await fetch(`${this.base}/rest/v1/${path}`, {
+      method,
+      headers: {
+        apikey: this.apikey,
+        Authorization: this.auth,
+        "Content-Type": "application/json",
+        ...prefer ? { Prefer: prefer } : {}
+      },
+      body: body === void 0 ? void 0 : JSON.stringify(body)
+    });
+    const text = await res.text();
+    const data = text ? JSON.parse(text) : null;
+    if (!res.ok) {
+      const e = new Error(data?.message ?? `HTTP ${res.status}`);
+      e.code = data?.code;
+      throw e;
+    }
+    return data;
+  }
+  select(table, query) {
+    return this.call("GET", `${table}?${query}`);
+  }
+  insert(table, row, returning = false) {
+    return this.call("POST", table, row, returning ? "return=representation" : "return=minimal");
+  }
+  upsert(table, row, onConflict) {
+    return this.call("POST", `${table}?on_conflict=${onConflict}`, row, "resolution=merge-duplicates,return=representation");
+  }
+  update(table, filter, patch) {
+    return this.call("PATCH", `${table}?${filter}`, patch, "return=minimal");
+  }
+  rpc(fn, args) {
+    return this.call("POST", `rpc/${fn}`, args);
+  }
+};
+
+// enrich-video/index.ts
+var cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS"
+};
+var json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return json({ error: "POST only" }, 405);
+  const auth = req.headers.get("Authorization");
+  if (!auth) return json({ error: "login required" }, 401);
+  let videoId, accountId;
+  try {
+    ({ videoId, accountId } = await req.json());
+  } catch {
+    return json({ error: "bad JSON" }, 400);
+  }
+  const db = new Rest(Deno.env.get("SUPABASE_URL"), Deno.env.get("SUPABASE_ANON_KEY"), auth);
+  if (typeof accountId === "string") {
+    if (!UUID.test(accountId)) return json({ error: "accountId must be a UUID" }, 400);
+    return json(await checkAccount(db, accountId));
+  }
+  if (typeof videoId !== "string" || !UUID.test(videoId)) return json({ error: "videoId must be a UUID" }, 400);
+  let video;
+  try {
+    [video] = await db.select("videos", `id=eq.${videoId}&select=*`);
+  } catch (e) {
+    return json({ error: e.message }, 500);
+  }
+  if (!video) return json({ error: "not found" }, 404);
+  const result = await enrichVideo(db, video);
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (serviceKey && video.source === "saved") {
+    const service = new Rest(Deno.env.get("SUPABASE_URL"), serviceKey, `Bearer ${serviceKey}`);
+    const work = notifyFriends(service, video.id).catch(() => 0);
+    if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(work);
+    else await work;
+  }
+  return json(result);
+});
+async function checkAccount(db, accountId) {
+  let acc;
+  try {
+    [acc] = await db.select("accounts", `id=eq.${accountId}&select=id,library_id,platform,handle,post_limit`);
+  } catch (e) {
+    return { ok: false, note: e.message };
+  }
+  if (!acc) return { ok: false, note: "not found" };
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  if (acc.platform === "youtube") {
+    const key = Deno.env.get("YOUTUBE_API_KEY");
+    if (!key) return { ok: false, note: "YOUTUBE_API_KEY is not set" };
+    const look = channelLookup(acc.handle);
+    if (!look) return { ok: false, note: "not a YouTube channel link" };
+    const u = new URL(`${Deno.env.get("YOUTUBE_API_BASE") ?? "https://www.googleapis.com/youtube/v3"}/channels`);
+    u.searchParams.set("part", "id,snippet,statistics");
+    for (const [k, v] of Object.entries(look)) u.searchParams.set(k, v);
+    u.searchParams.set("key", key);
+    const res = await fetch(u, { signal: AbortSignal.timeout(8e3) }).catch(() => null);
+    const ch = res?.ok ? parseChannel(await res.json()) : null;
+    if (!ch) {
+      await db.update("accounts", `id=eq.${acc.id}`, { last_checked_at: now, last_error: "YouTube has no channel with this name" });
+      return { ok: false, note: "channel not found" };
+    }
+    const id = await db.rpc("resolve_youtube_account", { acc: acc.id, channel_id: ch.id, title: ch.title ?? null });
+    await db.update("accounts", `id=eq.${id}`, { last_checked_at: now, last_error: null });
+    if (ch.subscribers !== void 0) await db.insert("account_snapshots", { library_id: acc.library_id, account_id: id, followers: ch.subscribers, source: "api" });
+    return { ok: true, accountId: id };
+  }
+  if (acc.platform === "instagram") {
+    const igUser = Deno.env.get("IG_USER_ID");
+    const token = Deno.env.get("IG_ACCESS_TOKEN");
+    if (!igUser || !token) return { ok: false, note: "Instagram tracking is not set up (README step 7)" };
+    const url = igDiscoveryUrl(Deno.env.get("IG_GRAPH_BASE") ?? "https://graph.facebook.com/v27.0", igUser, acc.handle, 1, "id");
+    if (!url) return { ok: false, note: "not an Instagram username" };
+    const res = await fetch(`${url}&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(8e3) }).catch(() => null);
+    const body = res ? await res.json().catch(() => ({})) : {};
+    const p = res?.ok ? parseIgDiscovery(body) : null;
+    if (!p) {
+      const msg = res ? igErrorMessage(body, res.status) : "Instagram did not answer";
+      await db.update("accounts", `id=eq.${acc.id}`, { last_checked_at: now, last_error: msg });
+      return { ok: false, note: msg };
+    }
+    await db.update("accounts", `id=eq.${acc.id}`, { display_name: p.name ?? null, last_checked_at: now, last_error: null });
+    if (p.followers !== void 0) await db.insert("account_snapshots", { library_id: acc.library_id, account_id: acc.id, followers: p.followers, source: "api" });
+    return { ok: true, accountId: acc.id };
+  }
+  return { ok: true, accountId: acc.id, note: "nothing to check for this platform" };
+}
