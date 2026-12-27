@@ -1,8 +1,19 @@
-# Video Library v0.7
+# Video Library v0.8
 
 Save competitor videos from YouTube, Shorts, TikTok and Instagram Reels into libraries you share with friends,
 then study them, track the creators and plan your own versions. Free to run: Supabase free tier, a free static
 host, and free AI (Chrome's built-in AI, a free Gemini key, or Ollama on your computer).
+
+What's new in v0.8:
+- **Hook swipe file.** Tick hooks on the Hooks page (or use everything shown) and export them grouped by hook type:
+  **Copy all**, Markdown, CSV, or a printable page (save as PDF). **Suggest type** asks the server's free Gemini key for a
+  hook type (one call per press, inside the daily limit of 100 tag suggestions).
+- **Save idea and Week plan.** From any video: angle, product, owner, status (Idea → Scripted → Filmed → Posted) and a day,
+  on the pipeline tables. **Week plan** shows each person's ideas by day (a list on phones) and ideas without a day.
+- **Products from the page (extension).** On a TikTok video showing a TikTok Shop product, or a TikTok product page,
+  **Save product** puts it in Products (name, price as shown, clean link) and links it to the video (saving the video
+  first if needed). Only what the open page shows is read; nothing is fetched. The web app pastes a product by link and name.
+- **Phone-first web app:** library picker on phones, 44 px tap targets, bottom-sheet dialogs, Save kept in reach.
 
 What's new in v0.7:
 - **Extension: tag while you save.** After the instant save, **+ Tag & note** on the page opens a small panel with your
@@ -47,20 +58,20 @@ What's in v0.2:
 ### 1. Make the database (Supabase)
 1. Create a free project at supabase.com.
 2. Open **SQL Editor**. Paste and **Run** each file in `supabase/migrations/`, one at a time, in this order:
-   `20261224000001_core.sql`, `20261225000002_phases_2_to_5.sql`, `20261225000003_realtime_more.sql`, `20261225000004_v03.sql`, `20261227000005_v04_mobile.sql`, `20261228000006_v06_creator_tools.sql`, then `20261229000007_v07_format_check.sql`.
-   (Coming from v0.6: run only `20261229000007_v07_format_check.sql`. From v0.4 or v0.5: the last two. From v0.3: the last three. From v0.2: the last four.)
+   `20261224000001_core.sql`, `20261225000002_phases_2_to_5.sql`, `20261225000003_realtime_more.sql`, `20261225000004_v03.sql`, `20261227000005_v04_mobile.sql`, `20261228000006_v06_creator_tools.sql`, `20261229000007_v07_format_check.sql`, then `20261230000008_v08_ideas_products.sql`.
+   (Coming from v0.7: run only `20261230000008_v08_ideas_products.sql`. From v0.6: the last two. From v0.4 or v0.5: the last three. From v0.3: the last four. From v0.2: the last five.)
 3. **Authentication > Sign In / Providers**: Email is on. To let friends in without a confirmation email, turn off **Confirm email**.
 4. **Project Settings > API**: copy the **Project URL** and the **anon public** key. The apps never ask anyone for them: the Project URL is built into
    each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.7.0.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.8.0.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.7.0.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.8.0.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
@@ -123,7 +134,7 @@ Renew the token every 60 days (repeat steps 3, 5 and 6). When it expires, the Co
 1. Open the web app on the phone. **Android (Chrome):** menu, **Install app**. **iPhone (Safari):** Share, **Add to Home Screen**.
 2. In the app open **More > Save from your phone**. It walks through each way, with your save address filled in:
    - **iPhone:** make a save key in **Settings > Save keys**, then build two Shortcuts (one in the Share menu, one for Back Tap or the Action button). Apple only imports Shortcut files that were shared through iCloud, so you build them from the steps (about 5 minutes).
-   - **Android:** the installed app is already in the Share menu. For one-tap saving and a Quick Settings tile, install `video-library-android-0.7.0.apk` (Android asks once to allow installs from Chrome or Files), open it and paste a save key (the save address is built in).
+   - **Android:** the installed app is already in the Share menu. For one-tap saving and a Quick Settings tile, install `video-library-android-0.8.0.apk` (Android asks once to allow installs from Chrome or Files), open it and paste a save key (the save address is built in).
 3. **YouTube playlist import** (library owner): in **Settings**, paste a playlist link. Make the playlist Unlisted in YouTube; Watch Later can't be read.
 4. **Import** (More > Import): pick the .zip from TikTok's **Download your data** or Instagram's **Download your information** (JSON format). It is read on the device; only video links are sent.
 
@@ -190,6 +201,33 @@ Every build talks to one library only, so nobody pastes a Project URL or key, an
   is ignored and removed from the address).
 - Your own copy: put your Project URL and config worker address in `apps/web/.env.production`, `apps/extension/.env.production`
   (also `WXT_WEB_APP_URL`) and the `SUPABASE_URL` / `CONFIG_URL` defaults in `apps/android/build.sh`, then build.
+
+## Ideas, products and the phone pass (v0.8.0)
+- **Hooks swipe file:** tick hooks (a bar appears; on phones above the tab bar), **Swipe file** groups them by first hook
+  type (biggest group first, untyped last, most views first) as Copy all, Markdown (`.md`), CSV (formula-safe) or a
+  printable page. **Suggest type** (per hook, or up to 10 ticked hooks) calls `suggest-tags` and offers its hook tags;
+  a tap adds one as an AI tag (dashed). It stops at the daily limit.
+- **Save idea** (video panel) opens the idea dialog with the title, kept AI hook (or the video's own hook), first linked
+  product and you as owner filled in; ideas have an **angle** (new `pipeline_items.angle`). Stage names read Idea,
+  Scripted, Filmed, Posted. **Week plan** (`#/week`): owners and editors by day, "Nobody yet" for unassigned ideas or
+  people who left, previous/next week, + on each day, ideas without a day.
+- **Products:** `save_product(p jsonb)` (security invoker, owners and editors only): finds the product by link (any
+  case) or, without a link, by name; fills only empty price, currency, price text and shop (what someone typed is
+  kept); links it to a video in the same library. The extension's content script reads TikTok Shop links on TikTok
+  pages (`/view/product/ID`, `/shop/pdp/slug/ID`) and product pages (heading, or og:title only when og:url names that
+  product; first price that isn't struck through). Tracking parameters are dropped; affiliate tags and `ref` stay.
+  Settings has an on/off switch. The web app pastes a product by link + name (name guessed from the link's words).
+- **Phone pass:** library picker at the top on phones (with more than one library) and on More; 44 px buttons, fields
+  and tabs (chips 36 px with a 44 px touch area); dialogs as bottom sheets with sticky actions; sticky Save; board
+  columns snap; toasts stay clear of sticky bars.
+- **Fixed:** music-video labels anywhere in a title hid its hook; stale TikTok/Instagram head tags after moving to
+  another video without a reload; the video panel could show the previous video after quick moves; the video panel was
+  wider than a 360 px phone; the swipe file sheet clashed with an Inbox class; Android queued non-video shares and
+  refused them later; extension timers could be lost on a Chrome restart; extension settings needed a page reload.
+- Deploy, in this order: run `supabase/migrations/20261230000008_v08_ideas_products.sql` (additive, safe to run twice);
+  no function changes, no new secrets; then the web build, and the extension and APK on `/download`.
+- Render check: `ICU_DATA=… CHROME=/path/to/chrome node e2e/render-v08.mjs` (every v0.7 check, plus the v0.8 features and
+  every page at 360 and 390 px with no sideways scroll, dialogs included, and 44 px tap targets). Needs `npm run build` first.
 
 ## Extension, Android and fixes (v0.7.0)
 - **Extension 0.7.0**

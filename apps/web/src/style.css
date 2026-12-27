@@ -517,3 +517,6 @@ kbd { font: 500 11px/1 var(--mono); padding: 2px 5px; border-radius: 5px; backgr
   .stats dt { font-size: 10px; letter-spacing: .02em; }
   .stats dd { font-size: 15px; }
 }
+.week-grid { grid-template-columns: 112px repeat(7, minmax(104px, 1fr)); min-width: 840px; }
+.week-grid > div { min-width: 0; }
+.week-item { min-width: 0; }

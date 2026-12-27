@@ -26,7 +26,7 @@ async function start(sendMessage: (m: any) => unknown) {
   const listeners: Listener[] = [];
   const runtime: any = {
     id: 'madeupextensionid',
-    getManifest: () => ({ version: '0.7.0' }),
+    getManifest: () => ({ version: '0.8.0' }),
     sendMessage: vi.fn(sendMessage),
     onMessage: { addListener: (l: Listener) => listeners.push(l), removeListener: vi.fn() },
   };

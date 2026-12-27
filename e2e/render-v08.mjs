@@ -362,8 +362,8 @@ try {
     await p2.goto(`${APP}#/week`);
     await p2.getByRole('heading', { name: 'Week plan' }).waitFor({ timeout: 10000 });
     const weekBox = mobile ? p2.locator('.week-agenda') : p2.locator('.week-grid');
-    check(await weekBox.getByText('My version: mini blender').first().isVisible().catch(() => false), `${name}: the Week plan shows today's idea${mobile ? ' (as a list on phones)' : ' under its person'}`);
-    check(await weekBox.getByText(/Dorm students on a budget/).first().isVisible().catch(() => false), `${name}: the idea shows its angle`);
+    check(await weekBox.getByText('My version: mini blender').first().waitFor({ timeout: 8000 }).then(() => true, () => false), `${name}: the Week plan shows today's idea${mobile ? ' (as a list on phones)' : ' under its person'}`);
+    check(await weekBox.getByText(/Dorm students on a budget/).first().waitFor({ timeout: 4000 }).then(() => true, () => false), `${name}: the idea shows its angle`);
     check(await fits(), `${name}: the Week plan fits the width`);
     await p2.screenshot({ path: join(out, `${name}-week.png`), fullPage: true });
     // Paste a product by link (+ name guessed from the link)
