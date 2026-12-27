@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Copy, Link2, Trash2, ExternalLink, Eye } from 'lucide-react';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
-import { formatCount, timeAgo } from '../lib/model';
+import { formatCount, timeAgo, shownAsShort } from '../lib/model';
 import { useSession } from '../lib/session';
 import { Empty, Field, Logo, Modal, Notice, PlatformBadge, SkeletonRows, Thumb, useToast } from '../ui/kit';
 import { copyText } from './Assist';
@@ -112,7 +112,7 @@ export function SharedFolderPage({ token }: { token: string }) {
             <li key={i} className="vcard">
               <a className="vcard-hit" href={safeUrl(v.url)} target="_blank" rel="noreferrer noopener">
                 <div className="vcard-thumb"><Thumb src={v.thumbnail_url && /^https?:\/\//.test(v.thumbnail_url) ? v.thumbnail_url : null} platform={v.platform} />
-                  <div className="vcard-badges"><PlatformBadge platform={v.platform} short={v.format === 'short'} /></div></div>
+                  <div className="vcard-badges"><PlatformBadge platform={v.platform} short={shownAsShort(v)} /></div></div>
                 <div className="vcard-body">
                   <p className="vcard-title">{v.title ?? v.caption ?? 'Video'}</p>
                   <p className="small tabular vcard-stats"><strong>{formatCount(v.views)}</strong> views</p>

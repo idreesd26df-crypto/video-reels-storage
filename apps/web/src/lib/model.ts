@@ -45,6 +45,17 @@ export function hookOf(v: Pick<VideoRow, 'breakdowns'>): string | null {
   return one?.hook?.trim() || null;
 }
 
+/**
+ * Whether to show a video as a Short / short-form post. TikToks and Reels are short. A YouTube video is a Short only when
+ * it is labelled one and its link isn't a watch?v= link: older saves were labelled by length alone (a 19-second
+ * horizontal clip became a "Short"), and a watch link never comes from a Shorts page. The daily check fixes the label too.
+ */
+export function shownAsShort(v: { platform: Platform; format: 'long' | 'short'; url?: string | null }): boolean {
+  if (v.format !== 'short') return false;
+  if (v.platform !== 'youtube') return true;
+  return !/[?&]v=[A-Za-z0-9_-]{6,}/.test(v.url ?? '');
+}
+
 export interface Filters {
   search: string;
   platform: Platform | '';
@@ -107,7 +118,7 @@ export function applyFilters(rows: VideoRow[], f: Filters, now = Date.now()): Vi
     if (!f.includeTracked && v.source === 'tracked') return false;
     if (!f.showArchived && v.archived_at) return false;
     if (f.platform && v.platform !== f.platform) return false;
-    if (f.format && v.format !== f.format) return false;
+    if (f.format && (shownAsShort(v) ? 'short' : 'long') !== f.format) return false;
     if (f.folder && v.folder_id !== f.folder) return false;
     if (f.product && !v.video_products.some((p) => p.products?.id === f.product)) return false;
     if (f.tag && !v.video_tags.some((vt) => vt.tags && tagKey(vt.tags) === f.tag)) return false;

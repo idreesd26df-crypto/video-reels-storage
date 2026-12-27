@@ -1,5 +1,5 @@
 import { median } from '@vl/core';
-import { bestStats, hookOf, outlier, type VideoRow } from './model';
+import { bestStats, hookOf, outlier, shownAsShort, type VideoRow } from './model';
 
 export type HookSource = 'breakdown' | 'caption' | 'title';
 export interface HookEntry {
@@ -22,10 +22,67 @@ export function firstLine(text: string | null | undefined): string | null {
   return null;
 }
 
+const URLISH = /(https?:\/\/|www\.|youtu\.be|\b[a-z0-9-]+\.(com|net|org|io|co|ly|gg|me|tv|shop|store|link)\b)/i;
+/** Lines that are channel admin, credits or calls to follow, never what the video opens with. */
+const NOT_A_HOOK = new RegExp([
+  '\\bsubscribe\\b', '\\bfollow (me|us|for)\\b', '\\blink in (my |the )?bio\\b', '\\bcredits?\\b', '\\bmusic (by|from)\\b', '\\bsong:',
+  '\\bprod(\\.|uced)? by\\b', '℗', '©', '\\ball rights reserved\\b', '\\bsponsored by\\b', '\\buse (my )?code\\b', '\\bpatreon\\b',
+  '\\bmerch\\b', '\\b(instagram|tiktok|twitter|facebook|snapchat|discord)\\s*:', '\\bm\\/v\\b', '\\bofficial (music )?video\\b',
+  '\\bstream(ing)? (now|on)\\b', '\\bdownload (now|on)\\b', '\\bbusiness (inquiries|enquiries|email)\\b', '\\bturn on notifications\\b',
+].join('|'), 'i');
+
+/**
+ * True when a line reads like the words a video opens with: 3 to 30 words, mostly letters, no link, not a run of hashtags
+ * or mentions, and not channel admin (subscribe, credits, music by, codes, social handles).
+ */
+export function looksLikeHook(line: string | null | undefined): boolean {
+  if (!line) return false;
+  const t = line.trim();
+  if (t.length < 8 || t.length > 200) return false;
+  if (URLISH.test(t) || NOT_A_HOOK.test(t)) return false;
+  if (/^[#@]/.test(t) || /(^|\s)@\s/.test(t)) return false;
+  const words = t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w) && !/^[#@]/.test(w));
+  if (words.length < 3 || words.length > 30) return false;
+  const letters = (t.match(/\p{L}/gu) ?? []).length;
+  return letters / t.length >= 0.5;
+}
+
+/** The first sentence of a caption's first line, when the line runs long (captions often pack several sentences). */
+function firstSentence(line: string): string {
+  if (line.length <= 120) return line;
+  const m = line.match(/^(.{12,160}?[.!?…])(\s|$)/u);
+  return m ? m[1]!.trim() : line;
+}
+
+/** A title as a hook: hashtags and trailing "(Official Video)" style labels dropped. */
+function cleanTitle(title: string): string {
+  return title.replace(/(\s*#[\p{L}\p{N}_]+)+\s*$/u, '').replace(/\s*[([](official|full|hd|4k)[^)\]]*[)\]]\s*$/i, '').replace(/\s+/g, ' ').trim();
+}
+
+type HookInput = Pick<VideoRow, 'platform' | 'format' | 'title' | 'caption'> & { url?: string | null };
+
+/**
+ * The opening line to show for a video, and where it came from (null when nothing reads like a hook):
+ * - YouTube long videos: the title. A description's first line is usually links, credits or "subscribe", never the hook.
+ * - Shorts, TikToks and Reels: the caption's first sentence if it reads like a hook, else the title if that does.
+ */
+export function hookCandidate(v: HookInput): { text: string; source: Exclude<HookSource, 'breakdown'> } | null {
+  const title = v.title ? cleanTitle(v.title) : '';
+  const titleOk = title && looksLikeHook(title) ? (title.length > 160 ? `${title.slice(0, 157).trimEnd()}…` : title) : null;
+  if (v.platform === 'youtube' && !shownAsShort(v)) return titleOk ? { text: titleOk, source: 'title' } : null;
+  const line = firstLine(v.caption);
+  const sentence = line ? firstSentence(line) : null;
+  if (sentence && looksLikeHook(sentence)) return { text: sentence, source: 'caption' };
+  // TikTok's oEmbed title is the caption itself; only use it when it differs and reads like a hook
+  return titleOk && titleOk !== sentence ? { text: titleOk, source: 'title' } : null;
+}
+
+const hookKey = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
 const tagNames = (v: VideoRow, kind: string) => v.video_tags.flatMap((t) => (t.tags?.kind === kind ? [t.tags.name] : []));
 
 /**
- * Every hook in the library, best first: kept AI breakdown hooks, then caption first lines (and long-video titles).
+ * Every hook in the library, best first: kept AI breakdown hooks, then each video's own opening line (see hookCandidate).
  * Archived and tracked posts are left out unless asked. The same line saved twice keeps the version with more views.
  */
 export function collectHooks(rows: VideoRow[], opts: { includeTracked?: boolean; includeCaptions?: boolean } = {}): HookEntry[] {
@@ -38,12 +95,11 @@ export function collectHooks(rows: VideoRow[], opts: { includeTracked?: boolean;
     const kept = hookOf(v);
     if (kept) found.push({ text: kept, source: 'breakdown' });
     if (opts.includeCaptions !== false) {
-      const cap = firstLine(v.caption);
-      if (cap) found.push({ text: cap, source: 'caption' });
-      else if (v.title && v.format === 'long') { const t = firstLine(v.title); if (t) found.push({ text: t, source: 'title' }); }
+      const own = hookCandidate(v);
+      if (own && (!kept || hookKey(own.text) !== hookKey(kept))) found.push(own);
     }
     for (const f of found) {
-      const k = f.text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+      const k = hookKey(f.text);
       if (!k) continue;
       const prev = byText.get(k);
       if (!prev || (views ?? -1) > (prev.views ?? -1)) byText.set(k, { key: `${v.id}:${f.source}`, text: f.text, source: f.source, ...base });

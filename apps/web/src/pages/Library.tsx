@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, Flame, FolderPlus, Puzzle, GraduationCap, ExternalLink, Copy, Archive, FolderInput, KanbanSquare, Tag as TagIcon, X, CheckSquare, Keyboard, RefreshCw, Download, Share2 } from 'lucide-react';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
-import { accountLabel, applyFilters, bestStats, emptyFilters, formatCount, hookOf, LIBRARY_SELECT, moveCursor, outlier, tagKey, type Filters, type VideoRow } from '../lib/model';
+import { accountLabel, applyFilters, bestStats, emptyFilters, formatCount, hookOf, LIBRARY_SELECT, moveCursor, outlier, tagKey, type Filters, type VideoRow, shownAsShort } from '../lib/model';
 import { canEdit, useSession } from '../lib/session';
 import { go } from '../lib/router';
 import { Empty, Modal, Notice, PlatformBadge, Thumb, useToast } from '../ui/kit';
@@ -287,7 +287,7 @@ function VideoCard({ v, onOpen, focused, selectable, selected, selecting, onTogg
       <button className="vcard-hit" onClick={selecting ? onToggle : onOpen} aria-label={`${selecting ? 'Select' : 'Open'} ${v.title ?? v.caption ?? 'video'}`}>
         <div className="vcard-thumb">
           <Thumb src={v.thumbnail_url} platform={v.platform} />
-          <div className="vcard-badges"><PlatformBadge platform={v.platform} short={v.format === 'short'} />{v.source === 'tracked' && <span className="badge badge-neutral">Tracked</span>}</div>
+          <div className="vcard-badges"><PlatformBadge platform={v.platform} short={shownAsShort(v)} />{v.source === 'tracked' && <span className="badge badge-neutral">Tracked</span>}</div>
           {o && <span className="badge badge-outlier vcard-outlier"><Flame /> {o}x</span>}
         </div>
         <div className="vcard-body">

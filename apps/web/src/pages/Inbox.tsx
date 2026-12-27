@@ -3,7 +3,7 @@ import { Archive, FolderInput, KanbanSquare, Inbox as InboxIcon, Tag as TagIcon,
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { canEdit, useSession } from '../lib/session';
-import { accountLabel, tagName, timeAgo, VIDEO_SELECT, type VideoRow } from '../lib/model';
+import { accountLabel, tagName, timeAgo, VIDEO_SELECT, type VideoRow, shownAsShort } from '../lib/model';
 import { go } from '../lib/router';
 import { Empty, Modal, Notice, PlatformBadge, SkeletonRows, Thumb, useToast } from '../ui/kit';
 import { SuggestTags } from './Save';
@@ -97,7 +97,7 @@ export function InboxPage() {
                   <span className="ellipsis" style={{ color: 'var(--text)', fontWeight: 600 }}>{v.title ?? v.url}</span>
                   <span className="faint small">{accountLabelOf(v) ?? ''} · {v.profiles?.display_name ?? 'Someone'} · {VIA[v.saved_via ?? ''] ?? ''} · {timeAgo(v.created_at)}</span>
                 </button>
-                <PlatformBadge platform={v.platform} short={v.format === 'short'} />
+                <PlatformBadge platform={v.platform} short={shownAsShort(v)} />
               </li>
             ))}
           </ul>
@@ -147,7 +147,7 @@ function SwipeCard({ v, left, editable, onRight, onLeft, onUp, onTag, libraryId 
         onPointerMove={(e) => { if (start.current) setD({ x: e.clientX - start.current.x, y: e.clientY - start.current.y }); }}
         onPointerUp={end} onPointerCancel={() => { start.current = null; setD({ x: 0, y: 0 }); }}>
         {hint && <span className={`swipe-hint swipe-${hint.toLowerCase()}`}>{hint}</span>}
-        <div className="swipe-media"><Thumb src={v.thumbnail_url} platform={v.platform} /><div className="vcard-badges"><PlatformBadge platform={v.platform} short={v.format === 'short'} /></div></div>
+        <div className="swipe-media"><Thumb src={v.thumbnail_url} platform={v.platform} /><div className="vcard-badges"><PlatformBadge platform={v.platform} short={shownAsShort(v)} /></div></div>
         <div className="stack-sm swipe-body">
           <strong className="vcard-title">{v.title ?? 'No title yet'}</strong>
           <span className="faint small">{accountLabelOf(v) ? `${accountLabelOf(v)} · ` : ''}saved by {v.profiles?.display_name ?? 'someone'} {timeAgo(v.created_at)}{v.saved_via && VIA[v.saved_via] ? ` via ${VIA[v.saved_via]}` : ''}</span>

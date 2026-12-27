@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react';
 import { Bell, Flame, CheckCheck } from 'lucide-react';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
-import { bestStats, formatCount, timeAgo } from '../lib/model';
+import { bestStats, formatCount, timeAgo, shownAsShort } from '../lib/model';
 import { useSession } from '../lib/session';
 import { go } from '../lib/router';
 import { Empty, Notice, PlatformBadge, SkeletonRows, Thumb, useToast } from '../ui/kit';
 
 interface AlertRow {
   id: string; ratio: number; created_at: string; read_by: string[];
-  videos: { id: string; platform: 'youtube' | 'tiktok' | 'instagram'; format: 'long' | 'short'; title: string | null; caption: string | null; thumbnail_url: string | null;
+  videos: { id: string; platform: 'youtube' | 'tiktok' | 'instagram'; format: 'long' | 'short'; url: string; title: string | null; caption: string | null; thumbnail_url: string | null;
     accounts: { handle: string; display_name: string | null } | null; video_stats: { views: number | null; likes: number | null; comments: number | null; taken_at: string }[] } | null;
 }
 
@@ -30,7 +30,7 @@ export function AlertsPage() {
   const lib = library!;
   const toast = useToast();
   const list = useLive(async () => must(sb().from('alerts')
-    .select('id, ratio, created_at, read_by, videos(id, platform, format, title, caption, thumbnail_url, accounts(handle, display_name), video_stats(views, likes, comments, taken_at))')
+    .select('id, ratio, created_at, read_by, videos(id, platform, format, url, title, caption, thumbnail_url, accounts(handle, display_name), video_stats(views, likes, comments, taken_at))')
     .eq('library_id', lib.id).order('created_at', { ascending: false }).limit(200)
     .order('taken_at', { referencedTable: 'videos.video_stats', ascending: false }).limit(3, { referencedTable: 'videos.video_stats' })) as Promise<AlertRow[]>, ['alerts'], lib.id);
 
@@ -74,7 +74,7 @@ export function AlertsPage() {
                   <div className="grow stack-xs">
                     <div className="row wrap">
                       <span className="badge badge-outlier"><Flame /> {Number(a.ratio)}x</span>
-                      {v && <PlatformBadge platform={v.platform} short={v.format === 'short'} />}
+                      {v && <PlatformBadge platform={v.platform} short={shownAsShort(v)} />}
                       {isNew && <span className="dot-new" aria-label="Unread" />}
                     </div>
                     <p className="vcard-title">{v?.title ?? v?.caption ?? 'Video'}</p>

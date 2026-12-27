@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Quote, Search, Copy, KanbanSquare, Flame, ExternalLink, Wand2, Download } from 'lucide-react';
 import { sb } from '../lib/client';
 import { useLive } from '../lib/data';
-import { accountLabel, formatCount, LIBRARY_SELECT, type VideoRow } from '../lib/model';
+import { accountLabel, formatCount, LIBRARY_SELECT, type VideoRow, shownAsShort } from '../lib/model';
 import { collectHooks, filterHooks, hookTypeStats, type HookFilter, type HookSource } from '../lib/hooks';
 import { createIdea } from '../lib/pipeline';
 import { downloadCsv, toCsv } from '../lib/csv';
@@ -12,7 +12,8 @@ import { go } from '../lib/router';
 import { Empty, Notice, PlatformBadge, SkeletonRows, useToast } from '../ui/kit';
 import { AssistModal, copyText } from './Assist';
 
-const SOURCE: Record<HookSource, string> = { breakdown: 'AI breakdown', caption: 'Caption', title: 'Title' };
+/** Where each hook came from, said plainly: an AI breakdown someone kept, the caption's opening line, or the video's title. */
+const SOURCE: Record<HookSource, string> = { breakdown: 'AI breakdown', caption: 'Caption opening line', title: 'Video title' };
 
 /** Every hook the team saved, ranked by how the video did, with one-click copy and "use this hook". */
 export function HooksPage() {
@@ -79,7 +80,7 @@ export function HooksPage() {
           <option value="">All platforms</option><option value="youtube">YouTube</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option>
         </select>
         <select className="select w-auto" value={f.source} onChange={(e) => set('source', e.target.value as HookFilter['source'])} aria-label="Where the hook came from">
-          <option value="">Breakdowns and captions</option><option value="breakdown">AI breakdowns only</option><option value="caption">Captions only</option>
+          <option value="">All sources</option><option value="breakdown">AI breakdowns only</option><option value="caption">Caption opening lines</option><option value="title">Video titles</option>
         </select>
         <select className="select w-auto" value={f.sort} onChange={(e) => set('sort', e.target.value as HookFilter['sort'])} aria-label="Sort">
           <option value="views">Most views</option><option value="outlier">Biggest outliers</option><option value="newest">Newest saves</option>
@@ -89,7 +90,7 @@ export function HooksPage() {
       {videos.error && <Notice>{videos.error}</Notice>}
       {!videos.data ? <SkeletonRows rows={6} height={72} /> : all.length === 0 ? (
         <Empty icon={<Quote />} title="No hooks yet" action={<button className="btn btn-primary" onClick={() => go('library')}>Open the library</button>}>
-          Hooks come from AI breakdowns (open a video and press Break it down) and from the first line of saved captions.
+          Hooks come from AI breakdowns (open a video and press Break it down), the opening line of Shorts, TikTok and Reels captions, and long video titles. Links, credits and "subscribe" lines are left out.
         </Empty>
       ) : shown.length === 0 ? (
         <Empty icon={<Search />} title="No hooks match" action={filtered ? <button className="btn btn-secondary" onClick={() => setF({ q: '', hookTag: '', format: '', platform: '', source: '', sort: f.sort })}>Clear filters</button> : undefined} />
@@ -104,7 +105,7 @@ export function HooksPage() {
                 <li key={h.key} className="hook-item card">
                   <p className="hook-text">{h.text}</p>
                   <div className="row wrap small hook-meta">
-                    <PlatformBadge platform={v.platform} short={v.format === 'short'} />
+                    <PlatformBadge platform={v.platform} short={shownAsShort(v)} />
                     <span className="tabular"><strong>{formatCount(h.views)}</strong> views</span>
                     {h.outlier != null && <span className="badge badge-outlier"><Flame /> {h.outlier}x</span>}
                     <span className="faint">{SOURCE[h.source]}{who ? ` · ${who}` : ''}</span>

@@ -5,7 +5,7 @@ import type { Breakdown } from '@vl/core';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { breakdown as runAi } from '../lib/ai';
-import { accountLabel, bestStats, formatCount, outlier, timeAgo, VIDEO_SELECT, type VideoRow } from '../lib/model';
+import { accountLabel, bestStats, formatCount, outlier, timeAgo, VIDEO_SELECT, type VideoRow, shownAsShort } from '../lib/model';
 import { canEdit, useSession } from '../lib/session';
 import { Avatar, Drawer, Empty, Notice, PlatformBadge, SkeletonRows, Spinner, Thumb, useToast } from '../ui/kit';
 import { refreshDetails, refreshMessage } from '../lib/assist';
@@ -134,7 +134,7 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
         <div className="detail-media"><Thumb src={v.thumbnail_url} platform={v.platform} /></div>
         <div className="stack">
           <div className="row wrap">
-            <PlatformBadge platform={v.platform} short={v.format === 'short'} />
+            <PlatformBadge platform={v.platform} short={shownAsShort(v)} />
             {v.source === 'tracked' && <span className="badge badge-neutral">Tracked post</span>}
             {o && <span className="badge badge-outlier"><Flame /> {o}x usual views</span>}
           </div>

@@ -46,7 +46,7 @@ describe('tracking helpers', () => {
   });
   it('reads subscribers and guesses format from duration', () => {
     expect(parseSubscriberCount({ items: [{ statistics: { subscriberCount: '1200' } }] })).toBe(1200);
-    expect(formatFromDuration(45)).toBe('short');
+    expect(formatFromDuration(45)).toBe('long'); // v0.7: length alone never makes a Short
     expect(formatFromDuration(600)).toBe('long');
     expect(formatFromDuration(null)).toBe('long');
   });

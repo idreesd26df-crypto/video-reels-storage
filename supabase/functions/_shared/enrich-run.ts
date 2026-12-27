@@ -1,5 +1,5 @@
 // Fills a saved video's details from official sources. Used by enrich-video (as the member) and quick-save (as the server).
-import { formatFromDuration, parseTikTokOembed, parseYouTubeVideo } from './enrich.ts';
+import { formatFromSignals, parseTikTokOembed, parseYouTubeVideo, youtubeUrl, YT_VIDEO_PARTS } from './enrich.ts';
 import { Rest } from './rest.ts';
 
 const env = (k: string) => (typeof Deno !== 'undefined' ? Deno.env.get(k) : undefined);
@@ -11,6 +11,15 @@ export function missingDetailsQuery(nowMs: number, limit = 25, days = 60): strin
     `&select=*&order=created_at.desc&limit=${Math.max(1, Math.min(limit, 50))}`;
 }
 
+/**
+ * The daily run's query for YouTube videos labelled Short that were never checked against YouTube's player shape
+ * (older saves were labelled by length alone): newest first, at most `limit` (one videos.list call takes 50).
+ */
+export function formatRecheckQuery(limit = 50): string {
+  return `platform=eq.youtube&format=eq.short&format_checked_at=is.null&select=id,platform_id,format,url` +
+    `&order=created_at.desc&limit=${Math.max(1, Math.min(limit, 50))}`;
+}
+
 export async function enrichVideo(db: Rest, video: any): Promise<{ filled: string[]; note?: string }> {
   const filled: string[] = [];
   try {
@@ -18,7 +27,8 @@ export async function enrichVideo(db: Rest, video: any): Promise<{ filled: strin
       const key = env('YOUTUBE_API_KEY');
       if (!key) return { filled, note: 'YOUTUBE_API_KEY is not set' };
       const api = new URL(`${env('YOUTUBE_API_BASE') ?? 'https://www.googleapis.com/youtube/v3'}/videos`);
-      api.searchParams.set('part', 'snippet,statistics,contentDetails');
+      api.searchParams.set('part', YT_VIDEO_PARTS.part);
+      api.searchParams.set('maxHeight', YT_VIDEO_PARTS.maxHeight);
       api.searchParams.set('id', video.platform_id);
       api.searchParams.set('key', key);
       const res = await fetch(api, { signal: AbortSignal.timeout(8000) });
@@ -43,13 +53,17 @@ export async function enrichVideo(db: Rest, video: any): Promise<{ filled: strin
         account_id: accountId,
         updated_at: new Date().toISOString(),
       };
-      // A watch?v= link from a phone doesn't say whether it is a Short; the length does
-      if (!['extension', 'tracked'].includes(video.saved_via ?? 'extension') && yt.duration_seconds != null && !String(video.url).includes('/shorts/')) {
-        patch.format = formatFromDuration(yt.duration_seconds);
-        if (patch.format === 'short') patch.url = `https://www.youtube.com/shorts/${video.platform_id}`;
+      // A watch?v= link doesn't say whether it is a Short. The player's shape does (length alone doesn't: a 19-second
+      // horizontal clip is a long video). A /shorts/ link saved from the extension is already sure, so it is left alone.
+      const fmt = formatFromSignals({ url: video.saved_via === 'extension' ? video.url : null, duration_seconds: yt.duration_seconds, width: yt.width, height: yt.height });
+      if (video.saved_via !== 'tracked' && fmt.sure && fmt.format !== video.format) {
+        patch.format = fmt.format;
+        patch.url = youtubeUrl(video.platform_id, fmt.format);
         filled.push('format');
       }
       await db.update('videos', `id=eq.${video.id}`, patch);
+      // Marks the format as checked against YouTube's answer (separate, so an older database without the column still works)
+      await db.update('videos', `id=eq.${video.id}`, { format_checked_at: new Date().toISOString() }).catch(() => undefined);
       // Report only what this lookup actually added or changed
       for (const k of ['title', 'published_at', 'thumbnail_url'] as const) if (patch[k] && patch[k] !== video[k]) filled.push(k);
       if (Object.keys(yt.stats).length) {

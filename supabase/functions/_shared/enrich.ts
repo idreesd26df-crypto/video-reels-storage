@@ -16,13 +16,15 @@ export function isoDurationSeconds(d: string): number | null {
 export interface YouTubeVideo {
   title?: string; caption?: string; published_at?: string; thumbnail_url?: string;
   channel_id?: string; channel_title?: string; duration_seconds?: number | null;
+  /** The player size YouTube suggests (part=player with maxHeight), which follows the video's shape: taller than wide for Shorts. */
+  width?: number; height?: number;
   stats: { views?: number; likes?: number; comments?: number };
 }
 
 export function parseYouTubeVideo(body: unknown): YouTubeVideo | null {
   const item = (obj(body).items as unknown[] | undefined)?.[0];
   if (!item) return null;
-  const sn = obj(obj(item).snippet), st = obj(obj(item).statistics), cd = obj(obj(item).contentDetails);
+  const sn = obj(obj(item).snippet), st = obj(obj(item).statistics), cd = obj(obj(item).contentDetails), pl = obj(obj(item).player);
   const th = obj(sn.thumbnails);
   const stats: YouTubeVideo['stats'] = {};
   const views = n(st.viewCount), likes = n(st.likeCount), comments = n(st.commentCount);
@@ -39,6 +41,8 @@ export function parseYouTubeVideo(body: unknown): YouTubeVideo | null {
   put('channel_title', s(sn.channelTitle));
   const dur = s(cd.duration);
   put('duration_seconds', dur ? isoDurationSeconds(dur) : undefined);
+  const w = n(pl.embedWidth), h = n(pl.embedHeight);
+  if (w && h && w > 0 && h > 0) { out.width = w; out.height = h; }
   return out;
 }
 
@@ -78,9 +82,42 @@ export function parseSubscriberCount(body: unknown): number | undefined {
   return n(obj(obj(item).statistics).subscriberCount);
 }
 
-/** YouTube Shorts can be up to 3 minutes; longer is always a long video. A guess for shorter ones. */
+/** The parts and size to ask videos.list for, so the answer carries the player shape used to tell Shorts apart. */
+export const YT_VIDEO_PARTS = { part: 'snippet,statistics,contentDetails,player', maxHeight: '1280' } as const;
+
+/**
+ * Short or long, from what is actually known, never from length alone (a 19-second horizontal clip is not a Short):
+ * - a /shorts/ link is a Short;
+ * - over 3 minutes is always long;
+ * - otherwise the player shape decides: taller than wide (or square) is a Short, wider than tall is long;
+ * - with no shape to go on it stays long and `sure` is false.
+ */
+export function formatFromSignals(s: { url?: string | null; duration_seconds?: number | null; width?: number | null; height?: number | null }): { format: 'short' | 'long'; sure: boolean } {
+  if (s.url && /youtube\.com\/shorts\//i.test(s.url)) return { format: 'short', sure: true };
+  if (s.duration_seconds != null && s.duration_seconds > 180) return { format: 'long', sure: true };
+  if (s.width && s.height) return { format: s.height >= s.width ? 'short' : 'long', sure: true };
+  return { format: 'long', sure: false };
+}
+
+/** Kept for older callers: a guess from length alone is no longer made, so this only says "long" for over 3 minutes. */
 export function formatFromDuration(seconds: number | null | undefined): 'short' | 'long' {
-  return seconds != null && seconds <= 180 ? 'short' : 'long';
+  return formatFromSignals({ duration_seconds: seconds }).format;
+}
+
+/** The library's link for a YouTube video of that format. */
+export function youtubeUrl(id: string, format: 'short' | 'long'): string {
+  return format === 'short' ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`;
+}
+
+/**
+ * The one-off correction for saves labelled Short by length alone: when YouTube's player shape says the video is wider
+ * than tall, it is a long video, so the label and its /shorts/ link go back to a watch link. Null when nothing changes.
+ * Only ever turns a Short into a long video, and only on a sure answer.
+ */
+export function formatCorrection(v: { platform_id: string; format: string }, yt: { duration_seconds?: number | null; width?: number; height?: number }): { format: 'long'; url: string } | null {
+  if (v.format !== 'short') return null;
+  const r = formatFromSignals({ duration_seconds: yt.duration_seconds, width: yt.width, height: yt.height });
+  return r.sure && r.format === 'long' ? { format: 'long', url: youtubeUrl(v.platform_id, 'long') } : null;
 }
 
 export function alertMessage(a: { library: string; account: string | null; title: string | null; ratio: number; url: string }): string {

@@ -48,7 +48,7 @@ export function ProductsPage() {
       const b = Array.isArray(v.breakdowns) ? v.breakdowns[0] : v.breakdowns;
       const mv = m?.get(v.id);
       const video: ResearchVideo = {
-        id: v.id, title: v.title, caption: v.caption, platform: v.platform, account_id: v.account_id, url: v.url, thumbnail_url: v.thumbnail_url,
+        id: v.id, title: v.title, caption: v.caption, platform: v.platform, format: v.format, account_id: v.account_id, url: v.url, thumbnail_url: v.thumbnail_url,
         hook: b?.hook?.trim() || null, hookTag, views: mv?.views != null ? Number(mv.views) : bestStats(v).views, gained: mv ? Number(mv.gained) : null,
       };
       return [{ product_id: l.product_id, video }];

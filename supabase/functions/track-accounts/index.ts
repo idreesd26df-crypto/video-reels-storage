@@ -1,11 +1,11 @@
 // Daily job: refresh tracked YouTube channels and Instagram Business/Creator accounts, then send new outlier alerts to Telegram.
 // Called by the Cloudflare cron worker with the shared secret. Uses the service key, so it checks the secret first.
 import { Rest } from '../_shared/rest.ts';
-import { enrichVideo, missingDetailsQuery } from '../_shared/enrich-run.ts';
+import { enrichVideo, formatRecheckQuery, missingDetailsQuery } from '../_shared/enrich-run.ts';
 import { appLink, pushToUsers } from '../_shared/push-run.ts';
 import {
-  alertMessage, channelLookup, formatFromDuration, igDiscoveryUrl, igErrorMessage, IG_MEDIA_FIELDS, parseChannel, parseIgDiscovery,
-  parsePlaylistVideoIds, parseSubscriberCount, parseYouTubeVideos, uploadsPlaylistId,
+  alertMessage, channelLookup, formatCorrection, formatFromSignals, igDiscoveryUrl, igErrorMessage, IG_MEDIA_FIELDS, parseChannel, parseIgDiscovery,
+  parsePlaylistVideoIds, parseSubscriberCount, parseYouTubeVideos, uploadsPlaylistId, youtubeUrl, YT_VIDEO_PARTS,
 } from '../_shared/enrich.ts';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -36,7 +36,7 @@ Deno.serve(async (req) => {
     return r.json();
   };
 
-  const report = { channels: 0, instagram: 0, posts: 0, imported: 0, detailsFilled: 0, errors: [] as string[], alertsSent: 0, pushesSent: 0 };
+  const report = { channels: 0, instagram: 0, posts: 0, imported: 0, detailsFilled: 0, formatsFixed: 0, errors: [] as string[], alertsSent: 0, pushesSent: 0 };
   const now = () => new Date().toISOString();
   const status = (ids: string[], error: string | null) =>
     ids.length ? db.update('accounts', `id=in.(${ids.join(',')})`, { last_checked_at: now(), last_error: error?.slice(0, 300) ?? null }).catch(() => undefined) : undefined;
@@ -63,7 +63,7 @@ Deno.serve(async (req) => {
         if (!playlist) continue;
         const limit = Math.max(...accs.map((a) => a.post_limit ?? 20));
         const ids = parsePlaylistVideoIds(await yt('playlistItems', { part: 'contentDetails', playlistId: playlist, maxResults: String(Math.min(limit, 50)) }));
-        const videos = ids.length ? parseYouTubeVideos(await yt('videos', { part: 'snippet,statistics,contentDetails', id: ids.join(',') })) : [];
+        const videos = ids.length ? parseYouTubeVideos(await yt('videos', { ...YT_VIDEO_PARTS, id: ids.join(',') })) : [];
         const subs = parseSubscriberCount(await yt('channels', { part: 'statistics', id: channelId }));
         report.channels++;
         await status(accs.map((a) => a.id), null);
@@ -71,10 +71,11 @@ Deno.serve(async (req) => {
           if (subs !== undefined) await db.insert('account_snapshots', { library_id: a.library_id, account_id: a.id, followers: subs, source: 'api' });
           // Oldest first, so each post's outlier check compares it with the posts before it
           for (const v of [...videos].sort((x, y) => (x.published_at ?? '').localeCompare(y.published_at ?? ''))) {
-            const short = formatFromDuration(v.duration_seconds);
+            // Short or long from the player's shape, never from length alone
+            const format = formatFromSignals(v).format;
             const videoId: string = await db.rpc('upsert_tracked_video', { p: {
-              library_id: a.library_id, account_id: a.id, platform: 'youtube', platform_id: v.id, format: short,
-              url: short === 'short' ? `https://www.youtube.com/shorts/${v.id}` : `https://www.youtube.com/watch?v=${v.id}`,
+              library_id: a.library_id, account_id: a.id, platform: 'youtube', platform_id: v.id, format,
+              url: youtubeUrl(v.id, format),
               title: v.title ?? null, published_at: v.published_at ?? null, thumbnail_url: v.thumbnail_url ?? null,
             } });
             if (videoId && Object.keys(v.stats).length) {
@@ -96,12 +97,12 @@ Deno.serve(async (req) => {
         const ids = parsePlaylistVideoIds(await yt('playlistItems', { part: 'contentDetails', playlistId: l.youtube_import_playlist_id, maxResults: '50' }));
         const have: any[] = ids.length ? await db.select('videos', `library_id=eq.${l.id}&platform=eq.youtube&platform_id=in.(${ids.join(',')})&select=platform_id`) : [];
         const fresh = ids.filter((id) => !have.some((h) => h.platform_id === id));
-        const details = fresh.length ? parseYouTubeVideos(await yt('videos', { part: 'snippet,statistics,contentDetails', id: fresh.join(',') })) : [];
+        const details = fresh.length ? parseYouTubeVideos(await yt('videos', { ...YT_VIDEO_PARTS, id: fresh.join(',') })) : [];
         for (const v of details) {
-          const format = formatFromDuration(v.duration_seconds);
+          const format = formatFromSignals(v).format;
           const saved: any = await db.rpc('save_link_core', { uid: l.owner_id, p: {
             library_id: l.id, platform: 'youtube', platform_id: v.id, format, saved_via: 'import', inbox: true,
-            url: format === 'short' ? `https://www.youtube.com/shorts/${v.id}` : `https://www.youtube.com/watch?v=${v.id}`,
+            url: youtubeUrl(v.id, format),
           } });
           if (saved?.status !== 'saved') continue;
           await db.update('videos', `id=eq.${saved.video_id}`, { title: v.title ?? null, caption: v.caption ?? null, published_at: v.published_at ?? null, thumbnail_url: v.thumbnail_url ?? null });
@@ -160,6 +161,24 @@ Deno.serve(async (req) => {
         await status(ids, (e as Error).message);
       }
     }
+  }
+
+  // One-off correction: videos labelled Short by length alone (before v0.7). YouTube's player shape says which are really
+  // long videos (a 19-second horizontal clip is one). 50 a day in one API call; only Short -> long, only on a sure answer.
+  if (ytKey) {
+    try {
+      const unsure: any[] = await db.select('videos', formatRecheckQuery(50));
+      const ids = [...new Set(unsure.map((v) => v.platform_id).filter((id) => /^[A-Za-z0-9_-]{11}$/.test(id)))];
+      const found = ids.length ? parseYouTubeVideos(await yt('videos', { part: 'contentDetails,player', maxHeight: YT_VIDEO_PARTS.maxHeight, id: ids.join(',') })) : [];
+      const byId = new Map(found.map((f) => [f.id, f]));
+      for (const v of unsure) {
+        const info = byId.get(v.platform_id);
+        const fix = info ? formatCorrection(v, info) : null;
+        // Checked either way once YouTube answered for it, so it isn't asked again; a video YouTube no longer has is left as it is
+        if (info) await db.update('videos', `id=eq.${v.id}`, { ...(fix ?? {}), format_checked_at: now() }).catch(() => undefined);
+        if (fix) report.formatsFixed++;
+      }
+    } catch (e) { report.errors.push(`format check: ${(e as Error).message}`); }
   }
 
   // Saved videos whose details never arrived (saved before the YouTube key was set, or a lookup failed):
