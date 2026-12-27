@@ -10,3 +10,12 @@ supabase/functions/.env
 e2e/certs
 e2e/out
 supabase/.env
+# Android build output and signing keys (never commit keys)
+*.apk
+*.keystore
+*.jks
+apps/android/build
+# Editors and OS
+.DS_Store
+.vscode
+.idea
