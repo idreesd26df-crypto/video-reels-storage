@@ -32,6 +32,7 @@ public class OutboxCheck {
       int status = 200;
       if (q.contains("slow")) { try { Thread.sleep(3000); } catch (InterruptedException ignored) {} body = "late".getBytes("UTF-8"); }
       else if (ex.getRequestHeaders().getFirst("x-save-key").endsWith("0")) { status = 401; body = "This save key is not valid. Make a new one in Settings.".getBytes("UTF-8"); }
+      else if (q.contains("note")) { String sent = new String(ex.getRequestBody().readAllBytes(), "UTF-8"); body = (sent.contains("\"notes\":\"Try it with the made-up blender\"") ? "noted" : "no note: " + sent).getBytes("UTF-8"); }
       else if (q.contains("busy")) { status = 503; body = "The library is slow to answer right now. Try again in a moment.".getBytes("UTF-8"); }
       else body = "Saved to the Inbox in Made Up Library".getBytes("UTF-8");
       ex.sendResponseHeaders(status, body.length);
@@ -43,6 +44,10 @@ public class OutboxCheck {
     String key = "vlk_" + "1".repeat(48);
     Object[] ok = SaverAccess.send(base + "?format=text", key, "https://youtu.be/abcdefghijk", "android", 2000, 2000);
     check((int) ok[0] == 200 && ok[1].equals("Saved to the Inbox in Made Up Library"), "a save gets the server's one-line answer");
+    Object[] noted = SaverAccess.sendNote(base + "?format=text&note=1", key, "https://youtu.be/abcdefghijk", "  Try it with the made-up blender ", 2000, 2000);
+    check((int) noted[0] == 200 && noted[1].equals("noted"), "Add note sends the note with the link, trimmed");
+    Object[] plain = SaverAccess.send(base + "?format=text&note=1", key, "https://youtu.be/abcdefghijk", "android", 2000, 2000);
+    check(((String) plain[1]).startsWith("no note") && !((String) plain[1]).contains("notes"), "a plain save sends no note field");
     long t0 = System.currentTimeMillis();
     Object[] slow = SaverAccess.send(base + "?format=text&slow=1", key, "https://youtu.be/abcdefghijk", "android", 2000, 500);
     check((int) slow[0] == 0 && (boolean) slow[2] && System.currentTimeMillis() - t0 < 2500, "a slow answer times out and counts as retry-later");

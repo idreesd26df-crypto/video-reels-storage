@@ -296,6 +296,25 @@ select pg_temp.check((select count(*) from ai_usage) = 0, 'v0.6: nobody sees som
 select pg_temp.refused($$insert into ai_usage (user_id, day, kind, count) values (auth.uid(), current_date, 'script', -100)$$, 'v0.6: writing AI use directly');
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
 delete from libraries where id = '11111111-1111-1111-1111-111111111116';
+
+-- v0.7: TikTok handles match in any case; a note on an already saved link goes under the old one; format check column
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into libraries (id, name, owner_id) values ('11111111-1111-1111-1111-111111111117', 'Made Up v0.7', '00000000-0000-0000-0000-00000000000a');
+insert into accounts (library_id, platform, handle, url, tracked) values ('11111111-1111-1111-1111-111111111117', 'tiktok', 'MadeUpCase', 'https://www.tiktok.com/@madeupcase', true);
+select pg_temp.check(record_profile_snapshot('{"library_id":"11111111-1111-1111-1111-111111111117","platform":"tiktok","handle":"@madeupcase","items":[{"platform_id":"v7case","url":"https://www.tiktok.com/@madeupcase/video/v7case","views":5}]}') = 1, 'v0.7: a profile visit matches the tracked handle in any case');
+create temp table s7 as select save_link('{"library_id":"11111111-1111-1111-1111-111111111117","platform":"youtube","platform_id":"v7noteAAAA1","format":"long","url":"https://www.youtube.com/watch?v=v7noteAAAA1","notes":"first note"}') as r;
+grant select on s7 to authenticated;
+select pg_temp.check((select r->>'status' from s7) = 'saved', 'v0.7: a new link is saved with its note');
+select pg_temp.check(save_link('{"library_id":"11111111-1111-1111-1111-111111111117","platform":"youtube","platform_id":"v7noteAAAA1","format":"long","url":"https://www.youtube.com/watch?v=v7noteAAAA1","notes":"second note"}')->>'status' = 'exists', 'v0.7: the same link again says it exists');
+select pg_temp.check((select notes from videos where platform_id = 'v7noteAAAA1') = E'first note\nsecond note', 'v0.7: the second note goes under the first, not lost');
+select save_link('{"library_id":"11111111-1111-1111-1111-111111111117","platform":"youtube","platform_id":"v7noteAAAA1","format":"long","url":"https://www.youtube.com/watch?v=v7noteAAAA1","notes":"second note"}');
+select pg_temp.check((select notes from videos where platform_id = 'v7noteAAAA1') = E'first note\nsecond note', 'v0.7: the same note twice is kept once');
+update videos set format_checked_at = now() where platform_id = 'v7noteAAAA1';
+select pg_temp.check((select format_checked_at is not null from videos where platform_id = 'v7noteAAAA1'), 'v0.7: an editor can mark the format checked');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select count(*) from videos where platform_id = 'v7noteAAAA1') = 0, 'v0.7: an outsider sees none of it');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+delete from libraries where id = '11111111-1111-1111-1111-111111111117';
 reset role;
 
 select 'ALL ROLE TESTS PASSED' as result;

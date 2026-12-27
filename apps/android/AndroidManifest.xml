@@ -3,7 +3,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.videolibrary.saver">
   <uses-permission android:name="android.permission.INTERNET" />
   <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:allowBackup="false"
-      android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.DarkActionBar">
+      android:usesCleartextTraffic="false" android:theme="@style/AppTheme">
     <activity android:name=".MainActivity" android:exported="true" android:label="@string/app_name">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
@@ -11,7 +11,7 @@
       </intent-filter>
       <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
     </activity>
-    <!-- Shows as "Video Library" in every app's Share menu; saves at once without opening a screen -->
+    <!-- Shows as "Video Library" in every app's Share menu; saves at once, then a small card offers "Add note" -->
     <activity android:name=".ShareActivity" android:exported="true" android:label="@string/share_label"
         android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:noHistory="true">
       <intent-filter>

@@ -41,20 +41,57 @@ final class Saver {
   static boolean validKey(String k) { return k != null && k.matches("^vlk_[0-9a-f]{48}$"); }
 
   /** Returns the server's one-line answer, e.g. "Saved to the Inbox in My library". Runs on a background thread. */
-  static String save(Context c, String text, String via) {
+  static String save(Context c, String text, String via) { return saveWithOutcome(c, text, via).message; }
+
+  /** A save's answer and what became of it (Recent.SAVED, EXISTS, WAITING or REFUSED), so the share screen can offer "Add note". */
+  static final class Outcome {
+    final String status, message;
+    Outcome(String status, String message) { this.status = status; this.message = message; }
+    boolean inLibrary() { return Recent.SAVED.equals(status) || Recent.EXISTS.equals(status); }
+  }
+
+  static Outcome saveWithOutcome(Context c, String text, String via) {
     SharedPreferences p = prefs(c);
     String address = address(p), key = p.getString("key", "");
-    if (!validAddress(address) || !validKey(key)) return "Open Video Library Saver and paste your save key first.";
-    if (text == null || text.trim().isEmpty()) return "Nothing to save. Copy or share a video link first.";
-    Outbox.Result r = send(address, key, text, via, CONNECT_MS, READ_MS);
+    if (!validAddress(address) || !validKey(key)) return new Outcome(Recent.REFUSED, "Open Video Library Saver and paste your save key first.");
+    if (text == null || text.trim().isEmpty()) return new Outcome(Recent.REFUSED, "Nothing to save. Copy or share a video link first.");
+    Outbox.Result r = send(address, key, text, via, null, CONNECT_MS, READ_MS);
+    long now = System.currentTimeMillis();
     if (r.retryLater()) {
-      outbox(c).add(text, via, System.currentTimeMillis());
+      outbox(c).add(text, via, now);
       RetryJob.schedule(c);
-      return r.status == 0 ? QUEUED : SLOW;
+      String m = r.status == 0 ? QUEUED : SLOW;
+      recent(c).add(text, Recent.WAITING, m, now);
+      return new Outcome(Recent.WAITING, m);
     }
     // The connection works: have Android send anything kept from earlier right away, without delaying this answer
     if (r.sent() && outbox(c).size() > 0) RetryJob.schedule(c);
-    return r.message;
+    String status = Recent.statusOf(r);
+    recent(c).add(text, status, r.message, now);
+    return new Outcome(status, r.message);
+  }
+
+  /**
+   * Adds a note to a video just saved: the same link sent again with the note. The library puts the note on the video
+   * (under any note already there). Returns null when it's in, else why not. Runs on a background thread.
+   */
+  static String addNote(Context c, String text, String note) {
+    SharedPreferences p = prefs(c);
+    String address = address(p), key = p.getString("key", "");
+    if (!validAddress(address) || !validKey(key)) return "Open Video Library Saver and paste your save key first.";
+    String n = note == null ? "" : note.trim();
+    if (n.isEmpty()) return "Type a note first.";
+    Outbox.Result r = send(address, key, text, "android", n, CONNECT_MS, READ_MS);
+    if (r.sent()) return null;
+    return r.status == 0 ? "No connection. Try again when you're online." : r.message;
+  }
+
+  static Recent recent(Context c) {
+    final SharedPreferences p = prefs(c);
+    return new Recent(new Recent.Store() {
+      public String read() { return p.getString("recent", "[]"); }
+      public void write(String v) { p.edit().putString("recent", v).apply(); }
+    });
   }
 
   static Outbox outbox(Context c) {
@@ -70,9 +107,14 @@ final class Saver {
     SharedPreferences p = prefs(c);
     final String address = address(p), key = p.getString("key", "");
     Outbox box = outbox(c);
+    final Recent recent = recent(c);
     if (!validAddress(address) || !validKey(key)) { Outbox.Summary s = new Outbox.Summary(); s.left = box.size(); return s; }
     return box.flush(new Outbox.Sender() {
-      public Outbox.Result send(String text, String via) { return Saver.send(address, key, text, via, CONNECT_MS, READ_MS); }
+      public Outbox.Result send(String text, String via) {
+        Outbox.Result r = Saver.send(address, key, text, via, CONNECT_MS, READ_MS);
+        if (!r.retryLater()) recent.update(text, Recent.statusOf(r), r.message); // the list shows it went (or why not)
+        return r;
+      }
     });
   }
 
@@ -91,6 +133,11 @@ final class Saver {
 
   /** One request with time limits. status 0 = no answer (offline or timed out). */
   static Outbox.Result send(String address, String key, String text, String via, int connectMs, int readMs) {
+    return send(address, key, text, via, null, connectMs, readMs);
+  }
+
+  /** The same, with a note for the video (null for none). */
+  static Outbox.Result send(String address, String key, String text, String via, String notes, int connectMs, int readMs) {
     HttpURLConnection conn = null;
     try {
       String target = address.contains("?") ? address : address + "?format=text";
@@ -105,6 +152,7 @@ final class Saver {
       JSONObject body = new JSONObject();
       body.put("text", text.length() > 2000 ? text.substring(0, 2000) : text);
       body.put("saved_via", via);
+      if (notes != null && !notes.trim().isEmpty()) body.put("notes", notes.trim().length() > 5000 ? notes.trim().substring(0, 5000) : notes.trim());
       OutputStream out = conn.getOutputStream();
       out.write(body.toString().getBytes("UTF-8"));
       out.close();

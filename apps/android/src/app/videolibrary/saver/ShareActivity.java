@@ -1,12 +1,31 @@
 package app.videolibrary.saver;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 
-/** Receives a shared link from TikTok, Instagram, YouTube or any app and saves it without showing a screen. */
+/**
+ * Receives a shared link from TikTok, Instagram, YouTube or any app and saves it at once. A small card says how it went
+ * and offers "Add note" for a few seconds; it closes by itself if left alone, so sharing stays one tap.
+ */
 public class ShareActivity extends Activity {
+  /** How long the confirmation stays when nobody touches it. */
+  static final int AUTO_CLOSE_MS = 4500;
+  private final Handler ui = new Handler(Looper.getMainLooper());
+  private AlertDialog card;
+  private boolean touched;
+
   @Override protected void onCreate(Bundle state) {
     super.onCreate(state);
     Intent i = getIntent();
@@ -16,13 +35,79 @@ public class ShareActivity extends Activity {
     if (text != null) sb.append(text);
     if (subject != null) sb.append(' ').append(subject);
     final String shared = sb.toString();
-    final Activity self = this;
-    Toast.makeText(this, "Saving…", Toast.LENGTH_SHORT).show();
+    card = new AlertDialog.Builder(this, dialogTheme(this)).setTitle("Video Library").setMessage("Saving…")
+        .setPositiveButton("Done", null).setNeutralButton("Add note", null)
+        .setOnCancelListener(new DialogInterface.OnCancelListener() { public void onCancel(DialogInterface d) { finish(); } }).create();
+    card.setCanceledOnTouchOutside(true);
+    card.show();
+    card.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
+    card.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new android.view.View.OnClickListener() { public void onClick(android.view.View v) { close(); } });
     new Thread(new Runnable() {
       public void run() {
-        final String answer = Saver.save(self, shared, "android");
-        runOnUiThread(new Runnable() { public void run() { Toast.makeText(getApplicationContext(), answer, Toast.LENGTH_LONG).show(); finish(); } });
+        final Saver.Outcome r = Saver.saveWithOutcome(ShareActivity.this, shared, "android");
+        ui.post(new Runnable() { public void run() { showOutcome(shared, r); } });
       }
     }).start();
+  }
+
+  private void showOutcome(final String shared, Saver.Outcome r) {
+    if (isFinishing() || card == null) return;
+    card.setTitle(Recent.label(r.status));
+    card.setMessage(r.message);
+    Button note = card.getButton(AlertDialog.BUTTON_NEUTRAL);
+    note.setEnabled(r.inLibrary());
+    if (!r.inLibrary()) note.setVisibility(android.view.View.GONE);
+    note.setOnClickListener(new android.view.View.OnClickListener() { public void onClick(android.view.View v) { touched = true; askNote(shared); } });
+    ui.postDelayed(new Runnable() { public void run() { if (!touched) close(); } }, AUTO_CLOSE_MS);
+  }
+
+  /** A note box in the same card: Save sends it with the link, so the library puts it on the video. */
+  private void askNote(final String shared) {
+    if (card != null) card.dismiss();
+    final EditText field = new EditText(this);
+    field.setHint("What to copy, which product fits");
+    field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+    field.setMinLines(2);
+    int pad = (int) (20 * getResources().getDisplayMetrics().density);
+    FrameLayout box = new FrameLayout(this);
+    box.setPadding(pad, pad / 2, pad, 0);
+    box.addView(field);
+    final AlertDialog d = new AlertDialog.Builder(this, dialogTheme(this)).setTitle("Add a note").setView(box)
+        .setPositiveButton("Save note", null).setNegativeButton("Cancel", null)
+        .setOnCancelListener(new DialogInterface.OnCancelListener() { public void onCancel(DialogInterface x) { finish(); } }).create();
+    d.show();
+    field.requestFocus();
+    d.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(new android.view.View.OnClickListener() { public void onClick(android.view.View v) { d.dismiss(); finish(); } });
+    d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new android.view.View.OnClickListener() {
+      public void onClick(android.view.View v) {
+        final String note = field.getText().toString();
+        if (note.trim().isEmpty()) { field.setError("Type a note first"); return; }
+        v.setEnabled(false);
+        new Thread(new Runnable() {
+          public void run() {
+            final String problem = Saver.addNote(ShareActivity.this, shared, note);
+            ui.post(new Runnable() {
+              public void run() {
+                Toast.makeText(getApplicationContext(), problem == null ? "Note added" : "Couldn't add the note: " + problem, Toast.LENGTH_LONG).show();
+                d.dismiss(); finish();
+              }
+            });
+          }
+        }).start();
+      }
+    });
+  }
+
+  private void close() {
+    if (card != null && card.isShowing()) card.dismiss();
+    finish();
+  }
+
+  @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); if (card != null) card.dismiss(); super.onDestroy(); }
+
+  /** Light or dark card, following the phone's dark theme. */
+  static int dialogTheme(Context c) {
+    boolean night = (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    return night ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert;
   }
 }

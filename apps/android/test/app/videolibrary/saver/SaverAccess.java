@@ -27,4 +27,21 @@ public final class SaverAccess {
   public static String[] fetchConfig(String configUrl, String builtInUrl, int timeoutMs) { return Connection.fetch(configUrl, builtInUrl, timeoutMs); }
   public static boolean hasBuiltIn(String u, String c) { return Connection.hasBuiltIn(u, c); }
   public static String saveAddress(String u) { return Connection.saveAddress(u); }
+  public static String linkOf(String t) { return Recent.linkOf(t); }
+  public static String statusOf(int status, String message) { return Recent.statusOf(new Outbox.Result(status, message)); }
+  public static String ago(long then, long now) { return Recent.ago(then, now); }
+  public static String shortLink(String l) { return Recent.shortLink(l); }
+  public static String label(String s) { return Recent.label(s); }
+  /** {status, message} of one request carrying a note. */
+  public static Object[] sendNote(String addr, String key, String text, String note, int connectMs, int readMs) { Outbox.Result r = Saver.send(addr, key, text, "android", note, connectMs, readMs); return new Object[] { r.status, r.message }; }
+  public static final class RecentBox {
+    private final String[] cell = { "[]" };
+    private final Recent r = new Recent(new Recent.Store() { public String read() { return cell[0]; } public void write(String v) { cell[0] = v; } });
+    public void add(String text, String status, String message, long at) { r.add(text, status, message, at); }
+    public void update(String text, String status, String message) { r.update(text, status, message); }
+    public int size() { return r.list().size(); }
+    public String first() { return r.list().get(0).link; }
+    public String statusOf(String link) { for (Recent.Item i : r.list()) if (i.link.equals(link)) return i.status; return null; }
+    public void clear() { r.clear(); }
+  }
 }
