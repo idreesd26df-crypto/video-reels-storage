@@ -73,13 +73,6 @@ describe('Service.save', () => {
   });
 });
 
-describe('Service.configure', () => {
-  it('rejects an address that is not a Supabase project', async () => {
-    const s = new Service(memoryKV(), db, () => fakeClient().client);
-    await expect(s.configure({ supabaseUrl: 'https://evil.example.com', anonKey: 'x'.repeat(40) })).rejects.toThrow(/supabase\.co/);
-  });
-});
-
 describe('Service.flush', () => {
   it('never sends the same queued save twice when two flushes overlap', async () => {
     let calls = 0;
@@ -123,14 +116,6 @@ describe('v0.2 background features', () => {
     await s.setAi({ order: ['gemini', 'ollama', 'nano'], geminiKey: ' made-up-key ', ollamaUrl: 'http://localhost:11434' });
     expect(await s.getAi()).toMatchObject({ order: ['gemini', 'ollama', 'nano'], geminiKey: 'made-up-key' });
     await expect(s.setAi({ order: ['nano'], ollamaUrl: 'https://evil.example' })).rejects.toThrow(/localhost/);
-  });
-
-  it('forgets the project on disconnect', async () => {
-    const f = fakeClient();
-    f.client.auth.signOut = vi.fn().mockResolvedValue({});
-    const s = new Service(kv, db, () => f.client);
-    await s.disconnect();
-    expect((await s.state()).configured).toBe(false);
   });
 
   it('refuses a web app address that is not http(s)', async () => {

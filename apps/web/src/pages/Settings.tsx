@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Monitor, Moon, Sun, Sparkles, Bell, Library as LibraryIcon, User } from 'lucide-react';
+import { Monitor, Moon, Sun, Sparkles, Bell, User } from 'lucide-react';
 import type { AiSettings } from '@vl/core';
-import { forgetWebConfig, sb } from '../lib/client';
+import { sb } from '../lib/client';
 import { loadAi, saveAi } from '../lib/ai';
 import { applyTheme, getTheme, type Theme } from '../lib/theme';
 import { useSession } from '../lib/session';
@@ -13,7 +13,7 @@ export function SettingsPage({ creating }: { creating?: boolean }) {
   return (
     <div className="page page-narrow">
       <header className="page-head"><div><h1>{creating ? 'New library' : 'Settings'}</h1>{!creating && <p className="muted">Your profile, alerts, AI and how the app looks.</p>}</div></header>
-      {creating ? <NewLibrary /> : (<><Profile /><LibrarySettings /><PhoneSettings /><Ai /><Look /><Connection /></>)}
+      {creating ? <NewLibrary /> : (<><Profile /><LibrarySettings /><PhoneSettings /><Ai /><Look /></>)}
     </div>
   );
 }
@@ -136,22 +136,6 @@ function Look() {
         <button role="radio" aria-checked={t === 'light'} onClick={() => pick('light')}><Sun /> Light</button>
         <button role="radio" aria-checked={t === 'dark'} onClick={() => pick('dark')}><Moon /> Dark</button>
       </div>
-    </section>
-  );
-}
-
-function Connection() {
-  async function disconnect() {
-    if (!confirm('Sign out and forget the Supabase project on this browser? Your data stays in Supabase.')) return;
-    await sb().auth.signOut().catch(() => {});
-    forgetWebConfig();
-    location.hash = '';
-    location.reload();
-  }
-  return (
-    <section className="card row-between">
-      <div><h2 className="row"><LibraryIcon aria-hidden /> Supabase project</h2><p className="muted small">This browser is connected to your own free Supabase project.</p></div>
-      <button className="btn btn-secondary" onClick={disconnect}>Disconnect</button>
     </section>
   );
 }

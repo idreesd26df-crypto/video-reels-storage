@@ -37,23 +37,24 @@ What's in v0.2:
    `20261224000001_core.sql`, `20261225000002_phases_2_to_5.sql`, `20261225000003_realtime_more.sql`, `20261225000004_v03.sql`, then `20261227000005_v04_mobile.sql`.
    (Coming from v0.3: run only `20261227000005_v04_mobile.sql`. From v0.2: run the last two. From v0.1: run the last four.)
 3. **Authentication > Sign In / Providers**: Email is on. To let friends in without a confirmation email, turn off **Confirm email**.
-4. **Project Settings > API**: copy the **Project URL** and the **anon public** key. These are safe to give your friends; the database rules protect the data.
+4. **Project Settings > API**: copy the **Project URL** and the **anon public** key. The apps never ask anyone for them: the Project URL is built into
+   each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.4.0.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.4.2.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
-   (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and connect and sign in again. Your library is safe in Supabase.)
-3. Click the icon, paste the Project URL and anon key (and your web app address once you have it), and create your account.
+   (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
+3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.4.0.zip` to a static host with an https address, for example Cloudflare Pages
-(**Workers & Pages > Create > Pages > Upload assets**). Open it, paste the same two values, sign in.
-Then put its address in the extension's **Settings** tab so "Open in library" links work.
-Invite friends from the web app's **Members** page: create a link and send it to them yourself.
+Upload the contents of `video-library-web-0.4.2.zip` to a static host with an https address, for example Cloudflare Pages
+(**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
+The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
+Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
 
 ### 4. AI breakdowns (pick any, all free)
 - **Chrome built-in AI**: works in the extension when your Chrome has Gemini Nano (a recent Chrome on a computer that supports it). Nothing to set up.
-- **Gemini key**: get a free key at aistudio.google.com and paste it in Settings (web app and extension each keep their own copy, on that computer only; it is never saved to the shared library).
+- **Gemini key**: get a free key at aistudio.google.com and paste it in Settings (web app and extension each keep their own copy, on that computer only; it is never saved to the shared library). The model used is `gemini-3.5-flash-lite` (new keys no longer get `gemini-2.5-flash`).
 - **Ollama**: install Ollama, run `ollama pull llama3.2`, and start it with web access allowed:
   `OLLAMA_ORIGINS="chrome-extension://*,https://YOUR-WEB-APP-ADDRESS" ollama serve`. Put `http://localhost:11434` in Settings; the extension asks once for permission.
 
@@ -108,13 +109,13 @@ Renew the token every 60 days (repeat steps 3, 5 and 6). When it expires, the Co
 1. Open the web app on the phone. **Android (Chrome):** menu, **Install app**. **iPhone (Safari):** Share, **Add to Home Screen**.
 2. In the app open **More > Save from your phone**. It walks through each way, with your save address filled in:
    - **iPhone:** make a save key in **Settings > Save keys**, then build two Shortcuts (one in the Share menu, one for Back Tap or the Action button). Apple only imports Shortcut files that were shared through iCloud, so you build them from the steps (about 5 minutes).
-   - **Android:** the installed app is already in the Share menu. For one-tap saving and a Quick Settings tile, install `video-library-android-0.4.2.apk` (Android asks once to allow installs from Chrome or Files), open it and paste a save key (the save address is filled in).
+   - **Android:** the installed app is already in the Share menu. For one-tap saving and a Quick Settings tile, install `video-library-android-0.4.2.apk` (Android asks once to allow installs from Chrome or Files), open it and paste a save key (the save address is built in).
 3. **YouTube playlist import** (library owner): in **Settings**, paste a playlist link. Make the playlist Unlisted in YouTube; Watch Later can't be read.
 4. **Import** (More > Import): pick the .zip from TikTok's **Download your data** or Instagram's **Download your information** (JSON format). It is read on the device; only video links are sent.
 
 ### 10. Push alerts and AI tag suggestions (optional, free)
 1. Run `node scripts/make-vapid-keys.mjs` and run the command it prints (put your email in it). Also `npx supabase secrets set APP_URL=https://YOUR-WEB-APP-ADDRESS/`.
-2. For tag suggestions, make a free key at aistudio.google.com and `npx supabase secrets set GEMINI_API_KEY=THE-KEY`.
+2. For tag suggestions, make a free key at aistudio.google.com and `npx supabase secrets set GEMINI_API_KEY=THE-KEY`. The default model is `gemini-3.5-flash-lite`; set `GEMINI_MODEL` to use another.
 3. Deploy again: `npx supabase functions deploy track-accounts --no-verify-jwt`, `quick-save --no-verify-jwt`, `enrich-video` and `suggest-tags`.
 4. Each person turns on alerts in **Settings > Push alerts on this device**. On iPhone this works from the Home Screen app, iOS 16.4 or later.
 
@@ -130,7 +131,7 @@ Uses the bot from step 6.
 - Phone saves carry only the link. YouTube details come from the YouTube API; TikTok's title and creator come from TikTok's free oEmbed; Instagram Reels saved from a phone show only their link until someone opens them with the extension. View counts for TikTok and Instagram still come from the extension.
 - iPhone gets the Home Screen web app plus Shortcuts, not an App Store app: publishing a native iPhone app needs Apple's paid developer program, which breaks the free rule.
 - Saves made with no connection go out the next time the app is open and online (not in the background).
-- The Android app is installed outside the Play Store. Google plans developer checks for such apps from 2027 (a free account covers a small group of devices); if it stops installing, the installable web app still works. Each build is signed with a key made on the computer that built it, so a newer build from another computer needs the old app removed first (then paste the save address and key again).
+- The Android app is installed outside the Play Store. Google plans developer checks for such apps from 2027 (a free account covers a small group of devices); if it stops installing, the installable web app still works. Each build is signed with a key made on the computer that built it, so a newer build from another computer needs the old app removed first (then paste the save key again).
 - Instagram's data download may not include links for saved posts; the importer reads whatever post links it finds.
 - TikTok and Instagram numbers come from the page you are looking at when you save or open a profile. Nothing crawls those sites in the background.
 - Instagram tracking works only for Business and Creator accounts, needs your own Professional account and a token you renew every 60 days, and keeps Reels and videos only (not photos). Instagram's API may not give view counts for every post; posts without views can't raise an alert.
@@ -149,13 +150,17 @@ npm run build                 # extension (apps/extension/.output/chrome-mv3) an
 Full local checks (Docker): `npx supabase start`, then `node scripts/mock-youtube.mjs &`,
 `MOCK_YOUTUBE=1 node --test scripts/integration.test.mjs`, `node e2e/run.mjs` (extension in Chromium) and
 `node e2e/web.mjs` (web app with screenshots in light and dark) and `node e2e/phone.mjs` (phone-size screens: Share,
-paste, Inbox swiping, offline saving, import, settings). The e2e tests use the manual Connect form, so build for them
-with the built-in library turned off: `VITE_SUPABASE_URL=off VITE_CONFIG_URL=off WXT_SUPABASE_URL=off WXT_CONFIG_URL=off WXT_WEB_APP_URL=off npm run build`.
-Android app: `ANDROID_JAR=path/to/android.jar apps/android/build.sh` (`SUPABASE_URL= CONFIG_URL=` for no built-in library).
+paste, Inbox swiping, offline saving, import, settings). Each e2e script first builds the web app and extension against the
+local Supabase (`e2e/build-local.mjs`): `VITE_SUPABASE_URL` / `WXT_SUPABASE_URL` set to `http://127.0.0.1:54321` and
+`VITE_SUPABASE_ANON_KEY` / `WXT_SUPABASE_ANON_KEY` set to the local anon key (from `SUPABASE_ANON_KEY` or `.env.local`), so
+the apps skip the config worker and open on sign-in. Those two key variables are for local test and dev builds only: they are
+never set in `.env.production`, and no real key goes in the repo. `E2E_SKIP_BUILD=1` reuses the last build. Run `npm run build`
+again afterwards for a production build.
+Android app: `ANDROID_JAR=path/to/android.jar apps/android/build.sh` (`SUPABASE_URL= CONFIG_URL=` gives a build with no save address).
 All tests use made-up data only.
 
 ## Built-in library (v0.4.2)
-Production builds connect to one library by themselves, so nobody pastes the Project URL or key:
+Every build talks to one library only, so nobody pastes a Project URL or key, and there is no connect form:
 - The **project URL** is public and set at build time: `apps/web/.env.production` (`VITE_SUPABASE_URL`),
   `apps/extension/.env.production` (`WXT_SUPABASE_URL`, plus `WXT_WEB_APP_URL`) and `apps/android/build.sh` (`SUPABASE_URL`).
 - The **public (anon) key** is never in the repo or a build. A tiny Cloudflare Worker, `workers/config`, serves
@@ -163,11 +168,14 @@ Production builds connect to one library by themselves, so nobody pastes the Pro
   Set it up once: **Workers & Pages > Create > Worker**, name it `video-library-config`, paste the single-file build of
   `workers/config/src/index.ts`, then under **Settings > Variables and Secrets** add `SUPABASE_URL` (your Project URL) and
   `ANON_KEY` (the **anon public** key, never the service role key). Opening `/config` should show both; until then it answers
-  `503 {"error":"not configured"}` and the apps fall back to the manual form.
+  `503 {"error":"not configured"}` and the apps show "Couldn't reach Video Library. Check your connection." with **Try again**.
 - Each app accepts a fetched key only when `supabaseUrl` equals its built-in URL exactly and the key looks like a public key
   (a JWT or `sb_publishable_…`), then keeps it on the device so later starts need no network.
-- **Use a different library** on the sign-in screen still lets anyone connect to another project by hand.
-  Builds without these values (dev and test builds, or `=off` as above) show the manual form as before.
+- After that the web app and extension open straight on sign-in: **Continue with Google**, or email and password
+  (sign in or create an account). Invite links carry only the invite code; older links with a `?c=` part still work (that part
+  is ignored and removed from the address).
+- Your own copy: put your Project URL and config worker address in `apps/web/.env.production`, `apps/extension/.env.production`
+  (also `WXT_WEB_APP_URL`) and the `SUPABASE_URL` / `CONFIG_URL` defaults in `apps/android/build.sh`, then build.
 
 ## Layout
 - `packages/core`: page readers, profile reader, captions, AI breakdown and providers, maths, design system CSS

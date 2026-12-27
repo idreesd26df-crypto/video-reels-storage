@@ -1,6 +1,7 @@
 import { DEFAULT_AI_SETTINGS, SavePayloadSchema, type AiSettings, type Breakdown, type ProfileSnapshot, type SavePayload } from '@vl/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { fetchBuiltInConfig, type BuiltIn } from '@vl/core';
+import { fetchBuiltInConfig, isBuiltInProject } from '@vl/core';
+import type { LibrarySource } from './built-in';
 import { loadConfig, saveConfig, validateConfig, type Config } from './config';
 import { counts, enqueue, flush, PermanentError, type QueueDB } from './queue';
 import type { KV } from './storage';
@@ -9,7 +10,8 @@ import type { AlertItem, Folder, Library, Msg, SaveOutcome, SaveRequest, State, 
 const AI_KEY = 'vl-ai';
 const SNAP_KEY = 'vl-snapshots';
 const SNAP_EVERY_MS = 6 * 3600 * 1000;
-const MANUAL_KEY = 'vl-manual-connect';
+const CONFIG_KEY = 'vl-config';
+export const UNREACHABLE = "Couldn't reach Video Library. Check your connection.";
 
 export type ClientFactory = (config: Config, kv: KV) => SupabaseClient;
 
@@ -20,16 +22,38 @@ export interface OAuthWindow { redirectUrl(): string; open(url: string): Promise
 export class Service {
   private client: SupabaseClient | null = null;
   private flushing: Promise<import('./queue').FlushResult> | null = null;
+  private connecting: Promise<Config | null> | null = null;
   constructor(private kv: KV, private db: QueueDB, private makeClient: ClientFactory, private uuid = () => crypto.randomUUID(),
     private oauth?: OAuthWindow, private fetcher: typeof fetch = (...a) => fetch(...a),
-    private builtIn: (BuiltIn & { webAppUrl?: string }) | null = null) {}
+    private source: LibrarySource | null = null) {}
 
   private async sb(): Promise<SupabaseClient> {
     if (this.client) return this.client;
-    const config = await loadConfig(this.kv);
-    if (!config) throw new Error('Connect the extension to your Supabase project first');
-    this.client = this.makeClient(config, this.kv);
+    const config = await this.connection();
+    if (!config) throw new Error(UNREACHABLE);
+    this.client ??= this.makeClient(config, this.kv);
     return this.client;
+  }
+
+  /**
+   * The connection in use. A build-time one (dev and test builds) is used directly. Otherwise the saved built-in one;
+   * anything saved for another project by an older version is dropped, and the built-in one is fetched instead.
+   */
+  private async connection(): Promise<Config | null> {
+    const saved = await loadConfig(this.kv);
+    const build = this.source?.build;
+    if (build) {
+      if (saved?.supabaseUrl === build.supabaseUrl && saved.anonKey === build.anonKey) return saved;
+      const keep = saved?.supabaseUrl === build.supabaseUrl ? saved : null;
+      await saveConfig(this.kv, { ...keep, supabaseUrl: build.supabaseUrl, anonKey: build.anonKey, webAppUrl: keep?.webAppUrl ?? this.source?.webAppUrl });
+      this.client = null;
+      return loadConfig(this.kv);
+    }
+    const builtIn = this.source?.builtIn ?? null;
+    if (saved && (!builtIn || isBuiltInProject(saved, builtIn))) return saved;
+    if (saved) { await this.kv.remove(CONFIG_KEY); this.client = null; }
+    this.connecting ??= this.autoConnect().finally(() => { this.connecting = null; });
+    return this.connecting;
   }
 
   /**
@@ -37,35 +61,27 @@ export class Service {
    * check it names exactly the built-in project, and save it so later starts need no network.
    */
   async autoConnect(): Promise<Config | null> {
-    if (!this.builtIn || (await this.kv.get(MANUAL_KEY))) return null;
-    const c = await fetchBuiltInConfig(this.builtIn, this.fetcher);
+    const builtIn = this.source?.builtIn;
+    if (!builtIn) return null;
+    const c = await fetchBuiltInConfig(builtIn, this.fetcher);
     if (!c) return null;
-    const config: Config = { ...c, webAppUrl: this.builtIn.webAppUrl };
+    const config: Config = { ...c, webAppUrl: this.source?.webAppUrl };
     if (validateConfig(config)) return null;
     await saveConfig(this.kv, config);
     this.client = null;
     return loadConfig(this.kv);
   }
 
+  /** configured: false means the library couldn't be reached (offline, or the config server didn't answer). */
   async state(): Promise<State> {
-    let config = await loadConfig(this.kv);
-    const manual = !!(await this.kv.get(MANUAL_KEY));
-    const autoTried = !config && !!this.builtIn && !manual;
-    if (!config) config = await this.autoConnect();
+    const config = await this.connection();
     const queue = await counts(this.db);
-    if (!config) return { configured: false, signedIn: false, queue, builtIn: !!this.builtIn, manual, autoFailed: autoTried };
+    if (!config) return { configured: false, signedIn: false, queue };
     const { data } = await (await this.sb()).auth.getSession();
     return {
-      configured: true, signedIn: !!data.session, email: data.session?.user.email, builtIn: !!this.builtIn, manual,
+      configured: true, signedIn: !!data.session, email: data.session?.user.email,
       defaultLibraryId: config.defaultLibraryId, webAppUrl: config.webAppUrl, queue,
     };
-  }
-
-  async configure(config: Config): Promise<void> {
-    const problem = validateConfig(config);
-    if (problem) throw new Error(problem);
-    await saveConfig(this.kv, config);
-    this.client = null;
   }
 
   async signIn(email: string, password: string) {
@@ -279,23 +295,6 @@ export class Service {
     await saveConfig(this.kv, next);
   }
 
-  async disconnect() {
-    try { await (await this.sb()).auth.signOut(); } catch { /* not connected */ }
-    await this.kv.remove('vl-config');
-    this.client = null;
-  }
-
-  /** "Use a different library": forget this one and show the manual form instead of connecting by itself. */
-  async useOtherLibrary() {
-    await this.disconnect();
-    await this.kv.set(MANUAL_KEY, '1');
-  }
-
-  /** Back to the library built into this extension (it connects on the next state check). */
-  async useBuiltIn() {
-    await this.kv.remove(MANUAL_KEY);
-  }
-
   /** What the AI needs to know about a saved video. */
   async videoForAi(video_id: string) {
     const sb = await this.sb();
@@ -323,7 +322,6 @@ export class Service {
   async handle(msg: Msg): Promise<unknown> {
     switch (msg.type) {
       case 'state': return this.state();
-      case 'configure': return this.configure(msg.config);
       case 'sign-in': return this.signIn(msg.email, msg.password);
       case 'sign-up': return this.signUp(msg.email, msg.password, msg.displayName);
       case 'sign-out': return this.signOut();
@@ -340,9 +338,6 @@ export class Service {
       case 'get-ai': return this.getAi();
       case 'set-ai': return this.setAi(msg.settings);
       case 'set-web-app': return this.setWebApp(msg.url);
-      case 'disconnect': return this.disconnect();
-      case 'use-other-library': return this.useOtherLibrary();
-      case 'use-built-in': return this.useBuiltIn();
       case 'video-for-ai': return this.videoForAi(msg.video_id);
       case 'save-breakdown': return this.saveBreakdown(msg.video_id, msg.library_id, msg.breakdown, msg.provider);
       default: throw new Error('Unknown message');

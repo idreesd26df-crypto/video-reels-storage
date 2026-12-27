@@ -6,12 +6,14 @@ import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { createClient } from '@supabase/supabase-js';
+import { buildForLocalSupabase } from './build-local.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const out = join(here, 'out', 'web'); mkdirSync(out, { recursive: true });
 const SB_URL = 'http://127.0.0.1:54321';
 const ANON = process.env.SUPABASE_ANON_KEY ?? readFileSync(join(root, '.env.local'), 'utf8').match(/SUPABASE_ANON_KEY=(.*)/)[1].trim();
+buildForLocalSupabase({ sbUrl: SB_URL, anon: ANON });
 const results = [];
 const check = (ok, what, extra = '') => { results.push({ ok, what }); console.log(`${ok ? 'PASS' : 'FAIL'}: ${what}${extra ? ' ' + extra : ''}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -102,9 +104,6 @@ async function openAs(u, label, c = ctx) {
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon|ERR_|net::/.test(m.text())) errors.push(`${label} console: ${m.text()}`); });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('http://127.0.0.1:5174/');
-  await page.getByLabel('Project URL').fill(SB_URL);
-  await page.getByLabel('Public (anon) key').fill(ANON);
-  await page.getByRole('button', { name: 'Connect' }).click();
   await page.getByLabel('Email').fill(u.email);
   await page.getByLabel('Password').fill(pw);
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -121,12 +120,14 @@ try {
   // Sign-in screens, and Google sign-in up to Google's own page (no real Google account here)
   const gctx = await browser.newContext();
   const p0 = await gctx.newPage(); await p0.setViewportSize({ width: 1440, height: 900 });
-  await p0.goto('http://127.0.0.1:5174/'); await shot(p0, '00-connect');
-  await p0.getByLabel('Project URL').fill(SB_URL);
-  await p0.getByLabel('Public (anon) key').fill(ANON);
-  await p0.getByRole('button', { name: 'Connect' }).click();
+  await p0.goto('http://127.0.0.1:5174/');
   await p0.getByRole('button', { name: 'Continue with Google' }).waitFor({ timeout: 10000 });
-  check(true, 'Google button shows when the project has Google sign-in on');
+  check(true, 'opens straight on sign-in, and the Google button shows when the project has Google sign-in on');
+  check(!(await p0.getByText(/Connect your library|Use a different library|Project URL/).count()) && await p0.getByLabel('Email').isVisible() && await p0.getByLabel('Password').isVisible(),
+    'sign-in has email and password, and no connect form');
+  await p0.goto('http://127.0.0.1:5174/#/invite/abcdef123456?c=eyJ1IjoiaHR0cHM6Ly9leGFtcGxlIn0');
+  await p0.getByText('Sign in or create an account to join').waitFor({ timeout: 10000 });
+  check(await p0.evaluate(() => location.hash) === '#/invite/abcdef123456', 'an older invite link with a connection part is cleaned to just the invite code');
   await shot(p0, '01-sign-in-google');
   let googleUrl = '';
   p0.on('request', (r) => { if (r.url().startsWith('https://accounts.google.com/')) googleUrl = r.url(); });

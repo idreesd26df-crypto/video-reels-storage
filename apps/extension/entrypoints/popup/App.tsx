@@ -21,7 +21,7 @@ export function App() {
   const refresh = useCallback(() => ask<State>({ type: 'state' }).then(setState).catch((e) => setError(e.message)), []);
   useEffect(() => { void refresh(); }, [refresh]);
   if (!state) return <div className="auth">{error ? <Notice kind="error">{error}</Notice> : <span className="row muted"><span className="spinner" /> Loading…</span>}</div>;
-  if (!state.configured) return <Connect state={state} onDone={refresh} />;
+  if (!state.configured) return <Unreachable onRetry={refresh} />;
   if (!state.signedIn) return <SignIn onDone={refresh} />;
   return <Main state={state} onChange={refresh} />;
 }
@@ -42,29 +42,14 @@ function GoogleMark() {
 }
 function Brand() { return <div className="row"><span className="logo"><Bookmark /></span><strong>Video Library</strong></div>; }
 
-function Connect({ state, onDone }: { state: State; onDone: () => unknown }) {
-  const [url, setUrl] = useState(''); const [key, setKey] = useState(''); const [web, setWeb] = useState(''); const [error, setError] = useState('');
+/** First start couldn't get the library's public key (offline, or the config server didn't answer). */
+function Unreachable({ onRetry }: { onRetry: () => Promise<unknown> }) {
   const [busy, setBusy] = useState(false);
-  const retry = async () => { setBusy(true); await onDone(); setBusy(false); };
   return (
     <div className="auth">
       <Brand />
-      <div className="stack-sm"><h1>{state.autoFailed ? "Couldn't connect" : 'Connect your library'}</h1><p className="muted small">Paste the Project URL and public key from your Supabase project (Project Settings, API). Friends use the same two values.</p></div>
-      {state.autoFailed && <>
-        <Notice kind="warning">The library couldn't be reached. Check your internet connection and try again, or connect to a library by hand below.</Notice>
-        <button type="button" className="btn btn-primary btn-lg" onClick={retry} disabled={busy}>{busy ? <span className="spinner" /> : 'Try again'}</button>
-      </>}
-      <form className="stack" onSubmit={async (e) => {
-        e.preventDefault(); setError('');
-        try { await ask({ type: 'configure', config: { supabaseUrl: url, anonKey: key, webAppUrl: web || undefined } }); onDone(); } catch (err) { setError((err as Error).message); }
-      }}>
-        <label className="field"><span className="label">Project URL</span><input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://abcd1234.supabase.co" required /></label>
-        <label className="field"><span className="label">Public (anon) key</span><input className="input" value={key} onChange={(e) => setKey(e.target.value)} required /></label>
-        <label className="field"><span className="label">Web app address (optional)</span><input className="input" value={web} onChange={(e) => setWeb(e.target.value)} placeholder="https://your-library.pages.dev" /></label>
-        {error && <Notice kind="error">{error}</Notice>}
-        <button className={`btn ${state.autoFailed ? 'btn-secondary' : 'btn-primary'} btn-lg`} type="submit">Connect</button>
-      </form>
-      {state.builtIn && state.manual && <button type="button" className="link-btn small" onClick={async () => { await ask({ type: 'use-built-in' }); onDone(); }}>Use the built-in library</button>}
+      <div className="stack-sm"><h1>Couldn't reach Video Library</h1><p className="muted small">Check your connection.</p></div>
+      <button type="button" className="btn btn-primary btn-lg" disabled={busy} onClick={async () => { setBusy(true); await onRetry(); setBusy(false); }}>{busy ? <span className="spinner" /> : 'Try again'}</button>
     </div>
   );
 }
@@ -105,7 +90,6 @@ function SignIn({ onDone }: { onDone: () => void }) {
         <button className="btn btn-primary btn-lg" type="submit" disabled={busy}>{busy ? <span className="spinner" /> : mode === 'in' ? 'Sign in' : 'Create account'}</button>
       </form>
       <button type="button" className="link-btn small" onClick={() => setMode(mode === 'in' ? 'up' : 'in')}>{mode === 'in' ? 'New here? Create an account' : 'Have an account? Sign in'}</button>
-      <button type="button" className="link-btn small faint" onClick={async () => { await ask({ type: 'use-other-library' }); onDone(); }}>Use a different library</button>
     </div>
   );
 }
@@ -367,8 +351,7 @@ function SettingsTab({ state, onChange }: { state: State; onChange: () => void }
         </div>
       </>}
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
-      <div className="foot">
-        <button type="button" className="link-btn small" style={{ color: 'var(--danger)' }} onClick={async () => { if (confirm('Disconnect this extension from your Supabase project?')) { await ask({ type: 'disconnect' }); onChange(); } }}>Disconnect</button>
+      <div className="foot" style={{ justifyContent: 'flex-end' }}>
         <button className="btn btn-primary" type="submit">Save settings</button>
       </div>
     </form>

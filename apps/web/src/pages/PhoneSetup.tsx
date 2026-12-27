@@ -68,11 +68,10 @@ export function PhoneSetupPage() {
             <h2>Faster: the Android app (optional)</h2>
             <ol className="steps">
               <li>Get <code>video-library-android-0.4.2.apk</code> from the download page onto the phone and open it. Android asks you to allow installs from that app (Chrome or Files) once.</li>
-              <li>Open Video Library Saver. The save address is already filled in: paste a save key (Settings, Save keys) and tap Save settings.</li>
+              <li>Open Video Library Saver, paste a save key (Settings, Save keys) and tap Save settings.</li>
               <li>Share any video to <strong>Video Library</strong>: it saves at once and shows a small confirmation, no screen to tap through.</li>
               <li>Pull down Quick Settings, tap the pencil, and drag the <strong>Save link</strong> tile up. Copy a link, pull down, tap the tile.</li>
             </ol>
-            <div className="stack-xs small"><span className="label">Save address</span><Val v={functionsUrl('quick-save')} /></div>
             <p className="faint small">From 2027, Google plans to check app developers before sideloaded apps install, region by region; a free account covers a small group of devices. If the app stops installing, the web app above still works.</p>
           </section>
         </div>

@@ -1,5 +1,4 @@
 import type { AiSettings, Breakdown, ProfileSnapshot, ReadResult, TagKind } from '@vl/core';
-import type { Config } from './config';
 
 export interface Library { id: string; name: string; role: 'owner' | 'editor' | 'viewer' }
 export interface Folder { id: string; name: string; parent_id: string | null }
@@ -22,7 +21,6 @@ export interface AlertItem {
 
 export type Msg =
   | { type: 'state' }
-  | { type: 'configure'; config: Config }
   | { type: 'sign-in'; email: string; password: string }
   | { type: 'sign-up'; email: string; password: string; displayName: string }
   | { type: 'sign-out' }
@@ -40,20 +38,12 @@ export type Msg =
   | { type: 'get-ai' }
   | { type: 'set-ai'; settings: AiSettings }
   | { type: 'set-web-app'; url: string }
-  | { type: 'disconnect' }
-  | { type: 'use-other-library' }
-  | { type: 'use-built-in' }
   | { type: 'save-breakdown'; video_id: string; library_id: string; breakdown: Breakdown; provider: string }
   | { type: 'video-for-ai'; video_id: string };
 
 export interface State {
+  /** False when the library couldn't be reached on first start (offline, or the config server didn't answer). */
   configured: boolean;
-  /** This build has a library it connects to by itself. */
-  builtIn?: boolean;
-  /** The person chose to connect to a different library by hand. */
-  manual?: boolean;
-  /** Connecting to the built-in library by itself didn't work (offline, or the config server didn't answer). */
-  autoFailed?: boolean;
   signedIn: boolean;
   email?: string;
   defaultLibraryId?: string;

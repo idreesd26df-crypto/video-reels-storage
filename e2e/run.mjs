@@ -1,5 +1,5 @@
 // Browser test: real Chromium (in Docker) with the built extension, local Supabase, made-up fixture pages.
-// Prereqs: `npx supabase start`, `npm run build`, Docker with zenika/alpine-chrome:with-node.
+// Prereqs: `npx supabase start`, Docker with zenika/alpine-chrome:with-node. Builds the apps against the local Supabase first.
 import https from 'node:https';
 import http from 'node:http';
 import { readFileSync, mkdirSync, existsSync, createReadStream } from 'node:fs';
@@ -8,12 +8,14 @@ import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { createClient } from '@supabase/supabase-js';
+import { buildForLocalSupabase } from './build-local.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const out = join(here, 'out'); mkdirSync(out, { recursive: true });
 const SB_URL = 'http://127.0.0.1:54321';
 const ANON = process.env.SUPABASE_ANON_KEY ?? readFileSync(join(root, '.env.local'), 'utf8').match(/SUPABASE_ANON_KEY=(.*)/)[1].trim();
+buildForLocalSupabase({ sbUrl: SB_URL, anon: ANON, webAppUrl: 'http://127.0.0.1:5173' });
 const fixtures = join(root, 'packages/core/test/fixtures');
 const results = [];
 const check = (ok, what, extra = '') => { results.push({ ok, what }); console.log(`${ok ? 'PASS' : 'FAIL'}: ${what}${extra && !ok ? ' ' + extra : ''}`); };
@@ -75,17 +77,15 @@ try {
   check(!!extId, 'extension loads in Chromium');
   check(extId === 'aimilfijkimeccbcamhalplfhclaeehb', `extension has the fixed ID for Google sign-in (${extId})`);
 
-  // Popup: connect, create account, create library
+  // Popup: straight to sign-in (the build carries the local library), create account, create library
   const run = Date.now().toString(36);
   const email = `e2e-${run}@example.com`;
   const popup = await ctx.newPage();
   await popup.setViewportSize({ width: 380, height: 640 });
   await popup.goto(`chrome-extension://${extId}/popup.html`);
-  await popup.screenshot({ path: join(out, '01-popup-connect.png') });
-  await popup.getByLabel('Project URL').fill(SB_URL);
-  await popup.getByLabel('Public (anon) key').fill(ANON);
-  await popup.getByLabel('Web app address (optional)').fill('http://127.0.0.1:5173');
-  await popup.getByRole('button', { name: 'Connect' }).click();
+  await popup.getByRole('heading', { name: 'Welcome back' }).waitFor({ timeout: 10000 });
+  check(!(await popup.getByText(/Connect your library|Use a different library|Project URL/).count()), 'popup opens on sign-in with no connect form');
+  await popup.screenshot({ path: join(out, '01-popup-sign-in.png') });
   await popup.getByRole('button', { name: 'Continue with Google' }).waitFor({ timeout: 10000 }).then(() => check(true, 'popup offers Continue with Google'), () => check(false, 'popup offers Continue with Google'));
   await popup.screenshot({ path: join(out, '01b-popup-sign-in-google.png') });
   await popup.getByRole('button', { name: /new here/i }).click();
@@ -98,7 +98,7 @@ try {
   await popup.screenshot({ path: join(out, '03-popup-new-library.png') });
   await popup.getByRole('button', { name: 'Create library' }).click();
   await popup.getByText('No video on this page').waitFor({ timeout: 10000 });
-  check(true, 'popup: connect, sign up and create a library');
+  check(true, 'popup: sign up and create a library');
   await popup.screenshot({ path: join(out, '04-popup-no-video.png') });
 
   // Quick save from the on-page button on each platform
@@ -196,9 +196,6 @@ try {
   const w = await ctx.newPage();
   await w.setViewportSize({ width: 1280, height: 900 });
   await w.goto('http://127.0.0.1:5173/');
-  await w.getByLabel('Project URL').fill(SB_URL);
-  await w.getByLabel('Public (anon) key').fill(ANON);
-  await w.getByRole('button', { name: 'Connect' }).click();
   await w.getByLabel('Email').fill(email);
   await w.getByLabel('Password').fill('test-password-123');
   await w.getByRole('button', { name: 'Sign in' }).click();

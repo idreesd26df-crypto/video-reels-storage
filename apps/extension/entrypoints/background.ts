@@ -2,7 +2,7 @@ import { Service } from '../lib/service';
 import { QueueDB } from '../lib/queue';
 import { chromeKV } from '../lib/storage';
 import { makeClient } from '../lib/supabase';
-import { BUILT_IN } from '../lib/built-in';
+import { SOURCE } from '../lib/built-in';
 import type { Msg, SaveOutcome } from '../lib/messages';
 import type { ReadResult } from '@vl/core';
 
@@ -14,7 +14,7 @@ export default defineBackground(() => {
       if (!done) throw new Error('cancelled');
       return done;
     },
-  }, undefined, BUILT_IN);
+  }, undefined, SOURCE);
 
   chrome.runtime.onMessage.addListener((msg: Msg, _sender, reply) => {
     service.handle(msg)
@@ -22,7 +22,7 @@ export default defineBackground(() => {
         reply({ ok: true, data });
         if (msg.type === 'alerts' && Array.isArray(data)) void chrome.action.setBadgeText({ text: data.length ? String(Math.min(data.length, 99)) : '' });
         if (msg.type === 'mark-alerts-read' || msg.type === 'sign-in' || msg.type === 'sign-in-google' || msg.type === 'profile-snapshot') void checkAlerts(false);
-        if (msg.type === 'sign-out' || msg.type === 'disconnect' || msg.type === 'use-other-library') void chrome.action.setBadgeText({ text: '' });
+        if (msg.type === 'sign-out') void chrome.action.setBadgeText({ text: '' });
       })
       .catch((e: unknown) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }));
     return true; // answer asynchronously

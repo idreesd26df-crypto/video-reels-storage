@@ -24,6 +24,19 @@ export function builtInFrom(supabaseUrl: string | undefined, configUrl: string |
   return { supabaseUrl: u, configUrl: c };
 }
 
+/**
+ * Dev and test builds only: a project URL and public key given at build time (VITE_SUPABASE_ANON_KEY /
+ * WXT_SUPABASE_ANON_KEY), used directly with no fetch. Production env files never set the key.
+ * Accepts a hosted project or a local one (http://127.0.0.1:<port> or http://localhost:<port>).
+ */
+export function buildTimeConnection(supabaseUrl: string | undefined, anonKey: string | undefined): Connection | null {
+  const u = supabaseUrl?.trim().replace(/\/$/, '') ?? '';
+  const k = anonKey?.trim() ?? '';
+  if (!PROJECT_URL.test(u) && !/^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(u)) return null;
+  if (k.length < 20 || k.length > 2000 || /\s/.test(k)) return null;
+  return { supabaseUrl: u, anonKey: k };
+}
+
 /** Accepts what the config worker returned only when it names exactly the built-in project. */
 export function acceptFetchedConfig(json: unknown, builtIn: BuiltIn): Connection | null {
   if (!json || typeof json !== 'object') return null;

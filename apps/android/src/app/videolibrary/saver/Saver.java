@@ -17,7 +17,12 @@ final class Saver {
 
   static boolean configured(Context c) {
     SharedPreferences p = prefs(c);
-    return validAddress(p.getString("address", "")) && validKey(p.getString("key", ""));
+    return validAddress(address(p)) && validKey(p.getString("key", ""));
+  }
+
+  /** The save address: always the built-in library's quick-save function (an address saved by an older version is ignored). */
+  static String address(SharedPreferences p) {
+    return Connection.hasBuiltIn() ? Connection.saveAddress(BuildValues.SUPABASE_URL) : p.getString("address", "");
   }
 
   /** Only an https Supabase function address is accepted, so the key never goes anywhere else by mistake. */
@@ -30,8 +35,8 @@ final class Saver {
   /** Returns the server's one-line answer, e.g. "Saved to the Inbox in My library". Runs on a background thread. */
   static String save(Context c, String text, String via) {
     SharedPreferences p = prefs(c);
-    String address = p.getString("address", ""), key = p.getString("key", "");
-    if (!validAddress(address) || !validKey(key)) return Connection.hasBuiltIn() ? "Open Video Library Saver and paste your save key first." : "Open Video Library Saver and add your save address and key first.";
+    String address = address(p), key = p.getString("key", "");
+    if (!validAddress(address) || !validKey(key)) return "Open Video Library Saver and paste your save key first.";
     if (text == null || text.trim().isEmpty()) return "Nothing to save. Copy or share a video link first.";
     return post(address, key, text, via);
   }

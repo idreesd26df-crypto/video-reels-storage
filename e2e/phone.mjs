@@ -6,6 +6,7 @@ import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { createClient } from '@supabase/supabase-js';
+import { buildForLocalSupabase } from './build-local.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
@@ -13,6 +14,7 @@ const out = join(here, 'out', 'phone'); mkdirSync(out, { recursive: true });
 const SB_URL = 'http://127.0.0.1:54321';
 const ANON = process.env.SUPABASE_ANON_KEY;
 if (!ANON) throw new Error('Set SUPABASE_ANON_KEY');
+buildForLocalSupabase({ sbUrl: SB_URL, anon: ANON });
 const results = [];
 const check = (ok, what, extra = '') => { results.push({ ok, what }); console.log(`${ok ? 'PASS' : 'FAIL'}: ${what}${extra ? ' ' + extra : ''}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -82,9 +84,6 @@ async function phone(u, label, colorScheme = 'light') {
   page.on('pageerror', (e) => errors.push(`${label}: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon|ERR_|net::|Failed to load resource|tiktok|instagram|youtube/i.test(m.text())) errors.push(`${label} console: ${m.text()}`); });
   await page.goto(APP);
-  await page.getByLabel('Project URL').fill(SB_URL);
-  await page.getByLabel('Public (anon) key').fill(ANON);
-  await page.getByRole('button', { name: 'Connect' }).click();
   await page.getByLabel('Email').fill(u.email);
   await page.getByLabel('Password').fill(pw);
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -268,8 +267,6 @@ try {
   const desk = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const dp = await desk.newPage();
   await dp.goto(APP);
-  await dp.getByLabel('Project URL').fill(SB_URL); await dp.getByLabel('Public (anon) key').fill(ANON);
-  await dp.getByRole('button', { name: 'Connect' }).click();
   await dp.getByLabel('Email').fill(owner.email); await dp.getByLabel('Password').fill(pw);
   await dp.getByRole('button', { name: 'Sign in' }).click();
   await dp.locator('.sidebar').waitFor();

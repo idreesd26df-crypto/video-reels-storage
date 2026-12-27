@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { acceptFetchedConfig, builtInFrom, fetchBuiltInConfig, isBuiltInProject, looksLikePublicKey } from '../src/connection';
+import { acceptFetchedConfig, buildTimeConnection, builtInFrom, fetchBuiltInConfig, isBuiltInProject, looksLikePublicKey } from '../src/connection';
 
 // Made-up values only
 const URL_OK = 'https://abcdefghijklmnop.supabase.co';
@@ -61,5 +61,23 @@ describe('fetching the config', () => {
   it('gives up after the timeout', async () => {
     const hang = ((_u: string, init: RequestInit) => new Promise((_r, reject) => init.signal!.addEventListener('abort', () => reject(new Error('aborted'))))) as unknown as typeof fetch;
     expect(await fetchBuiltInConfig(B, hang, 20)).toBeNull();
+  });
+});
+
+describe('build-time connection (dev and test builds only)', () => {
+  it('takes a hosted or local project URL with a key', () => {
+    expect(buildTimeConnection(`${URL_OK}/`, ` ${JWT} `)).toEqual({ supabaseUrl: URL_OK, anonKey: JWT });
+    expect(buildTimeConnection('http://127.0.0.1:54321', PUB)).toEqual({ supabaseUrl: 'http://127.0.0.1:54321', anonKey: PUB });
+    expect(buildTimeConnection('http://localhost:54321', JWT)).toEqual({ supabaseUrl: 'http://localhost:54321', anonKey: JWT });
+  });
+  it('is off when either value is missing or odd', () => {
+    expect(buildTimeConnection(undefined, undefined)).toBeNull();
+    expect(buildTimeConnection(URL_OK, undefined)).toBeNull();
+    expect(buildTimeConnection(URL_OK, '')).toBeNull();
+    expect(buildTimeConnection(undefined, JWT)).toBeNull();
+    expect(buildTimeConnection('https://example.com', JWT)).toBeNull();
+    expect(buildTimeConnection('http://192.168.1.5:54321', JWT)).toBeNull();
+    expect(buildTimeConnection(URL_OK, 'short')).toBeNull();
+    expect(buildTimeConnection(URL_OK, 'has a space in it, not a key')).toBeNull();
   });
 });

@@ -16,8 +16,8 @@ export function isProjectUrl(u: string): boolean {
 
 export function validateConfig(c: Partial<Config>): string | null {
   if (!c.supabaseUrl || !isProjectUrl(c.supabaseUrl.trim()))
-    return 'Project URL should look like https://abcd1234.supabase.co';
-  if (!c.anonKey || c.anonKey.trim().length < 20) return 'Paste the public (anon) key from Supabase';
+    return 'Unexpected library address';
+  if (!c.anonKey || c.anonKey.trim().length < 20) return 'Unexpected library key';
   if (c.webAppUrl && !/^https?:\/\//i.test(c.webAppUrl)) return 'Web app address should start with https://';
   return null;
 }

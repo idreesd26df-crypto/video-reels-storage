@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Users, Link2, Copy, Trash2, LogOut, UserPlus } from 'lucide-react';
-import { loadWebConfig, sb } from '../lib/client';
+import { sb } from '../lib/client';
 import { inviteHash } from '../lib/invite-link';
 import { useLive, must } from '../lib/data';
 import { loadPeople } from '../lib/pipeline';
@@ -11,8 +11,8 @@ import { Avatar, Empty, Notice, useToast } from '../ui/kit';
 
 interface Invite { code: string; role: Role; expires_at: string; used_at: string | null }
 
-/** The link carries this browser's connection (in the hash only), so a friend on a new device just taps Connect. */
-export const inviteLink = (code: string) => `${location.origin}${location.pathname}${inviteHash(code, loadWebConfig())}`;
+/** The friend opens the link and signs in with Google or email (or creates an account) to join. */
+export const inviteLink = (code: string) => `${location.origin}${location.pathname}${inviteHash(code)}`;
 
 export function MembersPage() {
   const { library, userId, reloadLibraries } = useSession();
@@ -90,7 +90,7 @@ export function MembersPage() {
 
       {owner && (
         <section className="card stack">
-          <div><h2>Invite a friend</h2><p className="muted small">Make a link and send it to them yourself. They just open it and tap Connect, then sign in or create an account; no project address or key to paste. It works once and expires in 7 days.</p></div>
+          <div><h2>Invite a friend</h2><p className="muted small">Make a link and send it to them yourself. They open it and sign in with Google or email, or create an account. It works once and expires in 7 days.</p></div>
           <div className="row">
             <select className="select w-auto" value={role} onChange={(e) => setRole(e.target.value as Role)} aria-label="Role for the invite"><option value="editor">As editor</option><option value="viewer">As viewer</option></select>
             <button className="btn btn-primary" onClick={createInvite}><UserPlus /> Create invite link</button>
