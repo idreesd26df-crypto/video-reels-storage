@@ -1,4 +1,4 @@
-# Video Library v0.4
+# Video Library v0.6
 
 Save competitor videos from YouTube, Shorts, TikTok and Instagram Reels into libraries you share with friends,
 then study them, track the creators and plan your own versions. Free to run: Supabase free tier, a free static
@@ -34,20 +34,20 @@ What's in v0.2:
 ### 1. Make the database (Supabase)
 1. Create a free project at supabase.com.
 2. Open **SQL Editor**. Paste and **Run** each file in `supabase/migrations/`, one at a time, in this order:
-   `20261224000001_core.sql`, `20261225000002_phases_2_to_5.sql`, `20261225000003_realtime_more.sql`, `20261225000004_v03.sql`, then `20261227000005_v04_mobile.sql`.
-   (Coming from v0.3: run only `20261227000005_v04_mobile.sql`. From v0.2: run the last two. From v0.1: run the last four.)
+   `20261224000001_core.sql`, `20261225000002_phases_2_to_5.sql`, `20261225000003_realtime_more.sql`, `20261225000004_v03.sql`, `20261227000005_v04_mobile.sql`, then `20261228000006_v06_creator_tools.sql`.
+   (Coming from v0.4 or v0.5: run only `20261228000006_v06_creator_tools.sql`. From v0.3: run the last two. From v0.2: the last three.)
 3. **Authentication > Sign In / Providers**: Email is on. To let friends in without a confirmation email, turn off **Confirm email**.
 4. **Project Settings > API**: copy the **Project URL** and the **anon public** key. The apps never ask anyone for them: the Project URL is built into
    each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.5.1.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.6.0.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.5.1.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.6.0.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
@@ -69,6 +69,7 @@ Invite friends from the web app's **Members** page: create a link and send it to
    npx supabase functions deploy track-accounts --no-verify-jwt
    npx supabase functions deploy quick-save --no-verify-jwt
    npx supabase functions deploy suggest-tags
+   npx supabase functions deploy ai-assist
    ```
    `quick-save` is how phones save (it checks the member's login or a save key itself, hence `--no-verify-jwt`).
 3. Daily run (Cloudflare Workers free plan), in `workers/cron`:
@@ -109,7 +110,7 @@ Renew the token every 60 days (repeat steps 3, 5 and 6). When it expires, the Co
 1. Open the web app on the phone. **Android (Chrome):** menu, **Install app**. **iPhone (Safari):** Share, **Add to Home Screen**.
 2. In the app open **More > Save from your phone**. It walks through each way, with your save address filled in:
    - **iPhone:** make a save key in **Settings > Save keys**, then build two Shortcuts (one in the Share menu, one for Back Tap or the Action button). Apple only imports Shortcut files that were shared through iCloud, so you build them from the steps (about 5 minutes).
-   - **Android:** the installed app is already in the Share menu. For one-tap saving and a Quick Settings tile, install `video-library-android-0.5.0.apk` (Android asks once to allow installs from Chrome or Files), open it and paste a save key (the save address is built in).
+   - **Android:** the installed app is already in the Share menu. For one-tap saving and a Quick Settings tile, install `video-library-android-0.6.0.apk` (Android asks once to allow installs from Chrome or Files), open it and paste a save key (the save address is built in).
 3. **YouTube playlist import** (library owner): in **Settings**, paste a playlist link. Make the playlist Unlisted in YouTube; Watch Later can't be read.
 4. **Import** (More > Import): pick the .zip from TikTok's **Download your data** or Instagram's **Download your information** (JSON format). It is read on the device; only video links are sent.
 
@@ -177,6 +178,60 @@ Every build talks to one library only, so nobody pastes a Project URL or key, an
 - Your own copy: put your Project URL and config worker address in `apps/web/.env.production`, `apps/extension/.env.production`
   (also `WXT_WEB_APP_URL`) and the `SUPABASE_URL` / `CONFIG_URL` defaults in `apps/android/build.sh`, then build.
 
+## Creator tools and fixes (v0.6.0)
+- **Hooks** (new page): every opening line the team saved, from kept AI breakdowns and the first line of captions (and long
+  video titles), best performers first, with views and outlier score. Filter by hook type, format, platform or words; see
+  which hook types (hook tags) get the most views; **Copy**, **Use this hook** (a new pipeline idea with the hook filled in),
+  **Make my version**, and **Export CSV**.
+- **Make my version** (video panel, Hooks page): the free Gemini key on the server writes three hook options, a beat-by-beat
+  outline (voiceover and what's on screen), text overlays, a call to action, caption and hashtags in the saved video's format,
+  for your product, niche, platform and length. **Save to pipeline** keeps it on a new Scripted idea.
+- **Creator brief** (video panel): a UGC brief to send a creator (or follow for a faceless edit): persona, hook, shot list with
+  timings, b-roll, call to action, do's and don'ts, deliverables. Copy or Print.
+  Both use the server's key with a daily limit per person (30 scripts, 30 briefs, 100 tag suggestions); the video's text is
+  fenced off as data so it can't steer the AI. New function `ai-assist`.
+- **Products** is a research board: per product what a sale pays, linked videos (most viewed first), total and average views,
+  number of creators, **views gained in the last 7 days** (from the readings the app keeps), the best hook, and a
+  **winning angle** you write (used by Make my version and Creator brief). Sort by momentum, views, earnings or videos.
+- **Competitor insights** (Competitors > Insights): posts a week, usual (middle) views, how often a post is an outlier, the
+  weekday and 3-hour window whose posts do best (in your time zone), formats and top tags.
+- **Pipeline and calendar:** each idea has a hook, notes, product, where it gets posted (TikTok, Reels, Shorts, YouTube) with
+  a **Posted** tick per platform (the repurpose checklist), and any AI script or brief. Quick dates (Today, Tomorrow, +1 day,
+  +1 week). Drag items between days on the calendar (with Undo), a + on each day, filter by platform. **Export CSV**.
+- **Share a folder read-only** (Library > pick a folder > Share folder): a link for a client or a creator, no sign-in, 7/30/90
+  days or until turned off, notes shown only if you choose. They see links, titles, thumbnails, views, hooks and format tags;
+  never comments, voice notes, members or other folders. Only a hash of the link is stored.
+- **Refresh details** on a video (panel, card button when details are missing, or several at once from the bulk bar), and the
+  daily run now retries saved videos that never got a title (25 a day, 3 tries each).
+- **Export CSV** of the library view (what's filtered), the pipeline and the hooks, safe to open in Excel or Google Sheets.
+- **Polish:** toasts with **Undo** for archive and calendar moves, an offline bar, loading placeholders instead of spinners,
+  Escape closes only the top dialog, focus returns where it was, fits 360 px phones, light and dark checked.
+- **Fixed:**
+  - billions showed wrong in the extension popup (no "B": 6283M) and could read wrong elsewhere; one formatter for the web
+    app and the extension now gives 6.28B, 1.98B, 32.5M, 12.3K, and counts that arrive as text are read as numbers;
+  - videos saved before the YouTube key existed kept only their id: Refresh details and the daily retry fill them in;
+  - typing a note (or keeping an AI breakdown) in the video panel and moving to the next video with j/k saved it on the
+    wrong video; the panel now starts fresh for each video;
+  - a live update (a friend saving) pulled the cursor out of the comment or note you were typing;
+  - Escape in a dialog opened from the video panel closed the panel too;
+  - the Library fetched tracked posts with saved ones and stopped at 2,000, so busy tracked accounts pushed older saves out
+    of view; tracked posts now load only when shown, each video brings only its latest readings, and a note says when the
+    list is cut;
+  - overdue dates used the UTC date (wrong every morning in Australia);
+  - Inbox Undo after filing didn't put the video back in its folder state; arrow keys still swiped while a dialog was open;
+  - the same tag could be saved twice with different capitals (Save page, bulk tag, AI suggestions);
+  - Mark all read sent one request per alert (now one);
+  - Settings > Profile could show an empty name (blocking Save) until a reload;
+  - the AI tag button could crash on an empty answer, and gave up silently when a video had no words yet;
+  - a library's owner could be changed by editing the row directly (now refused by the database);
+  - enrich-video told viewers nothing useful (now a clear "you can only view this library") and reported fields it hadn't filled;
+  - suggest-tags had no limit on the shared Gemini key (anyone who signs up could use it up).
+- Deploy, in this order: run `supabase/migrations/20261228000006_v06_creator_tools.sql`; deploy the new function
+  `ai-assist` (JWT check on) and redeploy `enrich-video`, `suggest-tags` and `track-accounts`; then the web build and the
+  extension and APK on `/download`. No new secrets (it uses `GEMINI_API_KEY`, `GEMINI_MODEL` and `YOUTUBE_API_KEY`).
+- Render check: `ICU_DATA=… CHROME=/path/to/chrome node e2e/render-v06.mjs` (360 px dark, 390 px, desktop light and dark;
+  every request stubbed with made-up data).
+
 ## Extension 0.5.1: works right after an update, popup on any page
 - **Fixed after reloading or updating the extension:** tabs that were already open kept the old page script, which Chrome cuts
   off from the extension. Its Save button stayed on "Saving…" (the send threw "Extension context invalidated" before any
@@ -224,7 +279,7 @@ Every build talks to one library only, so nobody pastes a Project URL or key, an
 - `apps/web`: React web app, installable (manifest, service worker, Share target), with the phone screens
 - `apps/android`: optional Android app (Share target, Quick Settings tile), plain Java, built with free tools
 - `supabase/migrations`: schema with row-level security
-- `supabase/functions`: `enrich-video` (YouTube API, TikTok oEmbed, checking a new competitor), `track-accounts` (daily YouTube and Instagram tracking, playlist import, Telegram and push alerts), `quick-save` (saving from phones), `telegram-webhook` (the saving bot) and `suggest-tags` (AI tags)
+- `supabase/functions`: `enrich-video` (YouTube API, TikTok oEmbed, checking a new competitor), `track-accounts` (daily YouTube and Instagram tracking, playlist import, Telegram and push alerts), `quick-save` (saving from phones), `telegram-webhook` (the saving bot), `suggest-tags` (AI tags) and `ai-assist` (scripts and creator briefs)
 - `workers/cron`: Cloudflare Worker that starts the daily tracking
 - `workers/config`: Cloudflare Worker that serves the built-in library's public connection
 - `e2e`, `scripts`, `supabase/tests`: browser tests, live checks, database role tests

@@ -1,0 +1,263 @@
+// v0.6 render and behaviour check (includes every v0.5 check) of the production web build in headless Chromium, with every request stubbed
+// (made-up data only, no real library): sign-in screen at phone and desktop size, then a signed-in Save page where
+// Save is instant and the outbox shows Sending… then Saved, plus the Library with bulk select and This week.
+// Usage: CHROME=/path/to/chrome [ICU_DATA=/path/to/icu/data] [ONLY=phone,desktop] node e2e/render-v06.mjs
+// (an Alpine Chromium extracted from an image layer needs ICU_DATA pointing at its usr/share/icu/<version> folder, or dates crash the page)   (needs a prior `npm run build -w apps/web`)
+import http from 'node:http';
+import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { join, extname, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const dist = join(here, '..', 'apps', 'web', 'dist');
+const out = join(here, 'out', 'v06'); mkdirSync(out, { recursive: true });
+const SB = 'https://uscxrjuwvhhoufkdkpnf.supabase.co';
+const LIB = '00000000-0000-4000-8000-0000000000aa';
+const UID = '00000000-0000-4000-8000-0000000000u1'.replace('u1', '01');
+const results = [];
+let current = null, currentErrors = () => [];
+const check = (ok, what) => { results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'}: ${what}`); };
+
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
+const server = http.createServer((req, res) => {
+  const p = join(dist, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+  const file = existsSync(p) && !p.endsWith('/') ? p : join(dist, 'index.html');
+  res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }); res.end(readFileSync(file));
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const APP = `http://127.0.0.1:${server.address().port}/`;
+
+const b64u = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+const exp = Math.floor(Date.now() / 1000) + 3600;
+const jwt = `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u({ sub: UID, role: 'authenticated', exp, email: 'alex.demo@example.com' })}.madeupsignature`;
+const anon = `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u({ role: 'anon', iss: 'supabase' })}.madeupsig`;
+const day = 86400_000;
+const vid = (i, o) => ({ id: `00000000-0000-4000-8000-00000000010${i}`, platform: 'tiktok', platform_id: `740000000000000000${i}`, format: 'short', source: 'saved', url: `https://www.tiktok.com/@made.up/video/740000000000000000${i}`,
+  title: null, caption: `Made-up caption ${i}`, notes: null, thumbnail_url: null, published_at: null, created_at: new Date(Date.now() - i * day).toISOString(), folder_id: null, account_id: null,
+  in_inbox: false, archived_at: null, saved_via: 'web', accounts: { handle: 'made.up.shop', display_name: null }, profiles: { display_name: i % 2 ? 'Sam Demo' : 'Alex Demo' },
+  video_stats: [{ views: 1000 * (9 - i) ** 2, likes: 50 * i, comments: 3, taken_at: new Date().toISOString() }], video_tags: i < 3 ? [{ added_by: 'member', tags: { id: 't1', kind: 'hook', name: 'POV' } }] : [],
+  alerts: i < 3 ? { ratio: 6 - i } : null, video_products: [], breakdowns: i === 1 ? { hook: 'POV: you stopped buying smoothies' } : null, ...o });
+const videos = [vid(1, { caption: 'Mini blender for smoothies', video_stats: [{ views: 6283456789, likes: 32500000, comments: 3, taken_at: new Date().toISOString() }] }), vid(2, { platform: 'youtube', platform_id: 'madeupid002', format: 'long', url: 'https://www.youtube.com/watch?v=madeupid002', title: 'Kitchen gadget review' }), vid(3), vid(4), vid(5)];
+let saves = 0;
+const SHARE = 'vls_' + 'ab12'.repeat(12);
+const products = [{ id: '00000000-0000-4000-8000-0000000000p1'.replace('p1', 'b1'), name: 'Made-up mini blender', url: 'https://example.com/blender', price: 20, currency: 'USD', commission_pct: 15, shop_name: 'Made-up shop', notes: null, winning_angle: 'Dorm smoothies for students' }];
+const links = [{ product_id: products[0].id, videos: { ...videos[0], archived_at: null } }, { product_id: products[0].id, videos: { ...videos[2], archived_at: null } }];
+const items = [{ id: '00000000-0000-4000-8000-0000000000c1', stage: 'scripted', title: 'My version: mini blender', due_date: new Date().toISOString().slice(0, 10), assignee_id: null, version: 1, video_id: videos[0].id,
+  hook: 'Stop buying $8 smoothies', notes: null, script: { kind: 'script', hooks: ['Stop buying $8 smoothies'], beats: [{ label: 'Hook', say: 'Made-up line', show: 'Close-up' }], on_screen_text: [], cta: 'Tap the cart', caption: '', hashtags: [], length_seconds: 30 },
+  product_id: products[0].id, platforms: ['tiktok', 'reels', 'shorts'], repurpose: { tiktok: true }, videos: { thumbnail_url: null, platform: 'tiktok', url: videos[0].url } }];
+const accounts = [{ id: '00000000-0000-4000-8000-0000000000d1', platform: 'tiktok', handle: 'made.up.shop', display_name: 'Made-up Shop', url: 'https://www.tiktok.com/@made.up.shop', tracked: true, post_limit: 20,
+  updated_at: new Date().toISOString(), last_checked_at: null, last_error: null, account_snapshots: [{ followers: 120000, taken_at: new Date().toISOString() }], videos: [{ count: 5 }] }];
+const script = { kind: 'script', hooks: ['Stop buying $8 smoothies', 'This $19 blender fits in a cup holder', 'POV: your dorm has a smoothie bar'], beats: [{ label: 'Hook', say: 'Stop buying $8 smoothies.', show: 'Receipt close-up' }, { label: 'Demo', say: 'Blend in 30 seconds.', show: 'Blender in hand' }],
+  on_screen_text: ['$19 vs $8 a day'], cta: 'Tap the orange cart', caption: 'Made-up caption', hashtags: ['kitchengadgets'], length_seconds: 30 };
+const published = (d) => new Date(Date.now() - d * day).toISOString();
+videos.forEach((v, i) => { v.published_at = published(i * 2 + 1); });
+
+async function stub(page, { signedIn }) {
+  // Live updates (websocket) stay off: nothing leaves this computer
+  await page.routeWebSocket(/.*/, (ws) => ws.close());
+  await page.route('**/*', async (route) => {
+    const u = new URL(route.request().url());
+    if (u.origin === new URL(APP).origin) return route.continue();
+    if (u.hostname.endsWith('workers.dev') && u.pathname === '/config') return route.fulfill({ json: { supabaseUrl: SB, anonKey: anon } });
+    if (u.origin !== SB) return route.abort();
+    const accept = route.request().headers()['accept'] ?? '';
+    const one = accept.includes('vnd.pgrst.object');
+    const p = u.pathname;
+    if (p === '/auth/v1/settings') return route.fulfill({ json: { external: { google: true, email: true } } });
+    if (p.startsWith('/auth/v1/')) return route.fulfill({ status: 401, json: { error: 'not signed in' } });
+    if (p === '/functions/v1/quick-save' && route.request().method() === 'GET') return route.fulfill({ json: { vapidPublicKey: null, telegramBot: null } });
+    if (p === '/functions/v1/quick-save') {
+      const body = JSON.parse(route.request().postData() ?? '{}'); saves++;
+      await new Promise((r) => setTimeout(r, 1500)); // a slow server: the page must not wait for it
+      const exists = /abcdefghij1/.test(body.text ?? '');
+      return route.fulfill({ json: { status: exists ? 'exists' : 'saved', video_id: videos[0].id, library_id: LIB, library_name: 'Kitchen gadgets swipe file',
+        message: exists ? 'Already in Kitchen gadgets swipe file, saved by Sam Demo on Fri, Dec 25' : 'Saved to the Inbox in Kitchen gadgets swipe file', saved_by_name: exists ? 'Sam Demo' : null } });
+    }
+    if (p === '/rest/v1/rpc/shared_folder') return route.fulfill({ json: { folder: 'Client picks', expires_at: null, videos: [{ platform: 'tiktok', format: 'short', url: 'https://www.tiktok.com/@made.up/video/7400000000000000001', title: 'Made-up shared video', caption: null, thumbnail_url: null, published_at: null, notes: null, hook: 'POV: you stopped buying smoothies', views: 6283456789, tags: ['hook: pov'] }] } });
+    if (!signedIn) return route.fulfill({ status: 401, json: {} });
+    if (p === '/functions/v1/ai-assist') { await new Promise((r) => setTimeout(r, 300)); return route.fulfill({ json: { result: script, left: 29 } }); }
+    if (p === '/functions/v1/enrich-video') return route.fulfill({ json: { filled: ['title', 'thumbnail_url', 'stats'] } });
+    if (p === '/rest/v1/rpc/video_momentum') return route.fulfill({ json: [{ video_id: videos[0].id, views: 64000, gained: 12000 }] });
+    if (p.startsWith('/rest/v1/rpc/')) return route.fulfill({ json: null });
+    const table = p.replace('/rest/v1/', '');
+    const data = table === 'library_members' ? [{ role: 'owner', libraries: { id: LIB, name: 'Kitchen gadgets swipe file', outlier_threshold: 3 } }]
+      : table === 'profiles' ? [{ display_name: 'Alex Demo' }]
+      : table === 'videos' ? videos
+      : table === 'folders' ? [{ id: '00000000-0000-4000-8000-0000000000f1', name: 'Best hooks' }]
+      : table === 'tags' ? [{ id: 't1', kind: 'hook', name: 'POV' }]
+      : table === 'products' ? products
+      : table === 'video_products' ? links
+      : table === 'pipeline_items' ? items
+      : table === 'accounts' ? accounts
+      : [];
+    // id=eq.<id> picks one row (the video panel asks for one video)
+    const idEq = u.searchParams.get('id')?.match(/^eq\.(.+)$/)?.[1];
+    const rows = idEq && Array.isArray(data) && data.some((r) => r.id) ? data.filter((r) => r.id === idEq) : data;
+    return route.fulfill({ json: one ? (rows[0] ?? null) : rows });
+  });
+}
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-zygote', ...(process.env.CHROME_SUBPROCESS ? [`--browser-subprocess-path=${process.env.CHROME_SUBPROCESS}`] : [])] });
+try {
+  for (const [name, viewport, mobile, scheme] of [['small-phone', { width: 360, height: 740 }, true, 'dark'], ['phone', { width: 390, height: 844 }, true, 'light'], ['desktop', { width: 1366, height: 900 }, false, 'light'], ['desktop-dark', { width: 1366, height: 900 }, false, 'dark']].filter(([n]) => !process.env.ONLY || process.env.ONLY.split(',').includes(n))) {
+    // Signed out
+    const ctx = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 1, serviceWorkers: 'block', colorScheme: scheme });
+    const page = await ctx.newPage();
+    const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+    await stub(page, { signedIn: false });
+    await page.goto(APP);
+    await page.getByRole('heading', { name: 'Welcome back' }).waitFor({ timeout: 15000 });
+    check(await page.getByRole('button', { name: 'Continue with Google' }).waitFor({ timeout: 8000 }).then(() => true, () => false), `${name}: signed out shows sign-in with Google`);
+    check(await page.getByLabel('Email').isVisible() && await page.getByLabel('Password').isVisible(), `${name}: and email + password`);
+    const html = await page.content();
+    check(!/Connect your library|Use a different library/.test(html), `${name}: no manual Connect screen`);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    check(!overflow, `${name}: sign-in fits the width`);
+    await page.screenshot({ path: join(out, `${name}-signin.png`) });
+    await page.goto(`${APP}#/share/${SHARE}`);
+    await page.getByRole('heading', { name: 'Client picks' }).waitFor({ timeout: 10000 });
+    check(await page.getByText('Made-up shared video').isVisible() && await page.getByText('6.28B').isVisible(), `${name}: a share link opens read-only without signing in`);
+    check(!(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), `${name}: share page fits the width`);
+    await page.screenshot({ path: join(out, `${name}-share.png`) });
+    check(errors.length === 0, `${name}: no page errors signed out${errors.length ? ' ' + errors[0] : ''}`);
+    await ctx.close();
+
+    // Signed in (made-up session in this browser only)
+    const ctx2 = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 1, serviceWorkers: 'block', colorScheme: scheme });
+    await ctx2.addInitScript(([sb, a, token, uid, e]) => {
+      localStorage.setItem('vl-web-config', JSON.stringify({ supabaseUrl: sb, anonKey: a }));
+      localStorage.setItem('sb-uscxrjuwvhhoufkdkpnf-auth-token', JSON.stringify({ access_token: token, refresh_token: 'made-up-refresh', expires_at: e, expires_in: 3600, token_type: 'bearer', user: { id: uid, email: 'alex.demo@example.com', aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-12-01T00:00:00Z' } }));
+    }, [SB, anon, jwt, UID, exp]);
+    const p2 = await ctx2.newPage();
+    current = p2; currentErrors = () => errors2;
+    const errors2 = []; p2.on('pageerror', (e) => errors2.push(String(e)));
+    p2.on('crash', () => console.log(`CRASH: ${name}: the page crashed at ${p2.url()}`));
+    await stub(p2, { signedIn: true });
+    await p2.goto(`${APP}#/save`);
+    const box = p2.getByLabel('Video link');
+    await box.waitFor({ timeout: 15000 });
+    saves = 0;
+    await box.fill('https://youtu.be/abcdefghijk');
+    const t0 = Date.now();
+    await box.press('Enter');
+    await p2.getByRole('button', { name: /Saved/ }).waitFor({ timeout: 2000 });
+    const instant = Date.now() - t0;
+    check(instant < 1000 && (await box.inputValue()) === '', `${name}: Enter saves at once (feedback in ${instant} ms) and clears the box`);
+    check(await p2.getByText('Sending…').first().isVisible(), `${name}: the outbox shows "Sending…" while the server is slow`);
+    await box.fill('https://youtu.be/abcdefghij1\nhttps://www.tiktok.com/@made.up/video/7400000000000000077 https://www.instagram.com/reel/Cmadeup123/');
+    check(await p2.getByText('3 video links').isVisible(), `${name}: several pasted links are recognised`);
+    await p2.getByRole('button', { name: 'Save 3 videos' }).click();
+    await p2.getByText('Saved to the Inbox in Kitchen gadgets swipe file').first().waitFor({ timeout: 8000 });
+    await p2.getByText(/Already in Kitchen gadgets swipe file, saved by Sam Demo/).waitFor({ timeout: 8000 });
+    await p2.waitForFunction(() => !document.body.innerText.includes('Sending…'), null, { timeout: 8000 });
+    check(saves === 4, `${name}: all 4 saves went out (${saves})`);
+    check(await p2.getByRole('button', { name: 'Open' }).first().isVisible(), `${name}: finished saves have Open`);
+    check(!(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), `${name}: Save page fits the width`);
+    await p2.screenshot({ path: join(out, `${name}-save.png`), fullPage: true });
+
+    await p2.goto(`${APP}#/library`);
+    await p2.getByText('Mini blender for smoothies').waitFor({ timeout: 10000 });
+    await p2.getByLabel('Search').fill('pov smoothies');
+    check(await p2.locator('.vcard').count() === 1, `${name}: search finds by the kept hook and caption words`);
+    await p2.getByLabel('Search').fill('');
+    await p2.locator('.vcard-check input').first().check();
+    check(await p2.getByRole('toolbar', { name: 'Selected videos' }).isVisible(), `${name}: selecting a card shows the bulk bar`);
+    check(await p2.getByRole('button', { name: 'Copy hook' }).isVisible(), `${name}: a card with a kept hook has Copy hook`);
+    check(!(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), `${name}: Library fits the width`);
+    await p2.screenshot({ path: join(out, `${name}-library.png`) });
+    if (!mobile) {
+      await p2.keyboard.press('Escape');
+      await p2.locator('body').click({ position: { x: 5, y: 5 } });
+      await p2.keyboard.press('j'); await p2.keyboard.press('j');
+      check(await p2.locator('.vcard-focused').count() === 1, `${name}: j/k moves a cursor over the cards`);
+      await p2.keyboard.press('/');
+      check(await p2.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Search'), `${name}: / jumps to search`);
+    }
+    await p2.goto(`${APP}#/digest`);
+    await p2.getByRole('heading', { name: 'Biggest outliers' }).waitFor({ timeout: 10000 });
+    check(await p2.getByText('Mini blender for smoothies').first().isVisible(), `${name}: This week lists the top outlier`);
+    await p2.screenshot({ path: join(out, `${name}-digest.png`), fullPage: true });
+
+    // v0.6: big counts read right on cards
+    await p2.goto(`${APP}#/library`);
+    await p2.getByText('Mini blender for smoothies').waitFor({ timeout: 10000 });
+    check(await p2.locator('.vcard').first().innerText().then((t) => /6\.28B views · 32\.5M likes/.test(t)), `${name}: billions show as 6.28B on cards`);
+    check(await p2.getByRole('button', { name: 'Export CSV' }).isVisible(), `${name}: the library has Export CSV`);
+    // Archive with Undo
+    await p2.locator('.vcard-check input').first().check();
+    await p2.getByRole('toolbar', { name: 'Selected videos' }).getByRole('button', { name: 'Archive' }).click();
+    check(await p2.getByRole('button', { name: 'Undo' }).waitFor({ timeout: 4000 }).then(() => true, () => false), `${name}: archiving shows a toast with Undo`);
+    await p2.getByRole('button', { name: 'Dismiss' }).first().click().catch(() => {});
+
+    // Video panel: Refresh details and Make my version
+    await p2.goto(`${APP}#/video/${videos[0].id}`);
+    const panel = p2.locator('.drawer');
+    await panel.getByRole('button', { name: 'Make my version' }).waitFor({ timeout: 10000 });
+    check(await panel.getByRole('button', { name: 'Refresh details' }).isVisible(), `${name}: the video panel has Refresh details`);
+    await panel.getByRole('button', { name: 'Refresh details' }).click();
+    check(await p2.getByText('Details filled in').waitFor({ timeout: 5000 }).then(() => true, () => false), `${name}: Refresh details reports what it filled`);
+    await panel.getByRole('button', { name: 'Make my version' }).click();
+    await p2.getByRole('button', { name: 'Write it' }).click();
+    await p2.getByText('Hook options', { exact: true }).waitFor({ timeout: 8000 });
+    check(await p2.getByText('This $19 blender fits in a cup holder').isVisible() && await p2.getByRole('button', { name: 'Save to pipeline' }).isVisible(), `${name}: Make my version shows 3 hooks, beats and Save to pipeline`);
+    check(!(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), `${name}: the script fits the width`);
+    await p2.screenshot({ path: join(out, `${name}-script.png`) });
+    await p2.keyboard.press('Escape');
+    check(await panel.getByRole('button', { name: 'Make my version' }).isVisible(), `${name}: Escape closes the script, not the video panel`);
+    await p2.keyboard.press('Escape');
+
+    // Hooks swipe file
+    await p2.goto(`${APP}#/hooks`);
+    await p2.getByRole('heading', { name: 'Hooks', exact: true }).waitFor({ timeout: 10000 });
+    await p2.getByText('POV: you stopped buying smoothies').first().waitFor({ timeout: 10000 });
+    check(await p2.getByRole('button', { name: 'Use this hook' }).first().isVisible(), `${name}: Hooks lists saved hooks with Use this hook`);
+    check(await p2.getByRole('region', { name: 'Hook types' }).isVisible(), `${name}: Hooks shows which hook types work`);
+    check(!(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), `${name}: Hooks fits the width`);
+    await p2.screenshot({ path: join(out, `${name}-hooks.png`), fullPage: true });
+
+    // Product research board
+    await p2.goto(`${APP}#/products`);
+    await p2.getByText('Made-up mini blender').waitFor({ timeout: 10000 });
+    check(await p2.getByText('Best hook').isVisible() && await p2.getByText('+12K', { exact: true }).isVisible(), `${name}: Products shows best hook and 7-day momentum`);
+    check(!(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), `${name}: Products fits the width`);
+    await p2.screenshot({ path: join(out, `${name}-products.png`), fullPage: true });
+
+    // Pipeline and calendar
+    await p2.goto(`${APP}#/pipeline`);
+    await p2.getByText('My version: mini blender').waitFor({ timeout: 10000 });
+    check(await p2.getByText('“Stop buying $8 smoothies”').isVisible() && await p2.locator('.kcard .chip-done').count() === 1, `${name}: pipeline cards show the hook and what's posted`);
+    await p2.getByText('My version: mini blender').click();
+    check(await p2.getByText('Post on, and tick when it\'s posted').isVisible() && await p2.getByRole('button', { name: 'Tomorrow' }).isVisible(), `${name}: an item has the repurpose checklist and quick dates`);
+    check(!(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), `${name}: the item dialog fits the width`);
+    await p2.screenshot({ path: join(out, `${name}-item.png`) });
+    await p2.keyboard.press('Escape');
+    await p2.goto(`${APP}#/calendar`);
+    await p2.locator('.cal-item').first().waitFor({ timeout: 10000 });
+    check(await p2.locator('.cal-add').count() > 27, `${name}: each calendar day has a + button`);
+    if (mobile) check(await p2.getByRole('region', { name: 'This month as a list' }).getByText('My version: mini blender').isVisible(), `${name}: phones also get the month as a list`);
+    check(!(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), `${name}: Calendar fits the width (the month scrolls inside)`);
+    await p2.screenshot({ path: join(out, `${name}-calendar.png`) });
+
+    // Competitor insights
+    await p2.goto(`${APP}#/accounts`);
+    await p2.getByText('Made-up Shop').first().waitFor({ timeout: 10000 });
+    await p2.getByRole('button', { name: /Insights/ }).first().click();
+    check(await p2.getByText('Posts a week').waitFor({ timeout: 5000 }).then(() => true, () => false), `${name}: competitor insights open`);
+    await p2.screenshot({ path: join(out, `${name}-insights.png`) });
+
+    // Offline banner
+    await ctx2.setOffline(true);
+    check(await p2.getByText(/You're offline/).waitFor({ timeout: 3000 }).then(() => true, () => false), `${name}: going offline shows a banner`);
+    await ctx2.setOffline(false);
+    check(errors2.length === 0, `${name}: no page errors signed in${errors2.length ? ' ' + errors2[0] : ''}`);
+    await ctx2.close();
+  }
+} catch (e) {
+  // Keep a picture and the page errors of where it stopped
+  if (current) { await current.screenshot({ path: join(out, 'stopped-here.png') }).catch(() => {}); console.log('Stopped at', current.url(), 'page errors:', currentErrors().join(' | ').slice(0, 800)); }
+  throw e;
+} finally { await browser.close(); server.close(); }
+const failed = results.filter((r) => !r).length;
+console.log(failed ? `${failed} FAILED of ${results.length}` : `ALL ${results.length} RENDER CHECKS PASSED`);
+process.exit(failed ? 1 : 0);
