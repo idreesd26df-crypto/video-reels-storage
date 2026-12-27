@@ -4,6 +4,13 @@ import { Rest } from './rest.ts';
 
 const env = (k: string) => (typeof Deno !== 'undefined' ? Deno.env.get(k) : undefined);
 
+/** The daily run's query for saved videos that still have no details: newest first, at most `limit`, 3 tries each. */
+export function missingDetailsQuery(nowMs: number, limit = 25, days = 60): string {
+  const since = new Date(nowMs - days * 86400_000).toISOString();
+  return `source=eq.saved&title=is.null&enrich_attempts=lt.3&created_at=gte.${since}&platform=in.(youtube,tiktok)` +
+    `&select=*&order=created_at.desc&limit=${Math.max(1, Math.min(limit, 50))}`;
+}
+
 export async function enrichVideo(db: Rest, video: any): Promise<{ filled: string[]; note?: string }> {
   const filled: string[] = [];
   try {
@@ -43,7 +50,8 @@ export async function enrichVideo(db: Rest, video: any): Promise<{ filled: strin
         filled.push('format');
       }
       await db.update('videos', `id=eq.${video.id}`, patch);
-      filled.push('title', 'published_at', 'thumbnail_url');
+      // Report only what this lookup actually added or changed
+      for (const k of ['title', 'published_at', 'thumbnail_url'] as const) if (patch[k] && patch[k] !== video[k]) filled.push(k);
       if (Object.keys(yt.stats).length) {
         await db.insert('video_stats', { library_id: video.library_id, video_id: video.id, ...yt.stats, source: 'api' });
         filled.push('stats');

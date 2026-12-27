@@ -1,6 +1,7 @@
 // Daily job: refresh tracked YouTube channels and Instagram Business/Creator accounts, then send new outlier alerts to Telegram.
 // Called by the Cloudflare cron worker with the shared secret. Uses the service key, so it checks the secret first.
 import { Rest } from '../_shared/rest.ts';
+import { enrichVideo, missingDetailsQuery } from '../_shared/enrich-run.ts';
 import { appLink, pushToUsers } from '../_shared/push-run.ts';
 import {
   alertMessage, channelLookup, formatFromDuration, igDiscoveryUrl, igErrorMessage, IG_MEDIA_FIELDS, parseChannel, parseIgDiscovery,
@@ -21,6 +22,7 @@ Deno.serve(async (req) => {
   const given = req.headers.get('x-cron-secret') ?? '';
   if (!secret || secret.length < 16 || !safeEqual(given, secret)) return json({ error: 'forbidden' }, 403);
 
+  const started = Date.now();
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   const db = new Rest(Deno.env.get('SUPABASE_URL')!, serviceKey, `Bearer ${serviceKey}`);
   const ytKey = Deno.env.get('YOUTUBE_API_KEY');
@@ -34,7 +36,7 @@ Deno.serve(async (req) => {
     return r.json();
   };
 
-  const report = { channels: 0, instagram: 0, posts: 0, imported: 0, errors: [] as string[], alertsSent: 0, pushesSent: 0 };
+  const report = { channels: 0, instagram: 0, posts: 0, imported: 0, detailsFilled: 0, errors: [] as string[], alertsSent: 0, pushesSent: 0 };
   const now = () => new Date().toISOString();
   const status = (ids: string[], error: string | null) =>
     ids.length ? db.update('accounts', `id=in.(${ids.join(',')})`, { last_checked_at: now(), last_error: error?.slice(0, 300) ?? null }).catch(() => undefined) : undefined;
@@ -158,6 +160,20 @@ Deno.serve(async (req) => {
         await status(ids, (e as Error).message);
       }
     }
+  }
+
+  // Saved videos whose details never arrived (saved before the YouTube key was set, or a lookup failed):
+  // retry up to 25 a day, 3 tries each, so it stays far inside the free YouTube quota
+  const missing: any[] = await db.select('videos', missingDetailsQuery(Date.now(), 25)).catch(() => []);
+  const todo = missing.filter((v) => v.platform !== 'youtube' || ytKey);
+  // Five at a time, and never past 60 seconds of the run, so the job always finishes inside the function's time limit
+  for (let i = 0; i < todo.length && Date.now() - started < 60_000; i += 5) {
+    await Promise.all(todo.slice(i, i + 5).map(async (v) => {
+      const r = await enrichVideo(db, v);
+      await db.update('videos', `id=eq.${v.id}`, { enrich_attempts: (v.enrich_attempts ?? 0) + 1, enrich_tried_at: now() }).catch(() => undefined);
+      if (r.filled.includes('title')) report.detailsFilled++;
+      else if (r.note) report.errors.push(`details for ${v.platform} ${v.platform_id}: ${r.note}`);
+    }));
   }
 
   // Telegram: send alerts that haven't been sent yet

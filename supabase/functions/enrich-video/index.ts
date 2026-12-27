@@ -33,6 +33,9 @@ Deno.serve(async (req) => {
   try { [video] = await db.select('videos', `id=eq.${videoId}&select=*`); }
   catch (e) { return json({ error: (e as Error).message }, 500); }
   if (!video) return json({ error: 'not found' }, 404);
+  // Viewers can see a video but not change it: say so plainly instead of failing half way
+  const writable = await db.rpc('can_write', { lib: video.library_id }).catch(() => null);
+  if (writable !== true) return json({ error: 'You can only view this library, so you can\'t refresh its videos' }, 403);
 
   const result = await enrichVideo(db, video);
   // Friends who asked for it get a push about a new save (once per video)
