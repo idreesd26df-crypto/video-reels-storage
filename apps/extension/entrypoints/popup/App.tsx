@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Bookmark, Bell, Settings, Sparkles, ExternalLink, CheckCircle2, AlertCircle, Flame, LogOut, Check, Library as LibraryIcon, Link2, Clock, X } from 'lucide-react';
-import { providersFrom, runBreakdown, type AiSettings, type Breakdown, type ReadResult, type TagKind } from '@vl/core';
+import { formatCount, providersFrom, runBreakdown, type AiSettings, type Breakdown, type ReadResult, type TagKind } from '@vl/core';
 import type { AlertItem, Folder, KnownVideo, Library, LinkOutcome, RecentItem, SaveOutcome, State, Tag } from '../../lib/messages';
 import { knownLabel } from '../../lib/menus';
 import { extractVideoLinks, type TabRead } from '../../lib/detect';
@@ -9,7 +9,8 @@ import { ago, pasteSummary } from '../../lib/popup-text';
 import { ask, readActiveTab, readTranscript } from './api';
 import { TagField } from './TagField';
 
-const fmt = (n: number | undefined) => n == null ? '—' : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K` : String(n);
+/** Same short counts as the web app (6.28B, 32.5M, 12.3K). */
+const fmt = (n: number | undefined) => formatCount(n);
 const platformLabel = (p: string, short?: boolean) => (p === 'youtube' ? (short ? 'Shorts' : 'YouTube') : p === 'tiktok' ? 'TikTok' : 'Reels');
 const glyph = (p: string) => (p === 'youtube' ? '▶' : p === 'tiktok' ? '♪' : '◎');
 /** The web app's address: the one set in Settings, else the one built in. */

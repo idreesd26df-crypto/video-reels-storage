@@ -33,3 +33,34 @@ export function viewsPerHour(earlier: StatReading, later: StatReading): number |
   if (!(hours > 0)) return null;
   return (later.views - earlier.views) / hours;
 }
+
+/**
+ * A count from the database or an API as a plain number: numbers, digit strings ("6283456789", how bigint columns
+ * can arrive) and bigints. Null for anything that isn't a non-negative count.
+ */
+export function toCount(v: unknown): number | null {
+  if (typeof v === 'bigint') return v >= 0n ? Number(v) : null;
+  if (typeof v === 'string') { const t = v.trim(); return /^\d+$/.test(t) ? Number(t) : null; }
+  if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return Math.round(v);
+  return null;
+}
+
+const UNITS: [number, string][] = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']];
+
+/** Short count for cards: 999, 12.3K, 32.5M, 6.28B (three significant digits, so 6.28B and 1.98B read right). */
+export function formatCount(v: unknown): string {
+  const n = toCount(v);
+  if (n == null) return '—';
+  if (n < 1000) return String(n);
+  for (let i = 0; i < UNITS.length; i++) {
+    const [size, unit] = UNITS[i]!;
+    if (n < size) continue;
+    const x = n / size;
+    const digits = x >= 100 ? 0 : x >= 10 ? 1 : 2;
+    const shown = Number(x.toFixed(digits));
+    // 999.95K rounds up to 1000K: show it as 1M instead
+    if (shown >= 1000 && i > 0) return `${Number((n / UNITS[i - 1]![0]).toFixed(2))}${UNITS[i - 1]![1]}`;
+    return `${shown}${unit}`;
+  }
+  return String(n);
+}
