@@ -41,13 +41,13 @@ What's in v0.2:
    each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.5.0.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.5.1.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.5.0.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.5.1.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
@@ -176,6 +176,23 @@ Every build talks to one library only, so nobody pastes a Project URL or key, an
   is ignored and removed from the address).
 - Your own copy: put your Project URL and config worker address in `apps/web/.env.production`, `apps/extension/.env.production`
   (also `WXT_WEB_APP_URL`) and the `SUPABASE_URL` / `CONFIG_URL` defaults in `apps/android/build.sh`, then build.
+
+## Extension 0.5.1: works right after an update, popup on any page
+- **Fixed after reloading or updating the extension:** tabs that were already open kept the old page script, which Chrome cuts
+  off from the extension. Its Save button stayed on "Saving…" (the send threw "Extension context invalidated" before any
+  time limit started) and the popup found no script in the tab and said "No video on this page". Now:
+  - the popup reads the video from the tab's address first (watch, Shorts, youtu.be, m.youtube, TikTok `/video/`,
+    Instagram `/reel/` and `/p/`), uses the page's details when the script answers within 0.8 s, otherwise puts the script
+    back into the tab and asks once more, and otherwise saves from the address alone (the server fills in the details);
+  - on install and update the extension puts its page script into every open YouTube, TikTok and Instagram tab, so the
+    button works without reloading the page; buttons from older copies are removed, so there is only ever one;
+  - a page script that has been cut off shows **Extension updated · click to reload page** instead of a dead button;
+  - every wait on the button ends: no answer means "Couldn't save: The extension did not answer in time · click to retry".
+    The keyboard shortcut and right-click save show a notification when the page can't show the result.
+- **Popup on any page:** paste one or many links (up to 50, Ctrl+Enter saves) into the same outbox as the button, your
+  last 8 saves (waiting, refused with Remove, or saved with Open in the library), and **Open library**.
+- New permission: `scripting` (no install prompt), used only to put the extension's own page script into the video sites it
+  already has access to.
 
 ## Instant saving and faster browsing (v0.5.0)
 - **Save is instant everywhere.** The web app puts each save in an outbox in the browser, clears the box and says Saved at
