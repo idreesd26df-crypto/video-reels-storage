@@ -21,7 +21,9 @@ describe('bug: hooks taken from long YouTube descriptions were noise', () => {
     expect(hooks.some((h) => /youtu\.be|M\/V/.test(h.text))).toBe(false);
   });
   it('skips a long video whose title is not a hook either', () => {
-    expect(hookCandidate(v({ platform: 'youtube', format: 'long', title: 'Made-up Band - Night Drive (Official Music Video) M/V' }))).toBeNull();
+    // 0.8: labels like "(Official Music Video) M/V" are stripped first, so the cleaned title still counts
+    expect(hookCandidate(v({ platform: 'youtube', format: 'long', title: 'Made-up Band - Night Drive (Official Music Video) M/V' })))
+      .toEqual({ text: 'Made-up Band - Night Drive', source: 'title' });
     expect(hookCandidate(v({ platform: 'youtube', format: 'long', title: 'aZ09bY87cX6' }))).toBeNull();
   });
   it('rejects links, mentions, hashtag runs, credits and calls to subscribe', () => {

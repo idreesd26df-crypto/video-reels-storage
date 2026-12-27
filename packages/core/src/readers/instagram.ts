@@ -1,6 +1,6 @@
 import type { PageReader } from '../types';
 import { parseCount } from '../metrics';
-import { finish, meta } from './common';
+import { finish, headIsFor, meta } from './common';
 
 function instagramCode(url: URL): string | null {
   if (!/(^|\.)instagram\.com$/.test(url.hostname)) return null;
@@ -28,7 +28,8 @@ export const instagramReader: PageReader = {
   read(doc, url) {
     const code = instagramCode(url)!;
     const kind = url.pathname.includes('/p/') ? 'p' : 'reel';
-    const d = parseDescription(meta(doc, 'og:description'));
+    const headOk = headIsFor(doc, code);
+    const d = headOk ? parseDescription(meta(doc, 'og:description')) : {};
     return finish({
       platform: 'instagram',
       platform_id: code,
@@ -36,7 +37,7 @@ export const instagramReader: PageReader = {
       url: `https://www.instagram.com/${kind}/${code}/`,
       caption: d.caption,
       author_handle: d.handle,
-      thumbnail_url: meta(doc, 'og:image'),
+      thumbnail_url: headOk ? meta(doc, 'og:image') : undefined,
       title: undefined,
       published_at: undefined,
       stats: { likes: d.likes, comments: d.comments, views: undefined, shares: undefined },

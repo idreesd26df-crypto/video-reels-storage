@@ -1,6 +1,6 @@
 import type { PageReader } from '../types';
 import { parseCount } from '../metrics';
-import { finish, get, jsonScript, meta, num, str, text } from './common';
+import { finish, get, headIsFor, jsonScript, meta, num, str, text } from './common';
 
 function tiktokId(url: URL): { id: string; handle: string } | null {
   if (!/(^|\.)tiktok\.com$/.test(url.hostname)) return null;
@@ -29,7 +29,11 @@ export const tiktokReader: PageReader = {
     const stats2 = fresh ? get(item, ['statsV2']) : undefined;
     const stats1 = fresh ? get(item, ['stats']) : undefined;
     const pick = (k: string) => num(get(stats2, [k])) ?? num(get(stats1, [k]));
-    const fallback = fromDescription(meta(doc, 'description'));
+    // Head tags are only trusted when they name this video, and not when the embedded data shows the page was loaded
+    // for another video (it moved on without a reload, so the head is that video's too)
+    const loadedFor = str(get(item, ['id']));
+    const headOk = headIsFor(doc, id) && (!loadedFor || loadedFor === id || !!meta(doc, 'og:url'));
+    const fallback = headOk ? fromDescription(meta(doc, 'description')) : {};
     const created = fresh ? num(get(item, ['createTime'])) : undefined;
     return finish({
       platform: 'tiktok',
@@ -38,7 +42,7 @@ export const tiktokReader: PageReader = {
       url: `https://www.tiktok.com/@${handle}/video/${id}`,
       caption: (fresh ? str(get(item, ['desc'])) : undefined) ?? fallback.caption,
       author_handle: (fresh ? str(get(item, ['author', 'uniqueId'])) : undefined) ?? fallback.handle ?? handle,
-      thumbnail_url: (fresh ? str(get(item, ['video', 'cover'])) : undefined) ?? meta(doc, 'og:image'),
+      thumbnail_url: (fresh ? str(get(item, ['video', 'cover'])) : undefined) ?? (headOk ? meta(doc, 'og:image') : undefined),
       published_at: created ? new Date(created * 1000).toISOString() : undefined,
       title: undefined,
       stats: {

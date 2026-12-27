@@ -54,9 +54,31 @@ function firstSentence(line: string): string {
   return m ? m[1]!.trim() : line;
 }
 
-/** A title as a hook: hashtags and trailing "(Official Video)" style labels dropped. */
-function cleanTitle(title: string): string {
-  return title.replace(/(\s*#[\p{L}\p{N}_]+)+\s*$/u, '').replace(/\s*[([](official|full|hd|4k)[^)\]]*[)\]]\s*$/i, '').replace(/\s+/g, ' ').trim();
+/** Words that make a bracketed part of a title a release label, not part of what the video says. */
+const LABEL_IN_BRACKETS = /\b(official|m\/v|mv|music video|lyrics?|visuali[sz]er|remaster(ed)?|[48]k|uhd|hd|hq|1080p|720p|audio|explicit|clean version|color coded)\b/i;
+/** The same labels written without brackets, anywhere in a title. */
+const BARE_LABELS: RegExp[] = [
+  /\bofficial(\s+(music|lyrics?|hd|4k|performance))?\s+(video|audio|visuali[sz]er|mv|m\/v)\b/gi,
+  /\b(music|lyrics?)\s+video\b/gi,
+  /(^|\s)m\/v(?=\s|$|[-|–—:])/gi,
+  /\bMV\b/g,
+  /\b[48]k\s+remaster(ed)?\b/gi,
+];
+
+/**
+ * A title as a hook: hashtags dropped, and release labels like "(Official Video)", "(4K Remaster)", "[Lyrics]" or "M/V"
+ * removed wherever they are, so "Singer - Song (Official Video) (4K Remaster)" still gives "Singer - Song".
+ * Brackets that say something ("(it went wrong)") stay. Only for titles: captions are judged as written.
+ */
+export function cleanTitle(title: string): string {
+  let t = title.replace(/(\s*#[\p{L}\p{N}_]+)+\s*$/u, '');
+  t = t.replace(/\s*[([]([^)\]]*)[)\]]/g, (whole, inner: string) => (LABEL_IN_BRACKETS.test(inner) ? ' ' : whole));
+  for (const re of BARE_LABELS) t = t.replace(re, ' ');
+  // tidy what the labels left behind: empty brackets, doubled or dangling separators (" - | " becomes " - ")
+  t = t.replace(/[([]\s*[)\]]/g, ' ').replace(/\s+/g, ' ').trim();
+  t = t.replace(/(?<=^|\s)([-|–—:•/])(?:\s+[-|–—:•/])+(?=\s|$)/g, '$1');
+  t = t.replace(/^(?:[-|–—:•/]\s+)+/, '').replace(/(?:\s+[-|–—:•/])+$/, '').replace(/^[-|–—:•/]$/, '');
+  return t.replace(/\s+/g, ' ').trim();
 }
 
 type HookInput = Pick<VideoRow, 'platform' | 'format' | 'title' | 'caption'> & { url?: string | null };

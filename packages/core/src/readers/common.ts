@@ -6,6 +6,16 @@ export function meta(doc: Document, key: string): string | undefined {
   return v ? v : undefined;
 }
 
+/**
+ * Whether the page's <head> tags (og:*, description) describe the video with this id. TikTok and Instagram move between
+ * videos without reloading, so tags written at page load can belong to the first video. False when og:url or the
+ * canonical link names a different page; true when neither is there (nothing says otherwise).
+ */
+export function headIsFor(doc: Document, id: string): boolean {
+  const named = meta(doc, 'og:url') ?? doc.querySelector('link[rel="canonical"]')?.getAttribute('href')?.trim();
+  return !named || named.includes(id);
+}
+
 export function text(doc: Document, selector: string): string | undefined {
   const v = doc.querySelector(selector)?.textContent?.trim();
   return v ? v : undefined;
