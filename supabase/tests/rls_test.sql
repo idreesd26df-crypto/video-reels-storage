@@ -219,5 +219,84 @@ set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
 delete from libraries where id = '11111111-1111-1111-1111-111111111114';
 reset role;
 
+
+-- v0.6: creator tools
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into libraries (id, name, owner_id) values ('11111111-1111-1111-1111-111111111116', 'v06 library', '00000000-0000-0000-0000-00000000000a');
+select pg_temp.refused($$update libraries set owner_id = '00000000-0000-0000-0000-00000000000b' where id = '11111111-1111-1111-1111-111111111116'$$, 'v0.6: changing a library''s owner');
+update libraries set name = 'v06 library renamed' where id = '11111111-1111-1111-1111-111111111116';
+select pg_temp.check((select name from libraries where id = '11111111-1111-1111-1111-111111111116') = 'v06 library renamed', 'v0.6: the owner can still rename it');
+insert into invites (code, library_id, role, created_by) values ('v6edit', '11111111-1111-1111-1111-111111111116', 'editor', auth.uid()), ('v6view', '11111111-1111-1111-1111-111111111116', 'viewer', auth.uid());
+insert into folders (id, library_id, name) values ('11111111-1111-1111-1111-1111111111f6', '11111111-1111-1111-1111-111111111116', 'Client picks');
+insert into products (id, library_id, name) values ('11111111-1111-1111-1111-1111111111a6', '11111111-1111-1111-1111-111111111116', 'Made-up blender');
+select save_video('{"library_id":"11111111-1111-1111-1111-111111111116","platform":"tiktok","platform_id":"v6a","format":"short","url":"https://example.com/v6a","caption":"pov you stopped buying smoothies","notes":"secret note","folder_id":"11111111-1111-1111-1111-1111111111f6","client_id":"66666666-6666-6666-6666-6666666666a1","stats":{"views":1000},"tags":[{"kind":"hook","name":"pov"},{"kind":"custom","name":"internal"}]}');
+create temp table v6 as select id from videos where platform_id = 'v6a';
+grant select on v6 to authenticated;
+insert into video_stats (library_id, video_id, views, source, taken_at) select '11111111-1111-1111-1111-111111111116', id, 400, 'api', now() - interval '10 days' from v6;
+insert into video_stats (library_id, video_id, views, source, taken_at) select '11111111-1111-1111-1111-111111111116', id, 100, 'api', now() - interval '40 days' from v6;
+insert into video_stats (library_id, video_id, views, source) select '11111111-1111-1111-1111-111111111116', id, 2500, 'api' from v6;
+select pg_temp.check((select views from video_momentum('11111111-1111-1111-1111-111111111116', 7)) = 2500, 'v0.6: momentum gives the latest views');
+select pg_temp.check((select gained from video_momentum('11111111-1111-1111-1111-111111111116', 7)) = 2100, 'v0.6: momentum gives the views gained since the reading before the window');
+select pg_temp.check((select gained from video_momentum('11111111-1111-1111-1111-111111111116', 60)) = 2400, 'v0.6: with no reading before the window it counts from the first one inside it');
+
+-- Pipeline items keep scripts, platforms and the repurpose checklist; product and video must be in the same library
+insert into pipeline_items (library_id, video_id, product_id, title, hook, script, platforms, repurpose)
+select '11111111-1111-1111-1111-111111111116', id, '11111111-1111-1111-1111-1111111111a6', 'My version', 'POV: you stopped buying smoothies',
+  '{"kind":"script","hooks":["a","b","c"]}', array['tiktok','reels'], '{"reels":true}' from v6;
+select pg_temp.check((select platforms from pipeline_items where title = 'My version') = array['tiktok','reels'], 'v0.6: a pipeline item keeps where it will be posted');
+select pg_temp.refused($$insert into pipeline_items (library_id, title, platforms) values ('11111111-1111-1111-1111-111111111116', 'bad', array['myspace'])$$, 'v0.6: an unknown platform');
+select pg_temp.refused($$insert into pipeline_items (library_id, title, script) values ('11111111-1111-1111-1111-111111111116', 'bad', '"text"')$$, 'v0.6: a script that is not an object');
+select pg_temp.refused($$insert into pipeline_items (library_id, title, product_id) values ('11111111-1111-1111-1111-111111111111', 'cross', '11111111-1111-1111-1111-1111111111a6')$$, 'v0.6: a product from another library');
+
+-- Share links: editors make them, anyone with the link sees only that folder, no custom tags, no notes unless chosen
+create temp table sh as select create_folder_share('11111111-1111-1111-1111-1111111111f6', 7, false) as raw;
+grant select on sh to authenticated;
+select pg_temp.check((select raw ~ '^vls_[0-9a-f]{48}$' from sh), 'v0.6: a share link token has the right shape');
+select pg_temp.check((select count(*) from folder_shares where token_hash = (select raw from sh)) = 0, 'v0.6: the link itself is not stored');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select jsonb_array_length(shared_folder((select raw from sh))->'videos')) = 1, 'v0.6: an outsider with the link sees the folder''s video');
+select pg_temp.check((select shared_folder((select raw from sh))->'videos'->0->>'notes') is null, 'v0.6: notes stay hidden by default');
+select pg_temp.check((select shared_folder((select raw from sh))->'videos'->0->'tags') = '["hook: pov"]'::jsonb, 'v0.6: only hook and format tags are shown');
+select pg_temp.check((select (shared_folder((select raw from sh))->'videos'->0->>'views')::int) = 2500, 'v0.6: the link shows the latest views');
+select pg_temp.check(shared_folder('vls_000000000000000000000000000000000000000000000000') is null, 'v0.6: a made-up link shows nothing');
+select pg_temp.check(shared_folder('not a token') is null, 'v0.6: a malformed link shows nothing');
+select pg_temp.check((select count(*) from folder_shares) = 0, 'v0.6: an outsider can''t list share links');
+select pg_temp.refused($$select create_folder_share('11111111-1111-1111-1111-1111111111f6', 7, true)$$, 'v0.6: an outsider sharing someone else''s folder');
+select pg_temp.check((select count(*) from video_momentum('11111111-1111-1111-1111-111111111116', 7)) = 0, 'v0.6: an outsider gets no momentum rows');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select accept_invite('v6view');
+select pg_temp.refused($$select create_folder_share('11111111-1111-1111-1111-1111111111f6', 7, true)$$, 'v0.6: a viewer sharing a folder');
+select pg_temp.check((select count(*) from folder_shares) = 1, 'v0.6: a viewer sees the library''s share links');
+select revoke_folder_share((select id from folder_shares limit 1));
+select pg_temp.check((select revoked_at from folder_shares limit 1) is null, 'v0.6: a viewer can''t turn a share link off');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+create temp table sh2 as select create_folder_share('11111111-1111-1111-1111-1111111111f6', 0, true) as raw;
+grant select on sh2 to authenticated;
+select pg_temp.check((select shared_folder((select raw from sh2))->'videos'->0->>'notes') = 'secret note', 'v0.6: notes show when the sharer chose so');
+select revoke_folder_share(id) from folder_shares;
+select pg_temp.check(shared_folder((select raw from sh)) is null and shared_folder((select raw from sh2)) is null, 'v0.6: a turned-off link shows nothing');
+
+-- Alerts: mark all read in one step, only for members
+insert into alerts (library_id, video_id, ratio) select '11111111-1111-1111-1111-111111111116', id, 4 from v6;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000d';
+select pg_temp.check(mark_all_alerts_read('11111111-1111-1111-1111-111111111116') = 0, 'v0.6: an outsider marks nothing read');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select pg_temp.check(mark_all_alerts_read('11111111-1111-1111-1111-111111111116') = 1, 'v0.6: a viewer marks all alerts read');
+select pg_temp.check(mark_all_alerts_read('11111111-1111-1111-1111-111111111116') = 0, 'v0.6: marking again changes nothing');
+
+-- AI limits per person per day
+select pg_temp.check(take_ai_quota('script') = 29, 'v0.6: an AI request counts against today''s limit');
+do $$ begin for i in 2..30 loop perform take_ai_quota('script'); end loop; end $$;
+select pg_temp.refused($$select take_ai_quota('script')$$, 'v0.6: the 31st script today');
+select pg_temp.check(take_ai_quota('brief') = 29, 'v0.6: each kind has its own limit');
+select pg_temp.refused($$select take_ai_quota('anything')$$, 'v0.6: an unknown AI task');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.check((select count(*) from ai_usage) = 0, 'v0.6: nobody sees someone else''s AI use');
+select pg_temp.refused($$insert into ai_usage (user_id, day, kind, count) values (auth.uid(), current_date, 'script', -100)$$, 'v0.6: writing AI use directly');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+delete from libraries where id = '11111111-1111-1111-1111-111111111116';
+reset role;
+
 select 'ALL ROLE TESTS PASSED' as result;
 
