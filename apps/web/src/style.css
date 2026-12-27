@@ -262,3 +262,5 @@ code.ellipsis { display: block; }
   .input, .select { height: 42px; font-size: 16px; } /* 16px stops iPhone zooming into fields */
   .textarea { font-size: 16px; }
 }
+.invite-switch { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 60; width: min(640px, calc(100% - 24px)); align-items: center; box-shadow: var(--shadow); }
+.mono-host { font-family: var(--mono); overflow-wrap: anywhere; }

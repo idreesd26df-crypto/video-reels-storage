@@ -21,13 +21,15 @@ import { ActivityPage } from './pages/Activity';
 import { ImportPage } from './pages/Import';
 import { PhoneSetupPage } from './pages/PhoneSetup';
 import { flushQueue, queued } from './lib/phone';
+import type { InviteJoin } from './lib/invite-link';
 
-export function App() {
-  return <ToastProvider><Root /></ToastProvider>;
+export function App({ join = null }: { join?: InviteJoin | null }) {
+  return <ToastProvider><Root join={join} /></ToastProvider>;
 }
 
-function Root() {
+function Root({ join }: { join: InviteJoin | null }) {
   const [connected, setConnected] = useState(!!loadWebConfig());
+  const [offer, setOffer] = useState(join);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
 
   useEffect(() => {
@@ -37,13 +39,51 @@ function Root() {
     return () => data.subscription.unsubscribe();
   }, [connected]);
 
-  if (!connected) return <Connect onDone={() => setConnected(true)} />;
+  if (!connected) {
+    if (offer?.kind === 'join') return <JoinConfirm join={offer} onDone={() => setConnected(true)} onOther={() => setOffer(null)} />;
+    return <Connect onDone={() => setConnected(true)} />;
+  }
+  const notice = offer?.kind === 'switch' && <SwitchNotice join={offer} onDismiss={() => setOffer(null)} />;
   if (session === undefined) return <div className="auth-wrap"><Spinner /></div>;
-  if (!session) return <Auth />;
+  if (!session) return <>{notice}<Auth /></>;
   return (
     <SessionProvider userId={session.user.id} email={session.user.email ?? ''}>
+      {notice}
       <Shell />
     </SessionProvider>
+  );
+}
+
+/** An invite link that carries a library's connection, opened on a browser with none saved yet. */
+function JoinConfirm({ join, onDone, onOther }: { join: InviteJoin; onDone: () => void; onOther: () => void }) {
+  const [error, setError] = useState('');
+  return (
+    <AuthCard title="Join a shared library" sub="A friend sent you an invite link.">
+      <p>Join a Video Library hosted at <strong className="mono-host">{join.host}</strong>?</p>
+      {error && <Notice>{error}</Notice>}
+      <div className="stack-sm">
+        <button className="btn btn-primary btn-lg" onClick={() => { const err = saveWebConfig(join.config); if (err) setError(err); else onDone(); }}>Connect</button>
+        <button className="btn btn-secondary btn-lg" onClick={onOther}>Use a different library</button>
+      </div>
+    </AuthCard>
+  );
+}
+
+/** An invite link for another library than the one this browser uses. Nothing changes unless they switch. */
+function SwitchNotice({ join, onDismiss }: { join: InviteJoin; onDismiss: () => void }) {
+  async function switchLibrary() {
+    await sb().auth.signOut().catch(() => {});
+    const err = saveWebConfig(join.config);
+    if (err) { alert(err); return; }
+    history.replaceState(null, '', `${location.pathname}${location.search}#/invite/${join.code}`);
+    location.reload();
+  }
+  return (
+    <div className="invite-switch alert alert-info" role="status">
+      <div className="grow">This invite is for another library, hosted at <strong className="mono-host">{join.host}</strong>. You're still in your current one.</div>
+      <button className="btn btn-primary btn-sm" onClick={switchLibrary}>Switch library</button>
+      <button className="btn btn-ghost btn-sm" onClick={onDismiss}>Dismiss</button>
+    </div>
   );
 }
 
