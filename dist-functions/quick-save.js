@@ -1,4 +1,4 @@
-// _shared/links.ts
+// supabase/functions/_shared/links.ts
 var YT_ID = /^[A-Za-z0-9_-]{11}$/;
 var TT_ID = /^\d{15,25}$/;
 var IG_CODE = /^[A-Za-z0-9_-]{5,40}$/;
@@ -140,7 +140,7 @@ function readLinkError(r) {
   return "No TikTok, Instagram or YouTube video link found in what was shared";
 }
 
-// _shared/rest.ts
+// supabase/functions/_shared/rest.ts
 var Rest = class {
   /** timeoutMs: optional limit per request; a request that takes longer fails with code 'timeout'. */
   constructor(base, apikey, auth, timeoutMs) {
@@ -192,7 +192,7 @@ var Rest = class {
   }
 };
 
-// _shared/enrich.ts
+// supabase/functions/_shared/enrich.ts
 var obj = (v) => v && typeof v === "object" ? v : {};
 var s = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
 var n = (v) => typeof v === "string" && /^\d+$/.test(v) ? Number(v) : typeof v === "number" ? v : void 0;
@@ -209,7 +209,7 @@ function isoDurationSeconds(d) {
 function parseYouTubeVideo(body) {
   const item = obj(body).items?.[0];
   if (!item) return null;
-  const sn = obj(obj(item).snippet), st = obj(obj(item).statistics), cd = obj(obj(item).contentDetails);
+  const sn = obj(obj(item).snippet), st = obj(obj(item).statistics), cd = obj(obj(item).contentDetails), pl = obj(obj(item).player);
   const th = obj(sn.thumbnails);
   const stats = {};
   const views = n(st.viewCount), likes = n(st.likeCount), comments = n(st.commentCount);
@@ -228,6 +228,11 @@ function parseYouTubeVideo(body) {
   put("channel_title", s(sn.channelTitle));
   const dur = s(cd.duration);
   put("duration_seconds", dur ? isoDurationSeconds(dur) : void 0);
+  const w = n(pl.embedWidth), h = n(pl.embedHeight);
+  if (w && h && w > 0 && h > 0) {
+    out.width = w;
+    out.height = h;
+  }
   return out;
 }
 function parseTikTokOembed(body) {
@@ -239,11 +244,18 @@ function parseTikTokOembed(body) {
   if (th) out.thumbnail_url = th;
   return out;
 }
-function formatFromDuration(seconds) {
-  return seconds != null && seconds <= 180 ? "short" : "long";
+var YT_VIDEO_PARTS = { part: "snippet,statistics,contentDetails,player", maxHeight: "1280" };
+function formatFromSignals(s2) {
+  if (s2.url && /youtube\.com\/shorts\//i.test(s2.url)) return { format: "short", sure: true };
+  if (s2.duration_seconds != null && s2.duration_seconds > 180) return { format: "long", sure: true };
+  if (s2.width && s2.height) return { format: s2.height >= s2.width ? "short" : "long", sure: true };
+  return { format: "long", sure: false };
+}
+function youtubeUrl(id, format) {
+  return format === "short" ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`;
 }
 
-// _shared/enrich-run.ts
+// supabase/functions/_shared/enrich-run.ts
 var env = (k) => typeof Deno !== "undefined" ? Deno.env.get(k) : void 0;
 async function enrichVideo(db, video) {
   const filled = [];
@@ -252,7 +264,8 @@ async function enrichVideo(db, video) {
       const key = env("YOUTUBE_API_KEY");
       if (!key) return { filled, note: "YOUTUBE_API_KEY is not set" };
       const api = new URL(`${env("YOUTUBE_API_BASE") ?? "https://www.googleapis.com/youtube/v3"}/videos`);
-      api.searchParams.set("part", "snippet,statistics,contentDetails");
+      api.searchParams.set("part", YT_VIDEO_PARTS.part);
+      api.searchParams.set("maxHeight", YT_VIDEO_PARTS.maxHeight);
       api.searchParams.set("id", video.platform_id);
       api.searchParams.set("key", key);
       const res = await fetch(api, { signal: AbortSignal.timeout(8e3) });
@@ -283,13 +296,15 @@ async function enrichVideo(db, video) {
         account_id: accountId,
         updated_at: (/* @__PURE__ */ new Date()).toISOString()
       };
-      if (!["extension", "tracked"].includes(video.saved_via ?? "extension") && yt.duration_seconds != null && !String(video.url).includes("/shorts/")) {
-        patch.format = formatFromDuration(yt.duration_seconds);
-        if (patch.format === "short") patch.url = `https://www.youtube.com/shorts/${video.platform_id}`;
+      const fmt = formatFromSignals({ url: video.saved_via === "extension" ? video.url : null, duration_seconds: yt.duration_seconds, width: yt.width, height: yt.height });
+      if (video.saved_via !== "tracked" && fmt.sure && fmt.format !== video.format) {
+        patch.format = fmt.format;
+        patch.url = youtubeUrl(video.platform_id, fmt.format);
         filled.push("format");
       }
       await db.update("videos", `id=eq.${video.id}`, patch);
-      filled.push("title", "published_at", "thumbnail_url");
+      await db.update("videos", `id=eq.${video.id}`, { format_checked_at: (/* @__PURE__ */ new Date()).toISOString() }).catch(() => void 0);
+      for (const k of ["title", "published_at", "thumbnail_url"]) if (patch[k] && patch[k] !== video[k]) filled.push(k);
       if (Object.keys(yt.stats).length) {
         await db.insert("video_stats", { library_id: video.library_id, video_id: video.id, ...yt.stats, source: "api" });
         filled.push("stats");
@@ -325,7 +340,7 @@ async function enrichVideo(db, video) {
   }
 }
 
-// _shared/webpush.ts
+// supabase/functions/_shared/webpush.ts
 var enc = new TextEncoder();
 function b64u(bytes) {
   let s2 = "";
@@ -411,7 +426,7 @@ async function sendPush(target, message, keys, f = fetch) {
   return res.ok ? "ok" : "failed";
 }
 
-// _shared/push-run.ts
+// supabase/functions/_shared/push-run.ts
 function vapidKeys() {
   const publicKey = Deno.env.get("VAPID_PUBLIC_KEY");
   const privateKey = Deno.env.get("VAPID_PRIVATE_KEY");
@@ -457,7 +472,7 @@ async function notifyFriends(service, videoId) {
   }, true);
 }
 
-// quick-save/index.ts
+// supabase/functions/quick-save/index.ts
 var cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-save-key",

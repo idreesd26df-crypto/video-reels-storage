@@ -15,7 +15,7 @@ function isoDurationSeconds(d) {
 function parseYouTubeVideo(body) {
   const item = obj(body).items?.[0];
   if (!item) return null;
-  const sn = obj(obj(item).snippet), st = obj(obj(item).statistics), cd = obj(obj(item).contentDetails);
+  const sn = obj(obj(item).snippet), st = obj(obj(item).statistics), cd = obj(obj(item).contentDetails), pl = obj(obj(item).player);
   const th = obj(sn.thumbnails);
   const stats = {};
   const views = n(st.viewCount), likes = n(st.likeCount), comments = n(st.commentCount);
@@ -34,6 +34,11 @@ function parseYouTubeVideo(body) {
   put("channel_title", s(sn.channelTitle));
   const dur = s(cd.duration);
   put("duration_seconds", dur ? isoDurationSeconds(dur) : void 0);
+  const w = n(pl.embedWidth), h = n(pl.embedHeight);
+  if (w && h && w > 0 && h > 0) {
+    out.width = w;
+    out.height = h;
+  }
   return out;
 }
 function parseTikTokOembed(body) {
@@ -45,8 +50,15 @@ function parseTikTokOembed(body) {
   if (th) out.thumbnail_url = th;
   return out;
 }
-function formatFromDuration(seconds) {
-  return seconds != null && seconds <= 180 ? "short" : "long";
+var YT_VIDEO_PARTS = { part: "snippet,statistics,contentDetails,player", maxHeight: "1280" };
+function formatFromSignals(s2) {
+  if (s2.url && /youtube\.com\/shorts\//i.test(s2.url)) return { format: "short", sure: true };
+  if (s2.duration_seconds != null && s2.duration_seconds > 180) return { format: "long", sure: true };
+  if (s2.width && s2.height) return { format: s2.height >= s2.width ? "short" : "long", sure: true };
+  return { format: "long", sure: false };
+}
+function youtubeUrl(id, format) {
+  return format === "short" ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`;
 }
 function channelLookup(handle) {
   if (/^UC[A-Za-z0-9_-]{22}$/.test(handle)) return { id: handle };
@@ -117,7 +129,8 @@ async function enrichVideo(db, video) {
       const key = env("YOUTUBE_API_KEY");
       if (!key) return { filled, note: "YOUTUBE_API_KEY is not set" };
       const api = new URL(`${env("YOUTUBE_API_BASE") ?? "https://www.googleapis.com/youtube/v3"}/videos`);
-      api.searchParams.set("part", "snippet,statistics,contentDetails");
+      api.searchParams.set("part", YT_VIDEO_PARTS.part);
+      api.searchParams.set("maxHeight", YT_VIDEO_PARTS.maxHeight);
       api.searchParams.set("id", video.platform_id);
       api.searchParams.set("key", key);
       const res = await fetch(api, { signal: AbortSignal.timeout(8e3) });
@@ -148,12 +161,14 @@ async function enrichVideo(db, video) {
         account_id: accountId,
         updated_at: (/* @__PURE__ */ new Date()).toISOString()
       };
-      if (!["extension", "tracked"].includes(video.saved_via ?? "extension") && yt.duration_seconds != null && !String(video.url).includes("/shorts/")) {
-        patch.format = formatFromDuration(yt.duration_seconds);
-        if (patch.format === "short") patch.url = `https://www.youtube.com/shorts/${video.platform_id}`;
+      const fmt = formatFromSignals({ url: video.saved_via === "extension" ? video.url : null, duration_seconds: yt.duration_seconds, width: yt.width, height: yt.height });
+      if (video.saved_via !== "tracked" && fmt.sure && fmt.format !== video.format) {
+        patch.format = fmt.format;
+        patch.url = youtubeUrl(video.platform_id, fmt.format);
         filled.push("format");
       }
       await db.update("videos", `id=eq.${video.id}`, patch);
+      await db.update("videos", `id=eq.${video.id}`, { format_checked_at: (/* @__PURE__ */ new Date()).toISOString() }).catch(() => void 0);
       for (const k of ["title", "published_at", "thumbnail_url"]) if (patch[k] && patch[k] !== video[k]) filled.push(k);
       if (Object.keys(yt.stats).length) {
         await db.insert("video_stats", { library_id: video.library_id, video_id: video.id, ...yt.stats, source: "api" });
