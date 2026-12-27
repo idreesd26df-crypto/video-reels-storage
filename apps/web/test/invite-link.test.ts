@@ -82,6 +82,11 @@ describe('reading the invite link at start-up', () => {
     expect(takeInviteConnection(CFG)).toBeNull();
     expect(loc.hash).toBe('#/invite/abc123');
   });
+  it('counts the same project with another key as the same library', () => {
+    loc.hash = linkHash({ u: URL_OK, k: PUB });
+    expect(takeInviteConnection(CFG)).toBeNull();
+    expect(loc.hash).toBe('#/invite/abc123');
+  });
   it('ignores a bad parameter but still cleans it out', () => {
     loc.hash = linkHash({ u: 'http://abcdefghijklmnop.supabase.co', k: JWT });
     expect(takeInviteConnection(null)).toBeNull();

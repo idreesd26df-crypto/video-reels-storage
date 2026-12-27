@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Bell, CalendarDays, Clapperboard, KanbanSquare, LogOut, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu } from 'lucide-react';
-import { forgetWebConfig, googleEnabled, loadWebConfig, rememberInvite, saveWebConfig, sb, takeRememberedInvite } from './lib/client';
+import { BUILT_IN, connectBuiltIn, forgetWebConfig, googleEnabled, loadWebConfig, rememberInvite, saveWebConfig, sb, setManualConnect, takeRememberedInvite, wantsManualConnect } from './lib/client';
+import { fetchBuiltInConfig, isBuiltInProject } from '@vl/core';
 import { go, useRoute } from './lib/router';
 import { SessionProvider, useSession } from './lib/session';
 import { Field, GoogleMark, Logo, Notice, Spinner, ToastProvider, useToast, Avatar } from './ui/kit';
@@ -31,6 +32,11 @@ function Root({ join }: { join: InviteJoin | null }) {
   const [connected, setConnected] = useState(!!loadWebConfig());
   const [offer, setOffer] = useState(join);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
+  // The manual form is for dev builds (no built-in library) and for someone who chose "Use a different library"
+  const [manual, setManual] = useState(() => !BUILT_IN || wantsManualConnect());
+  const [autoFailed, setAutoFailed] = useState(false);
+  // An invite to a library other than the built-in one still asks before connecting
+  const inviteElsewhere = offer?.kind === 'join' && !isBuiltInProject(offer.config, BUILT_IN);
 
   useEffect(() => {
     if (!connected) return;
@@ -39,9 +45,32 @@ function Root({ join }: { join: InviteJoin | null }) {
     return () => data.subscription.unsubscribe();
   }, [connected]);
 
+  // First start on this device: connect to the built-in library by itself, then go straight to sign-in
+  useEffect(() => {
+    if (connected || manual || inviteElsewhere || autoFailed) return;
+    let live = true;
+    void connectBuiltIn().then((ok) => {
+      if (!live) return;
+      // Couldn't reach the config server, but an invite link carried this same library: use that
+      if (!ok && offer?.kind === 'join' && saveWebConfig(offer.config) === null) ok = true;
+      if (ok) { setOffer(null); setConnected(true); } else setAutoFailed(true);
+    });
+    return () => { live = false; };
+  }, [connected, manual, inviteElsewhere, autoFailed]);
+
+  // Later starts use the saved connection with no network; a changed public key is picked up quietly
+  useEffect(() => {
+    const saved = loadWebConfig();
+    if (!BUILT_IN || !saved || !isBuiltInProject(saved, BUILT_IN)) return;
+    void fetchBuiltInConfig(BUILT_IN).then((c) => { if (c && c.anonKey !== saved.anonKey && saveWebConfig(c) === null) location.reload(); });
+  }, []);
+
   if (!connected) {
-    if (offer?.kind === 'join') return <JoinConfirm join={offer} onDone={() => setConnected(true)} onOther={() => setOffer(null)} />;
-    return <Connect onDone={() => setConnected(true)} />;
+    if (offer?.kind === 'join' && inviteElsewhere) return <JoinConfirm join={offer} onDone={() => setConnected(true)} onOther={() => { setManualConnect(true); setManual(true); setOffer(null); }} />;
+    if (!manual && !autoFailed) return <AuthCard title="Connecting…" sub="Getting your library ready."><Spinner label="Connecting to the library" /></AuthCard>;
+    return <Connect onDone={() => setConnected(true)} unreachable={!manual && autoFailed}
+      onRetry={() => setAutoFailed(false)}
+      onBuiltIn={BUILT_IN && manual ? () => { setManualConnect(false); setManual(false); setAutoFailed(false); } : undefined} />;
   }
   const notice = offer?.kind === 'switch' && <SwitchNotice join={offer} onDismiss={() => setOffer(null)} />;
   if (session === undefined) return <div className="auth-wrap"><Spinner /></div>;
@@ -99,16 +128,23 @@ function AuthCard({ title, sub, children }: { title: string; sub?: string; child
   );
 }
 
-function Connect({ onDone }: { onDone: () => void }) {
+function Connect({ onDone, unreachable = false, onRetry, onBuiltIn }: { onDone: () => void; unreachable?: boolean; onRetry?: () => void; onBuiltIn?: () => void }) {
   const [url, setUrl] = useState(''); const [key, setKey] = useState(''); const [error, setError] = useState('');
   return (
-    <AuthCard title="Connect your library" sub="Paste the Project URL and anon public key from your Supabase project (Project Settings, API). They stay in this browser.">
+    <AuthCard title={unreachable ? "Couldn't connect" : 'Connect your library'} sub="Paste the Project URL and anon public key from your Supabase project (Project Settings, API). They stay in this browser.">
+      {unreachable && (
+        <div className="stack-sm">
+          <Notice>The library couldn't be reached. Check your internet connection and try again, or connect to a library by hand below.</Notice>
+          <button type="button" className="btn btn-primary btn-lg" onClick={onRetry}>Try again</button>
+        </div>
+      )}
       <form className="stack" onSubmit={(e) => { e.preventDefault(); const err = saveWebConfig({ supabaseUrl: url, anonKey: key }); if (err) setError(err); else onDone(); }}>
         <Field label="Project URL"><input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://abcd1234.supabase.co" required /></Field>
         <Field label="Public (anon) key"><input className="input" value={key} onChange={(e) => setKey(e.target.value)} required /></Field>
         {error && <Notice>{error}</Notice>}
-        <button className="btn btn-primary btn-lg" type="submit">Connect</button>
+        <button className={`btn ${unreachable ? 'btn-secondary' : 'btn-primary'} btn-lg`} type="submit">Connect</button>
       </form>
+      {onBuiltIn && <button type="button" className="link-btn small" onClick={onBuiltIn}>Use the built-in library</button>}
     </AuthCard>
   );
 }
@@ -163,7 +199,7 @@ function Auth() {
       </form>
       <div className="row-between small">
         <button className="link-btn" onClick={() => setMode(mode === 'in' ? 'up' : 'in')}>{mode === 'in' ? 'New here? Create an account' : 'Have an account? Sign in'}</button>
-        <button className="link-btn faint" onClick={() => { forgetWebConfig(); location.reload(); }}>Change project</button>
+        <button className="link-btn faint" onClick={() => { forgetWebConfig(); setManualConnect(true); location.reload(); }}>Use a different library</button>
       </div>
     </AuthCard>
   );

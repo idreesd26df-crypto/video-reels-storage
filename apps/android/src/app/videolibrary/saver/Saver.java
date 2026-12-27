@@ -31,7 +31,7 @@ final class Saver {
   static String save(Context c, String text, String via) {
     SharedPreferences p = prefs(c);
     String address = p.getString("address", ""), key = p.getString("key", "");
-    if (!validAddress(address) || !validKey(key)) return "Open Video Library Saver and add your save address and key first.";
+    if (!validAddress(address) || !validKey(key)) return Connection.hasBuiltIn() ? "Open Video Library Saver and paste your save key first." : "Open Video Library Saver and add your save address and key first.";
     if (text == null || text.trim().isEmpty()) return "Nothing to save. Copy or share a video link first.";
     return post(address, key, text, via);
   }

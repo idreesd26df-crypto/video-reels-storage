@@ -1,5 +1,6 @@
 import { DEFAULT_AI_SETTINGS, SavePayloadSchema, type AiSettings, type Breakdown, type ProfileSnapshot, type SavePayload } from '@vl/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { fetchBuiltInConfig, type BuiltIn } from '@vl/core';
 import { loadConfig, saveConfig, validateConfig, type Config } from './config';
 import { counts, enqueue, flush, PermanentError, type QueueDB } from './queue';
 import type { KV } from './storage';
@@ -8,6 +9,7 @@ import type { AlertItem, Folder, Library, Msg, SaveOutcome, SaveRequest, State, 
 const AI_KEY = 'vl-ai';
 const SNAP_KEY = 'vl-snapshots';
 const SNAP_EVERY_MS = 6 * 3600 * 1000;
+const MANUAL_KEY = 'vl-manual-connect';
 
 export type ClientFactory = (config: Config, kv: KV) => SupabaseClient;
 
@@ -19,7 +21,8 @@ export class Service {
   private client: SupabaseClient | null = null;
   private flushing: Promise<import('./queue').FlushResult> | null = null;
   constructor(private kv: KV, private db: QueueDB, private makeClient: ClientFactory, private uuid = () => crypto.randomUUID(),
-    private oauth?: OAuthWindow, private fetcher: typeof fetch = (...a) => fetch(...a)) {}
+    private oauth?: OAuthWindow, private fetcher: typeof fetch = (...a) => fetch(...a),
+    private builtIn: (BuiltIn & { webAppUrl?: string }) | null = null) {}
 
   private async sb(): Promise<SupabaseClient> {
     if (this.client) return this.client;
@@ -29,13 +32,31 @@ export class Service {
     return this.client;
   }
 
+  /**
+   * First run with no saved connection: fetch the built-in library's public key from the config worker,
+   * check it names exactly the built-in project, and save it so later starts need no network.
+   */
+  async autoConnect(): Promise<Config | null> {
+    if (!this.builtIn || (await this.kv.get(MANUAL_KEY))) return null;
+    const c = await fetchBuiltInConfig(this.builtIn, this.fetcher);
+    if (!c) return null;
+    const config: Config = { ...c, webAppUrl: this.builtIn.webAppUrl };
+    if (validateConfig(config)) return null;
+    await saveConfig(this.kv, config);
+    this.client = null;
+    return loadConfig(this.kv);
+  }
+
   async state(): Promise<State> {
-    const config = await loadConfig(this.kv);
+    let config = await loadConfig(this.kv);
+    const manual = !!(await this.kv.get(MANUAL_KEY));
+    const autoTried = !config && !!this.builtIn && !manual;
+    if (!config) config = await this.autoConnect();
     const queue = await counts(this.db);
-    if (!config) return { configured: false, signedIn: false, queue };
+    if (!config) return { configured: false, signedIn: false, queue, builtIn: !!this.builtIn, manual, autoFailed: autoTried };
     const { data } = await (await this.sb()).auth.getSession();
     return {
-      configured: true, signedIn: !!data.session, email: data.session?.user.email,
+      configured: true, signedIn: !!data.session, email: data.session?.user.email, builtIn: !!this.builtIn, manual,
       defaultLibraryId: config.defaultLibraryId, webAppUrl: config.webAppUrl, queue,
     };
   }
@@ -264,6 +285,17 @@ export class Service {
     this.client = null;
   }
 
+  /** "Use a different library": forget this one and show the manual form instead of connecting by itself. */
+  async useOtherLibrary() {
+    await this.disconnect();
+    await this.kv.set(MANUAL_KEY, '1');
+  }
+
+  /** Back to the library built into this extension (it connects on the next state check). */
+  async useBuiltIn() {
+    await this.kv.remove(MANUAL_KEY);
+  }
+
   /** What the AI needs to know about a saved video. */
   async videoForAi(video_id: string) {
     const sb = await this.sb();
@@ -309,6 +341,8 @@ export class Service {
       case 'set-ai': return this.setAi(msg.settings);
       case 'set-web-app': return this.setWebApp(msg.url);
       case 'disconnect': return this.disconnect();
+      case 'use-other-library': return this.useOtherLibrary();
+      case 'use-built-in': return this.useBuiltIn();
       case 'video-for-ai': return this.videoForAi(msg.video_id);
       case 'save-breakdown': return this.saveBreakdown(msg.video_id, msg.library_id, msg.breakdown, msg.provider);
       default: throw new Error('Unknown message');

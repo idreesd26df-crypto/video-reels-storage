@@ -41,11 +41,19 @@ export type Msg =
   | { type: 'set-ai'; settings: AiSettings }
   | { type: 'set-web-app'; url: string }
   | { type: 'disconnect' }
+  | { type: 'use-other-library' }
+  | { type: 'use-built-in' }
   | { type: 'save-breakdown'; video_id: string; library_id: string; breakdown: Breakdown; provider: string }
   | { type: 'video-for-ai'; video_id: string };
 
 export interface State {
   configured: boolean;
+  /** This build has a library it connects to by itself. */
+  builtIn?: boolean;
+  /** The person chose to connect to a different library by hand. */
+  manual?: boolean;
+  /** Connecting to the built-in library by itself didn't work (offline, or the config server didn't answer). */
+  autoFailed?: boolean;
   signedIn: boolean;
   email?: string;
   defaultLibraryId?: string;

@@ -22,20 +22,44 @@ public class MainActivity extends Activity {
     box.setOrientation(LinearLayout.VERTICAL);
     box.setPadding(pad, pad, pad, pad);
 
+    final boolean builtIn = Connection.hasBuiltIn();
+    final String builtInAddress = builtIn ? Connection.saveAddress(BuildValues.SUPABASE_URL) : "";
     TextView intro = new TextView(this);
     intro.setText("Share any TikTok, Instagram or YouTube video to \"Video Library\" and it goes straight to your library's Inbox.\n\n"
-        + "In the web app open Settings, Save keys, tap Make a key, then copy the save address and the key here.");
+        + (builtIn
+            ? "The save address is filled in for you. In the web app open Settings, Save keys, tap Make a key, then paste the key here."
+            : "In the web app open Settings, Save keys, tap Make a key, then copy the save address and the key here."));
     intro.setTextSize(16);
     box.addView(intro);
 
-    final EditText address = field("Save address (https://…/functions/v1/quick-save)", prefs.getString("address", ""), false);
+    String savedAddress = prefs.getString("address", "");
+    // First run: the built-in library's save address, so only the save key needs pasting (still editable)
+    final EditText address = field("Save address (https://…/functions/v1/quick-save)", savedAddress.isEmpty() ? builtInAddress : savedAddress, false);
     final EditText key = field("Save key (vlk_…)", prefs.getString("key", ""), true);
     box.addView(address);
     box.addView(key);
 
     final TextView status = new TextView(this);
     status.setPadding(0, pad / 2, 0, pad / 2);
-    status.setText(Saver.configured(this) ? "Ready. Share a video to Video Library." : "Not set up yet.");
+    status.setText(Saver.configured(this) ? "Ready. Share a video to Video Library." : builtIn ? "Paste your save key to finish." : "Not set up yet.");
+
+    // No saved settings yet: fetch the built-in library's connection once (background thread) and keep it on the phone
+    if (builtIn && !Saver.configured(this) && !Connection.saved(prefs)) {
+      new Thread(new Runnable() {
+        public void run() {
+          final String[] c = Connection.fetch(BuildValues.CONFIG_URL, BuildValues.SUPABASE_URL, 6000);
+          if (c == null) return; // offline or not configured yet: the built-in address is already filled in
+          Connection.save(prefs, c);
+          runOnUiThread(new Runnable() {
+            public void run() {
+              if (isFinishing()) return;
+              String now = address.getText().toString().trim();
+              if (now.isEmpty() || now.equals(builtInAddress)) address.setText(Connection.saveAddress(c[0]));
+            }
+          });
+        }
+      }).start();
+    }
     Button save = new Button(this);
     save.setText("Save settings");
     save.setOnClickListener(new View.OnClickListener() {

@@ -65,7 +65,8 @@ export function takeInviteConnection(saved: WebConfig | null): InviteJoin | null
   if (!m) return null;
   const code = m[1]!;
   const config = decodeConnection(new URLSearchParams(m[2]).get('c') ?? '');
-  const kind = !config ? null : !saved ? 'join' : sameConnection(saved, config) ? null : 'switch';
+  // Same project address = same library, even if the key differs (a rotated key): nothing to ask
+  const kind = !config ? null : !saved ? 'join' : saved.supabaseUrl === config.supabaseUrl ? null : 'switch';
   history.replaceState(history.state, '', `${location.pathname}${location.search}${kind === 'switch' ? '#/' : `#/invite/${code}`}`);
   if (!config || !kind) return null;
   return { code, config, host: new URL(config.supabaseUrl).hostname, kind };

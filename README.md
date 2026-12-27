@@ -108,7 +108,7 @@ Renew the token every 60 days (repeat steps 3, 5 and 6). When it expires, the Co
 1. Open the web app on the phone. **Android (Chrome):** menu, **Install app**. **iPhone (Safari):** Share, **Add to Home Screen**.
 2. In the app open **More > Save from your phone**. It walks through each way, with your save address filled in:
    - **iPhone:** make a save key in **Settings > Save keys**, then build two Shortcuts (one in the Share menu, one for Back Tap or the Action button). Apple only imports Shortcut files that were shared through iCloud, so you build them from the steps (about 5 minutes).
-   - **Android:** the installed app is already in the Share menu. For one-tap saving and a Quick Settings tile, install `video-library-android-0.4.0.apk` (Android asks once to allow installs from Chrome or Files), open it, paste the save address and a save key.
+   - **Android:** the installed app is already in the Share menu. For one-tap saving and a Quick Settings tile, install `video-library-android-0.4.2.apk` (Android asks once to allow installs from Chrome or Files), open it and paste a save key (the save address is filled in).
 3. **YouTube playlist import** (library owner): in **Settings**, paste a playlist link. Make the playlist Unlisted in YouTube; Watch Later can't be read.
 4. **Import** (More > Import): pick the .zip from TikTok's **Download your data** or Instagram's **Download your information** (JSON format). It is read on the device; only video links are sent.
 
@@ -142,15 +142,32 @@ Uses the bot from step 6.
 ## For developers
 ```
 npm install
-npm test                      # core (readers, AI, maths), extension, web, cron worker
+npm test                      # core (readers, AI, maths), extension, web, cron and config workers
 ./scripts/test-db.sh          # all migrations + role rules on a throwaway local Postgres 16
 npm run build                 # extension (apps/extension/.output/chrome-mv3) and web (apps/web/dist)
 ```
 Full local checks (Docker): `npx supabase start`, then `node scripts/mock-youtube.mjs &`,
 `MOCK_YOUTUBE=1 node --test scripts/integration.test.mjs`, `node e2e/run.mjs` (extension in Chromium) and
 `node e2e/web.mjs` (web app with screenshots in light and dark) and `node e2e/phone.mjs` (phone-size screens: Share,
-paste, Inbox swiping, offline saving, import, settings). Android app: `ANDROID_JAR=path/to/android.jar apps/android/build.sh`.
+paste, Inbox swiping, offline saving, import, settings). The e2e tests use the manual Connect form, so build for them
+with the built-in library turned off: `VITE_SUPABASE_URL=off VITE_CONFIG_URL=off WXT_SUPABASE_URL=off WXT_CONFIG_URL=off WXT_WEB_APP_URL=off npm run build`.
+Android app: `ANDROID_JAR=path/to/android.jar apps/android/build.sh` (`SUPABASE_URL= CONFIG_URL=` for no built-in library).
 All tests use made-up data only.
+
+## Built-in library (v0.4.2)
+Production builds connect to one library by themselves, so nobody pastes the Project URL or key:
+- The **project URL** is public and set at build time: `apps/web/.env.production` (`VITE_SUPABASE_URL`),
+  `apps/extension/.env.production` (`WXT_SUPABASE_URL`, plus `WXT_WEB_APP_URL`) and `apps/android/build.sh` (`SUPABASE_URL`).
+- The **public (anon) key** is never in the repo or a build. A tiny Cloudflare Worker, `workers/config`, serves
+  `{"supabaseUrl", "anonKey"}` at `/config` (address in `VITE_CONFIG_URL` / `WXT_CONFIG_URL` / `CONFIG_URL`).
+  Set it up once: **Workers & Pages > Create > Worker**, name it `video-library-config`, paste the single-file build of
+  `workers/config/src/index.ts`, then under **Settings > Variables and Secrets** add `SUPABASE_URL` (your Project URL) and
+  `ANON_KEY` (the **anon public** key, never the service role key). Opening `/config` should show both; until then it answers
+  `503 {"error":"not configured"}` and the apps fall back to the manual form.
+- Each app accepts a fetched key only when `supabaseUrl` equals its built-in URL exactly and the key looks like a public key
+  (a JWT or `sb_publishable_…`), then keeps it on the device so later starts need no network.
+- **Use a different library** on the sign-in screen still lets anyone connect to another project by hand.
+  Builds without these values (dev and test builds, or `=off` as above) show the manual form as before.
 
 ## Layout
 - `packages/core`: page readers, profile reader, captions, AI breakdown and providers, maths, design system CSS
@@ -160,4 +177,5 @@ All tests use made-up data only.
 - `supabase/migrations`: schema with row-level security
 - `supabase/functions`: `enrich-video` (YouTube API, TikTok oEmbed, checking a new competitor), `track-accounts` (daily YouTube and Instagram tracking, playlist import, Telegram and push alerts), `quick-save` (saving from phones), `telegram-webhook` (the saving bot) and `suggest-tags` (AI tags)
 - `workers/cron`: Cloudflare Worker that starts the daily tracking
+- `workers/config`: Cloudflare Worker that serves the built-in library's public connection
 - `e2e`, `scripts`, `supabase/tests`: browser tests, live checks, database role tests

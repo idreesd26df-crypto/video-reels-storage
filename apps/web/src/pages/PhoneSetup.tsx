@@ -67,8 +67,8 @@ export function PhoneSetupPage() {
           <section className="card stack">
             <h2>Faster: the Android app (optional)</h2>
             <ol className="steps">
-              <li>Get <code>video-library-android-0.4.0.apk</code> from the v0.4 files onto the phone and open it. Android asks you to allow installs from that app (Chrome or Files) once.</li>
-              <li>Open Video Library Saver, paste the save address and a save key (Settings, Save keys), tap Save settings.</li>
+              <li>Get <code>video-library-android-0.4.2.apk</code> from the download page onto the phone and open it. Android asks you to allow installs from that app (Chrome or Files) once.</li>
+              <li>Open Video Library Saver. The save address is already filled in: paste a save key (Settings, Save keys) and tap Save settings.</li>
               <li>Share any video to <strong>Video Library</strong>: it saves at once and shows a small confirmation, no screen to tap through.</li>
               <li>Pull down Quick Settings, tap the pencil, and drag the <strong>Save link</strong> tile up. Copy a link, pull down, tap the tile.</li>
             </ol>

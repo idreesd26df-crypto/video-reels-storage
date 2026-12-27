@@ -1,8 +1,14 @@
 import { defineConfig } from 'wxt';
 
+/** The config worker that hands out the built-in library's public key (from WXT_CONFIG_URL in .env.production). */
+function configHost(): string[] {
+  try { const u = new URL(process.env.WXT_CONFIG_URL ?? ''); return u.protocol === 'https:' ? [`${u.origin}/*`] : []; } catch { return []; }
+}
+
 export default defineConfig({
   modules: ['@wxt-dev/module-react'],
-  manifest: {
+  // A function, so it runs after WXT has read the .env files for this build
+  manifest: () => ({
     name: 'Video Library',
     description: 'Save competitor videos from YouTube, TikTok and Instagram into a library you share with friends.',
     // Fixed extension ID (aimilfijkimeccbcamhalplfhclaeehb) for everyone who loads it, so one Google sign-in redirect works for all
@@ -15,6 +21,7 @@ export default defineConfig({
       'https://www.instagram.com/*',
       'https://*.supabase.co/*',
       'https://generativelanguage.googleapis.com/*',
+      ...configHost(),
     ],
     // Only asked for when you turn on Ollama in Settings
     optional_host_permissions: ['http://localhost/*', 'http://127.0.0.1/*'],
@@ -24,5 +31,5 @@ export default defineConfig({
         description: 'Save the video on this page',
       },
     },
-  },
+  }),
 });
