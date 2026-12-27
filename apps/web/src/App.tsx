@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { Bell, CalendarDays, Clapperboard, KanbanSquare, LogOut, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu, Trophy, AlertCircle } from 'lucide-react';
+import { Bell, CalendarDays, Clapperboard, KanbanSquare, LogOut, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu, Trophy, AlertCircle, Quote } from 'lucide-react';
 import { connectBuiltIn, googleEnabled, loadWebConfig, refreshBuiltIn, rememberInvite, sb, takeRememberedInvite } from './lib/client';
 import { go, useRoute } from './lib/router';
 import { SessionProvider, useSession } from './lib/session';
-import { Field, GoogleMark, Logo, Notice, Spinner, ToastProvider, useToast, Avatar } from './ui/kit';
+import { Field, GoogleMark, Logo, Notice, OfflineBanner, Spinner, ToastProvider, useToast, Avatar } from './ui/kit';
+import { HooksPage } from './pages/Hooks';
+import { isShareToken, SharedFolderPage } from './pages/Share';
 import { LibraryPage } from './pages/Library';
 import { AccountsPage } from './pages/Accounts';
 import { AlertsPage } from './pages/Alerts';
@@ -25,13 +27,15 @@ import { outboxCounts } from './lib/outbox';
 import { DigestPage } from './pages/Digest';
 
 export function App() {
-  return <ToastProvider><Root /></ToastProvider>;
+  return <ToastProvider><OfflineBanner /><Root /></ToastProvider>;
 }
 
 function Root() {
   const [connected, setConnected] = useState(() => !!loadWebConfig());
   const [failed, setFailed] = useState(false);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const route = useRoute();
+  const shareToken = route[0] === 'share' && isShareToken(route[1]) ? route[1] : null;
 
   useEffect(() => {
     if (!connected) return;
@@ -59,6 +63,8 @@ function Root() {
       </AuthCard>
     );
   }
+  // A read-only share link works for anyone, signed in or not
+  if (shareToken) return <SharedFolderPage token={shareToken} />;
   if (session === undefined) return <div className="auth-wrap"><Spinner /></div>;
   if (!session) return <Auth />;
   return (
@@ -140,6 +146,7 @@ const NAV = [
   { path: 'inbox', label: 'Inbox', icon: Inbox },
   { path: 'library', label: 'Library', icon: Clapperboard },
   { path: 'digest', label: 'This week', icon: Trophy },
+  { path: 'hooks', label: 'Hooks', icon: Quote },
   { path: 'accounts', label: 'Competitors', icon: Radar },
   { path: 'alerts', label: 'Alerts', icon: Bell },
   { path: 'pipeline', label: 'Pipeline', icon: KanbanSquare },
@@ -215,6 +222,7 @@ function Shell() {
           page === 'save' ? <SavePage key={library.id} shared={shared} autoPaste={route[1] === 'paste'} /> :
           page === 'inbox' ? <InboxPage key={library.id} /> :
           page === 'digest' ? <DigestPage key={library.id} /> :
+          page === 'hooks' ? <HooksPage key={library.id} /> :
           page === 'activity' ? <ActivityPage key={library.id} /> :
           page === 'import' ? <ImportPage key={library.id} /> :
           page === 'phone-setup' ? <PhoneSetupPage /> :

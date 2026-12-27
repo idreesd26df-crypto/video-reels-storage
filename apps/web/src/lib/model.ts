@@ -1,4 +1,4 @@
-import type { Platform, TagKind } from '@vl/core';
+import { formatCount as coreFormatCount, toCount, type Platform, type TagKind } from '@vl/core';
 
 export type Role = 'owner' | 'editor' | 'viewer';
 export interface Library { id: string; name: string; role: Role; outlier_threshold: number }
@@ -83,7 +83,8 @@ export function matchesSearch(hay: string, query: string): boolean {
 /** Latest known value of each count, even if the newest reading left it empty. */
 export function bestStats(v: Pick<VideoRow, 'video_stats'>) {
   const sorted = [...v.video_stats].sort((a, b) => b.taken_at.localeCompare(a.taken_at));
-  const pick = (k: 'views' | 'likes' | 'comments') => sorted.find((s) => s[k] != null)?.[k] ?? null;
+  // Counts can arrive as text (bigint columns): always hand back plain numbers so sorting and sums work
+  const pick = (k: 'views' | 'likes' | 'comments') => { for (const s of sorted) { const n = toCount(s[k]); if (n != null) return n; } return null; };
   return { views: pick('views'), likes: pick('likes'), comments: pick('comments') };
 }
 
@@ -91,6 +92,9 @@ export function outlier(v: Pick<VideoRow, 'alerts'>): number | null {
   const list = v.alerts == null ? [] : Array.isArray(v.alerts) ? v.alerts : [v.alerts];
   return list.length ? Math.max(...list.map((a) => Number(a.ratio))) : null;
 }
+
+/** One spelling per tag everywhere (web, extension, phone): trimmed, single spaces, lower case, at most 40 characters. */
+export function tagName(raw: string): string { return raw.replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 40); }
 
 export function tagKey(t: { kind: TagKind; name: string }) { return `${t.kind}:${t.name}`; }
 
@@ -118,13 +122,8 @@ export function applyFilters(rows: VideoRow[], f: Filters, now = Date.now()): Vi
   return out;
 }
 
-export function formatCount(n: number | null | undefined): string {
-  if (n == null) return '—';
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1).replace(/\.0$/, '')}B`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K`;
-  return String(n);
-}
+/** Short counts for cards (12.3K, 32.5M, 6.28B); numbers that arrive as text still read right. */
+export const formatCount = (n: unknown): string => coreFormatCount(n);
 
 export function timeAgo(iso: string, now = Date.now()): string {
   const s = Math.max(0, (now - Date.parse(iso)) / 1000);

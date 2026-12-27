@@ -1,33 +1,60 @@
 import { useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { DndContext, PointerSensor, KeyboardSensor, TouchSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { useLive } from '../lib/data';
-import { loadItems, loadPeople, type PipelineItem } from '../lib/pipeline';
+import { loadItems, loadPeople, moveItem, POST_PLATFORMS, type PipelineItem } from '../lib/pipeline';
+import { localDate } from '../lib/dates';
 import { monthGrid } from '../lib/model';
 import { canEdit, useSession } from '../lib/session';
-import { Notice } from '../ui/kit';
+import { Notice, useToast } from '../ui/kit';
 import { ItemModal } from './ItemModal';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const SHORT: Record<string, string> = Object.fromEntries(POST_PLATFORMS.map((p) => [p.id, p.label[0]!]));
 
+/** The posting plan by day. Drag an item to another day to reschedule it; the "No date yet" row is a drop target too. */
 export function CalendarPage() {
   const { library } = useSession();
   const lib = library!;
   const edit = canEdit(lib);
+  const toast = useToast();
   const now = new Date();
   const [ym, setYm] = useState({ y: now.getFullYear(), m: now.getMonth() });
   const items = useLive(() => loadItems(lib.id), ['pipeline_items'], lib.id);
   const people = useLive(() => loadPeople(lib.id), [], lib.id);
   const [open, setOpen] = useState<{ item: PipelineItem | null; due?: string } | null>(null);
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const [platform, setPlatform] = useState('');
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }), useSensor(KeyboardSensor, { keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space', 'Enter'] } }));
+  const today = localDate(now);
   const days = monthGrid(ym.y, ym.m);
   const shift = (d: number) => setYm(({ y, m }) => { const t = new Date(y, m + d, 1); return { y: t.getFullYear(), m: t.getMonth() }; });
-  const undated = (items.data ?? []).filter((i) => !i.due_date && i.stage !== 'posted');
+  const all = (items.data ?? []).filter((i) => !platform || i.platforms?.includes(platform as never));
+  const undated = all.filter((i) => !i.due_date && i.stage !== 'posted');
+
+  async function onDragEnd(e: DragEndEvent) {
+    const it = items.data?.find((i) => i.id === e.active.id);
+    const target = e.over?.id ? String(e.over.id) : null;
+    if (!it || !target) return;
+    const due = target === 'undated' ? null : target;
+    if (due === it.due_date) return;
+    items.setData((list) => list?.map((i) => (i.id === it.id ? { ...i, due_date: due } : i)) ?? null);
+    try {
+      await moveItem(it, it.stage, due);
+      toast(due ? `Moved to ${new Date(due + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}` : 'Date removed', 'info', {
+        label: 'Undo', run: async () => { try { await moveItem({ id: it.id, version: it.version + 1 }, it.stage, it.due_date); } catch (err) { toast((err as Error).message, 'error'); } void items.reload(); },
+      });
+    } catch (err) { toast((err as Error).message, 'error'); }
+    void items.reload();
+  }
 
   return (
     <div className="page page-wide">
       <header className="page-head">
-        <div><h1>Calendar</h1><p className="muted">Pipeline items by due date. {edit ? 'Click a day to plan something for it.' : ''}</p></div>
-        <div className="row">
+        <div><h1>Calendar</h1><p className="muted">Your posting plan. {edit ? 'Drag an item to another day to move it, or press + on a day to plan something.' : ''}</p></div>
+        <div className="row wrap">
+          <select className="select select-sm w-auto" value={platform} onChange={(e) => setPlatform(e.target.value)} aria-label="Show platform">
+            <option value="">All platforms</option>{POST_PLATFORMS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+          </select>
           <button className="btn btn-secondary btn-icon" onClick={() => shift(-1)} aria-label="Previous month"><ChevronLeft /></button>
           <h2 className="month-label">{new Date(ym.y, ym.m, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
           <button className="btn btn-secondary btn-icon" onClick={() => shift(1)} aria-label="Next month"><ChevronRight /></button>
@@ -35,26 +62,80 @@ export function CalendarPage() {
         </div>
       </header>
       {items.error && <Notice>{items.error}</Notice>}
-      <div className="cal" role="grid">
-        {WEEKDAYS.map((d) => <div key={d} className="cal-head" role="columnheader">{d}</div>)}
-        {days.map((d) => {
-          const list = (items.data ?? []).filter((i) => i.due_date === d.date);
-          return (
-            <div key={d.date} role="gridcell" className={`cal-day ${d.inMonth ? '' : 'is-out'} ${d.date === today ? 'is-today' : ''}`}
-              onClick={(e) => { if (edit && e.target === e.currentTarget) setOpen({ item: null, due: d.date }); }}>
-              <span className="cal-num">{Number(d.date.slice(8))}</span>
-              {list.map((i) => <button key={i.id} className={`cal-item stage-${i.stage}`} onClick={() => setOpen({ item: i })} title={i.title}>{i.title}</button>)}
-            </div>
-          );
-        })}
-      </div>
-      {undated.length > 0 && (
-        <section className="section">
-          <h3>No date yet</h3>
-          <div className="row wrap">{undated.map((i) => <button key={i.id} className={`cal-item stage-${i.stage}`} onClick={() => setOpen({ item: i })}>{i.title}</button>)}</div>
-        </section>
-      )}
+      <DndContext sensors={sensors} onDragEnd={onDragEnd}>
+        <div className="cal-scroll">
+          <div className="cal" role="grid" aria-busy={!items.data}>
+            {WEEKDAYS.map((d) => <div key={d} className="cal-head" role="columnheader">{d}</div>)}
+            {days.map((d) => (
+              <Day key={d.date} date={d.date} inMonth={d.inMonth} today={d.date === today} onAdd={edit ? () => setOpen({ item: null, due: d.date }) : undefined}>
+                {all.filter((i) => i.due_date === d.date).map((i) => <CalItem key={i.id} item={i} draggable={edit} onOpen={() => setOpen({ item: i })} />)}
+              </Day>
+            ))}
+          </div>
+        </div>
+        <Agenda items={all.filter((i) => i.due_date && i.due_date.slice(0, 7) === `${ym.y}-${String(ym.m + 1).padStart(2, '0')}`)} today={today} onOpen={(i) => setOpen({ item: i })} />
+        <Undated active={undated.length > 0 || edit}>
+          {undated.map((i) => <CalItem key={i.id} item={i} draggable={edit} onOpen={() => setOpen({ item: i })} />)}
+        </Undated>
+      </DndContext>
       {open && <ItemModal item={open.item} libraryId={lib.id} people={people.data ?? []} canEdit={edit} defaults={{ due_date: open.due }} onClose={() => setOpen(null)} onSaved={() => void items.reload()} />}
     </div>
+  );
+}
+
+function Day({ date, inMonth, today, onAdd, children }: { date: string; inMonth: boolean; today: boolean; onAdd?: () => void; children: React.ReactNode }) {
+  const { setNodeRef, isOver } = useDroppable({ id: date });
+  const label = new Date(date + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  return (
+    <div ref={setNodeRef} role="gridcell" aria-label={label} className={`cal-day ${inMonth ? '' : 'is-out'} ${today ? 'is-today' : ''} ${isOver ? 'is-over' : ''}`}>
+      <div className="cal-day-head">
+        <span className="cal-num">{Number(date.slice(8))}</span>
+        {onAdd && <button className="cal-add" onClick={onAdd} aria-label={`Plan something for ${label}`}><Plus /></button>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Phones: the month as a list by day, since seven columns don't fit a narrow screen. */
+function Agenda({ items, today, onOpen }: { items: PipelineItem[]; today: string; onOpen: (i: PipelineItem) => void }) {
+  const days = [...new Set(items.map((i) => i.due_date!))].sort();
+  return (
+    <section className="section cal-agenda show-phone" aria-label="This month as a list">
+      <h3>This month</h3>
+      {days.length === 0 ? <p className="faint small">Nothing planned this month.</p> : (
+        <ul className="agenda-list">
+          {days.map((d) => (
+            <li key={d}>
+              <span className={`agenda-date ${d === today ? 'is-today' : ''} ${d < today ? 'faint' : ''}`}>{new Date(d + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+              <div className="stack-xs">{items.filter((i) => i.due_date === d).map((i) => <button key={i.id} className={`cal-item stage-${i.stage}`} onClick={() => onOpen(i)}>{i.title}</button>)}</div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Undated({ active, children }: { active: boolean; children: React.ReactNode }) {
+  const { setNodeRef, isOver } = useDroppable({ id: 'undated' });
+  if (!active) return null;
+  return (
+    <section ref={setNodeRef} className={`section cal-undated ${isOver ? 'is-over' : ''}`}>
+      <h3>No date yet</h3>
+      <div className="row wrap">{children}</div>
+    </section>
+  );
+}
+
+function CalItem({ item, draggable, onOpen }: { item: PipelineItem; draggable: boolean; onOpen: () => void }) {
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: item.id, disabled: !draggable });
+  return (
+    <button ref={setNodeRef} className={`cal-item stage-${item.stage} ${isDragging ? 'is-dragging' : ''}`} title={item.title}
+      style={transform ? { transform: `translate(${transform.x}px, ${transform.y}px)`, zIndex: 20, position: 'relative' } : undefined}
+      {...attributes} {...listeners} onClick={onOpen}>
+      {item.platforms?.length > 0 && <span className="cal-plats" aria-hidden>{item.platforms.map((p) => <span key={p} className={item.repurpose?.[p] ? 'done' : ''}>{SHORT[p]}</span>)}</span>}
+      {item.title}
+    </button>
   );
 }

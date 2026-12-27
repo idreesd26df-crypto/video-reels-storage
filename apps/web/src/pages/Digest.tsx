@@ -13,7 +13,8 @@ export function DigestPage() {
   const lib = library!;
   const [days, setDays] = useState(7);
   const since = useMemo(() => new Date(Date.now() - 90 * 86400_000).toISOString(), []);
-  const videos = useLive(async () => must(sb().from('videos').select(LIBRARY_SELECT).eq('library_id', lib.id).eq('source', 'saved').gte('created_at', since).order('created_at', { ascending: false }).limit(2000)) as Promise<VideoRow[]>,
+  const videos = useLive(async () => must(sb().from('videos').select(LIBRARY_SELECT).eq('library_id', lib.id).eq('source', 'saved').gte('created_at', since).order('created_at', { ascending: false })
+    .order('taken_at', { referencedTable: 'video_stats', ascending: false }).limit(5, { referencedTable: 'video_stats' }).limit(2000)) as Promise<VideoRow[]>,
     ['videos', 'alerts', 'video_stats', 'video_tags'], lib.id);
   const d = useMemo(() => (videos.data ? weeklyDigest(videos.data, Date.now(), days) : null), [videos.data, days]);
   const plat = (p: string) => (p === 'youtube' ? 'YouTube' : p === 'tiktok' ? 'TikTok' : 'Instagram');

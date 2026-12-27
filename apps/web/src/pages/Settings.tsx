@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Monitor, Moon, Sun, Sparkles, Bell, User } from 'lucide-react';
 import type { AiSettings } from '@vl/core';
 import { sb } from '../lib/client';
@@ -45,6 +45,8 @@ function Profile() {
   const { userId, email, displayName, reloadProfile } = useSession();
   const toast = useToast();
   const [name, setName] = useState(displayName);
+  // The profile loads a moment after the page: fill the name in when it arrives (it used to stay empty, blocking Save)
+  useEffect(() => { setName((cur) => cur || displayName); }, [displayName]);
   const [chat, setChat] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   if (!loaded) {

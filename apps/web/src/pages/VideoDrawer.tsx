@@ -1,13 +1,17 @@
 import { VoiceNotes } from './Voice';
 import { useState } from 'react';
-import { ExternalLink, Sparkles, Trash2, Send, CalendarPlus, X, Plus, Flame } from 'lucide-react';
+import { ExternalLink, Sparkles, Trash2, Send, CalendarPlus, X, Plus, Flame, RefreshCw, Wand2, ClipboardList, Copy } from 'lucide-react';
 import type { Breakdown } from '@vl/core';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { breakdown as runAi } from '../lib/ai';
 import { accountLabel, bestStats, formatCount, outlier, timeAgo, VIDEO_SELECT, type VideoRow } from '../lib/model';
 import { canEdit, useSession } from '../lib/session';
-import { Avatar, Drawer, Empty, Notice, PlatformBadge, Spinner, Thumb, useToast } from '../ui/kit';
+import { Avatar, Drawer, Empty, Notice, PlatformBadge, SkeletonRows, Spinner, Thumb, useToast } from '../ui/kit';
+import { refreshDetails, refreshMessage } from '../lib/assist';
+import { createIdea } from '../lib/pipeline';
+import { go } from '../lib/router';
+import { AssistModal, copyText } from './Assist';
 
 type Full = VideoRow & { transcript: string | null };
 interface BreakdownRow { hook: string | null; structure: string | null; cta: string | null; why_it_worked: string | null; provider: string; updated_at: string }
@@ -36,12 +40,14 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
   const [aiBusy, setAiBusy] = useState(false);
   const [aiDraft, setAiDraft] = useState<{ breakdown: Breakdown; provider: string } | null>(null);
   const [aiError, setAiError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [assist, setAssist] = useState<'script' | 'brief' | null>(null);
 
   const fail = (e: { message: string } | null | undefined) => { if (e) { toast(e.message, 'error'); return true; } return false; };
   const done = (msg: string) => { toast(msg); onChanged(); void video.reload(); };
 
   if (video.error) return <Drawer title="Video" onClose={onClose}><Notice>{video.error}</Notice></Drawer>;
-  if (!video.data && video.data !== null) return <Drawer title="Video" onClose={onClose}><Spinner /></Drawer>;
+  if (!video.data && video.data !== null) return <Drawer title="Video" onClose={onClose}><div className="detail"><div className="detail-media skeleton" /><SkeletonRows rows={3} height={28} /></div><SkeletonRows rows={4} /></Drawer>;
   if (!v) return <Drawer title="Video" onClose={onClose}><Empty icon={<X />} title="This video is gone">Someone may have deleted it.</Empty></Drawer>;
 
   const s = bestStats(v);
@@ -98,9 +104,20 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
   async function deleteComment(id: string) {
     if (!fail((await sb().from('comments').delete().eq('id', id)).error)) void comments.reload();
   }
-  async function addToPipeline() {
+  async function addToPipeline(hook?: string | null) {
     const title = (v!.title ?? v!.caption ?? 'Remake idea').slice(0, 120);
-    if (!fail((await sb().from('pipeline_items').insert({ library_id: lib.id, video_id: v!.id, title, stage: 'saved' })).error)) toast('Added to the pipeline as a saved idea');
+    try {
+      await createIdea(lib.id, { title, video_id: v!.id, hook: hook?.slice(0, 500) ?? null });
+      toast(hook ? 'Hook added to the pipeline as a new idea' : 'Added to the pipeline as a saved idea', 'info', { label: 'Open', run: () => go('pipeline') });
+    } catch (e) { toast((e as Error).message, 'error'); }
+  }
+  async function refresh() {
+    setRefreshing(true);
+    try {
+      const m = refreshMessage(await refreshDetails(v!.id));
+      toast(m.text, m.ok ? 'info' : 'error');
+      onChanged(); void video.reload();
+    } catch (e) { toast((e as Error).message, 'error'); } finally { setRefreshing(false); }
   }
   async function remove() {
     if (!confirm('Delete this video from the library for everyone? This cannot be undone.')) return;
@@ -130,11 +147,29 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
           <p className="faint small">{v.profiles?.display_name ? `Saved by ${v.profiles.display_name} · ` : ''}{timeAgo(v.created_at)}</p>
           <div className="row wrap">
             <a className="btn btn-secondary btn-sm" href={v.url} target="_blank" rel="noreferrer noopener"><ExternalLink /> Open original</a>
-            {edit && <button className="btn btn-secondary btn-sm" onClick={addToPipeline}><CalendarPlus /> Add to pipeline</button>}
+            {edit && <button className="btn btn-secondary btn-sm" onClick={() => void addToPipeline()}><CalendarPlus /> Add to pipeline</button>}
+            {edit && (v.platform === 'youtube' || v.platform === 'tiktok') && (
+              <button className="btn btn-secondary btn-sm" onClick={refresh} disabled={refreshing} title="Get the title, thumbnail, creator and latest views again">
+                {refreshing ? <span className="spinner" /> : <RefreshCw />} Refresh details
+              </button>
+            )}
             {edit && <button className="btn btn-ghost btn-sm danger-text" onClick={remove}><Trash2 /> Delete</button>}
           </div>
         </div>
       </div>
+
+      {!v.title && !v.thumbnail_url && edit && (v.platform === 'youtube' || v.platform === 'tiktok') && (
+        <Notice kind="info">Details for this video haven't arrived yet. Press <strong>Refresh details</strong>, or wait for the daily check to fill them in.</Notice>
+      )}
+
+      <section className="section">
+        <h3>Make it yours</h3>
+        <div className="row wrap">
+          <button className="btn btn-primary btn-sm" onClick={() => setAssist('script')}><Wand2 /> Make my version</button>
+          <button className="btn btn-secondary btn-sm" onClick={() => setAssist('brief')}><ClipboardList /> Creator brief</button>
+        </div>
+        <p className="faint small">AI script (3 hooks, beats, on-screen text, CTA) or a UGC creator brief in this video's format, for your product.</p>
+      </section>
 
       {v.caption && <section className="section"><h3>Caption</h3><p className="prewrap small">{v.caption}</p></section>}
 
@@ -175,6 +210,12 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
           </div>
         )}
         {!aiDraft && saved && <BreakdownView b={{ hook: saved.hook ?? '', structure: (saved.structure ?? '').split('\n').filter(Boolean), cta: saved.cta ?? '', why: saved.why_it_worked ?? '' }} />}
+        {!aiDraft && saved?.hook && (
+          <div className="row wrap">
+            <button className="btn btn-ghost btn-sm" onClick={async () => toast((await copyText(saved.hook!)) ? 'Hook copied' : 'Copy failed', 'info')}><Copy /> Copy hook</button>
+            {edit && <button className="btn btn-ghost btn-sm" onClick={() => void addToPipeline(saved.hook)}><CalendarPlus /> Use this hook</button>}
+          </div>
+        )}
         {!aiDraft && !saved && !aiBusy && <p className="faint small">{v.transcript ? 'Transcript saved. ' : ''}No breakdown yet.{edit ? ' It uses the caption, title and transcript.' : ''}</p>}
       </section>
 
@@ -228,6 +269,7 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
           <button className="btn btn-primary" disabled={!comment.trim()} aria-label="Post comment"><Send /></button>
         </form>
       </section>
+      {assist && <AssistModal kind={assist} videoId={v.id} videoTitle={(v.title ?? v.caption ?? 'saved video').slice(0, 80)} onClose={() => setAssist(null)} />}
     </Drawer>
   );
 }

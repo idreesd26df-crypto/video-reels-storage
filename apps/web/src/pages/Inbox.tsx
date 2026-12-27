@@ -3,9 +3,9 @@ import { Archive, FolderInput, KanbanSquare, Inbox as InboxIcon, Tag as TagIcon,
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { canEdit, useSession } from '../lib/session';
-import { accountLabel, timeAgo, VIDEO_SELECT, type VideoRow } from '../lib/model';
+import { accountLabel, tagName, timeAgo, VIDEO_SELECT, type VideoRow } from '../lib/model';
 import { go } from '../lib/router';
-import { Empty, Modal, Notice, PlatformBadge, Thumb, useToast } from '../ui/kit';
+import { Empty, Modal, Notice, PlatformBadge, SkeletonRows, Thumb, useToast } from '../ui/kit';
 import { SuggestTags } from './Save';
 
 type Folder = { id: string; name: string };
@@ -27,13 +27,15 @@ export function InboxPage() {
   const [picking, setPicking] = useState<VideoRow[] | null>(null);
   const [tagging, setTagging] = useState<VideoRow[] | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [undo, setUndo] = useState<{ ids: string[]; label: string } | null>(null);
+  const [undo, setUndo] = useState<{ ids: string[]; label: string; folders: Record<string, string | null> } | null>(null);
   const list = items.data ?? [];
 
   async function patch(ids: string[], values: Record<string, unknown>, label: string) {
     const { error } = await sb().from('videos').update({ ...values, updated_at: new Date().toISOString() }).in('id', ids);
     if (error) return toast(error.message, 'error');
-    setUndo({ ids, label }); setSelected([]); void items.reload();
+    // Remember each video's folder so Undo puts a filed video back exactly as it was
+    const folders = Object.fromEntries(ids.map((id) => [id, list.find((v) => v.id === id)?.folder_id ?? null]));
+    setUndo({ ids, label, folders }); setSelected([]); void items.reload();
   }
   const archive = (vs: VideoRow[]) => patch(vs.map((v) => v.id), { in_inbox: false, archived_at: new Date().toISOString() }, vs.length > 1 ? `${vs.length} archived` : 'Archived');
   const file = (vs: VideoRow[], f: Folder) => patch(vs.map((v) => v.id), { in_inbox: false, folder_id: f.id }, `Filed in ${f.name}`);
@@ -44,8 +46,13 @@ export function InboxPage() {
   }
   async function back() {
     if (!undo) return;
-    const { error } = await sb().from('videos').update({ in_inbox: true, archived_at: null }).in('id', undo.ids);
-    if (error) toast(error.message, 'error'); else { setUndo(null); void items.reload(); }
+    const byFolder = new Map<string | null, string[]>();
+    undo.ids.forEach((id) => { const f = undo.folders[id] ?? null; byFolder.set(f, [...(byFolder.get(f) ?? []), id]); });
+    for (const [folder_id, ids] of byFolder) {
+      const { error } = await sb().from('videos').update({ in_inbox: true, archived_at: null, folder_id }).in('id', ids);
+      if (error) return toast(error.message, 'error');
+    }
+    setUndo(null); void items.reload();
   }
 
   return (
@@ -58,6 +65,7 @@ export function InboxPage() {
         </div>
       </header>
       {items.error && <Notice>{items.error}</Notice>}
+      {!items.data && !items.error && <SkeletonRows rows={3} height={96} />}
       {undo && <div className="alert alert-info row-between" role="status"><span>{undo.label}</span><button className="btn btn-ghost btn-sm" onClick={back}><Undo2 /> Undo</button></div>}
       {items.data && !list.length && (
         <Empty icon={<InboxIcon />} title="Inbox is clear" action={<button className="btn btn-primary" onClick={() => go('save')}><Plus /> Save a video</button>}>
@@ -123,7 +131,8 @@ function SwipeCard({ v, left, editable, onRight, onLeft, onUp, onTag, libraryId 
   }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!editable || (e.target as HTMLElement)?.closest('input, textarea, select, [role=dialog]')) return;
+      // Not while typing, and not while a dialog (file, tag) is open over the card
+      if (!editable || (e.target as HTMLElement)?.closest('input, textarea, select, [role=dialog]') || document.querySelector('.modal')) return;
       if (e.key === 'ArrowRight') onRight(); else if (e.key === 'ArrowLeft') onLeft(); else if (e.key === 'ArrowUp') { e.preventDefault(); onUp(); }
     };
     document.addEventListener('keydown', onKey);
@@ -192,7 +201,7 @@ export function BulkTag({ videos, tags, libraryId, onDone }: { videos: VideoRow[
   async function apply() {
     const ids = [...picked];
     for (const t of extra) {
-      const r = await sb().from('tags').upsert({ library_id: libraryId, kind: t.kind, name: t.name }, { onConflict: 'library_id,kind,name' }).select('id').single();
+      const r = await sb().from('tags').upsert({ library_id: libraryId, kind: t.kind, name: tagName(t.name) }, { onConflict: 'library_id,kind,name' }).select('id').single();
       if (r.error) return toast(r.error.message, 'error');
       ids.push(r.data.id);
     }
@@ -210,7 +219,7 @@ export function BulkTag({ videos, tags, libraryId, onDone }: { videos: VideoRow[
         ))}</div></div> : null;
       })}
       {extra.length > 0 && <div className="row wrap">{extra.map((t) => <span key={t.kind + t.name} className="chip chip-accent">{t.kind}: {t.name}</span>)}</div>}
-      <form className="row" onSubmit={(e) => { e.preventDefault(); const n = name.trim().slice(0, 40); if (n) { setExtra((x) => [...x, { kind, name: n }]); setName(''); } }}>
+      <form className="row" onSubmit={(e) => { e.preventDefault(); const n = tagName(name); if (n && !extra.some((x) => x.kind === kind && x.name === n)) { setExtra((x) => [...x, { kind, name: n }]); setName(''); } }}>
         <select className="select w-auto" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="New tag type"><option value="hook">Hook</option><option value="format">Format</option><option value="product">Product</option></select>
         <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="New tag" aria-label="New tag" />
         <button className="btn btn-secondary" type="submit">Add</button>

@@ -2,27 +2,50 @@ import { sb } from './client';
 import { must } from './data';
 import type { Stage } from './model';
 
+export type PostPlatform = 'tiktok' | 'reels' | 'shorts' | 'youtube';
+export const POST_PLATFORMS: { id: PostPlatform; label: string }[] = [
+  { id: 'tiktok', label: 'TikTok' }, { id: 'reels', label: 'Reels' }, { id: 'shorts', label: 'Shorts' }, { id: 'youtube', label: 'YouTube' },
+];
+
 export interface PipelineItem {
   id: string; stage: Stage; title: string; due_date: string | null; assignee_id: string | null; version: number; video_id: string | null;
-  videos: { thumbnail_url: string | null; platform: 'youtube' | 'tiktok' | 'instagram' } | null;
+  hook: string | null; notes: string | null; script: Record<string, unknown> | null; product_id: string | null;
+  platforms: PostPlatform[]; repurpose: Partial<Record<PostPlatform, boolean>>;
+  videos: { thumbnail_url: string | null; platform: 'youtube' | 'tiktok' | 'instagram'; url?: string | null } | null;
 }
 export interface Person { user_id: string; display_name: string; role: 'owner' | 'editor' | 'viewer' }
 
-export const loadItems = (lib: string) => must(sb().from('pipeline_items')
-  .select('id, stage, title, due_date, assignee_id, version, video_id, videos(thumbnail_url, platform)')
+export const ITEM_SELECT = 'id, stage, title, due_date, assignee_id, version, video_id, hook, notes, script, product_id, platforms, repurpose, videos(thumbnail_url, platform, url)';
+
+export const loadItems = (lib: string) => must(sb().from('pipeline_items').select(ITEM_SELECT)
   .eq('library_id', lib).order('due_date', { ascending: true, nullsFirst: false }).order('updated_at', { ascending: false })) as Promise<PipelineItem[]>;
 export const loadPeople = (lib: string) => must(sb().rpc('library_people', { lib })) as Promise<Person[]>;
 
 export class ConflictError extends Error { constructor() { super('Someone else changed this item a moment ago. The board has been refreshed, so try again.'); } }
 
-export async function moveItem(it: PipelineItem, stage: Stage, due: string | null) {
+export async function moveItem(it: Pick<PipelineItem, 'id' | 'version'>, stage: Stage, due: string | null) {
   const { error } = await sb().rpc('move_pipeline_item', { item: it.id, new_stage: stage, new_due: due, expected_version: it.version });
   if (error) throw /changed|conflict|version/i.test(error.message) ? new ConflictError() : new Error(error.message);
 }
 
-export async function editItem(it: PipelineItem, values: { title: string; due_date: string | null; assignee_id: string | null }) {
+export type ItemValues = Partial<Pick<PipelineItem, 'title' | 'due_date' | 'assignee_id' | 'hook' | 'notes' | 'script' | 'product_id' | 'platforms' | 'repurpose'>>;
+
+export async function editItem(it: Pick<PipelineItem, 'id' | 'version'>, values: ItemValues) {
   const { data, error } = await sb().from('pipeline_items').update({ ...values, version: it.version + 1, updated_at: new Date().toISOString() })
     .eq('id', it.id).eq('version', it.version).select('id');
   if (error) throw new Error(error.message);
   if (!data?.length) throw new ConflictError();
+}
+
+/** How far an idea is through its posting plan: posted on how many of the platforms it's meant for. */
+export function repurposeProgress(it: Pick<PipelineItem, 'platforms' | 'repurpose'>): { done: number; total: number } {
+  const total = it.platforms?.length ?? 0;
+  return { done: (it.platforms ?? []).filter((p) => it.repurpose?.[p]).length, total };
+}
+
+/** A new pipeline idea from a saved video, a hook or an AI script. */
+export async function createIdea(libraryId: string, values: ItemValues & { title: string; video_id?: string | null; stage?: Stage }) {
+  const { data, error } = await sb().from('pipeline_items').insert({ library_id: libraryId, stage: 'saved', ...values, title: values.title.slice(0, 200) }).select('id').single();
+  if (error) throw new Error(error.message);
+  return data.id as string;
 }

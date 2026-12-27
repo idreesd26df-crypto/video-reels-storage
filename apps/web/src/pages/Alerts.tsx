@@ -5,7 +5,7 @@ import { useLive, must } from '../lib/data';
 import { bestStats, formatCount, timeAgo } from '../lib/model';
 import { useSession } from '../lib/session';
 import { go } from '../lib/router';
-import { Empty, Notice, PlatformBadge, Thumb, useToast } from '../ui/kit';
+import { Empty, Notice, PlatformBadge, SkeletonRows, Thumb, useToast } from '../ui/kit';
 
 interface AlertRow {
   id: string; ratio: number; created_at: string; read_by: string[];
@@ -31,9 +31,16 @@ export function AlertsPage() {
   const toast = useToast();
   const list = useLive(async () => must(sb().from('alerts')
     .select('id, ratio, created_at, read_by, videos(id, platform, format, title, caption, thumbnail_url, accounts(handle, display_name), video_stats(views, likes, comments, taken_at))')
-    .eq('library_id', lib.id).order('created_at', { ascending: false }).limit(200)) as Promise<AlertRow[]>, ['alerts'], lib.id);
+    .eq('library_id', lib.id).order('created_at', { ascending: false }).limit(200)
+    .order('taken_at', { referencedTable: 'videos.video_stats', ascending: false }).limit(3, { referencedTable: 'videos.video_stats' })) as Promise<AlertRow[]>, ['alerts'], lib.id);
 
   const unread = (list.data ?? []).filter((a) => !a.read_by.includes(userId));
+  async function markAllRead() {
+    const { error } = await sb().rpc('mark_all_alerts_read', { lib: lib.id });
+    // Before the v0.6 database update the one-step function isn't there: fall back to one at a time
+    if (error && /mark_all_alerts_read|PGRST202|function/i.test(`${error.code} ${error.message}`)) return markRead(unread.map((a) => a.id));
+    if (error) toast(error.message, 'error'); else void list.reload();
+  }
   async function markRead(ids: string[]) {
     for (const id of ids) {
       const { error } = await sb().rpc('mark_alert_read', { alert: id });
@@ -46,9 +53,10 @@ export function AlertsPage() {
     <div className="page">
       <header className="page-head">
         <div><h1>Outlier alerts</h1><p className="muted">A post gets an alert when it has at least {lib.outlier_threshold}x the usual views for that creator and format.</p></div>
-        {unread.length > 0 && <button className="btn btn-secondary" onClick={() => markRead(unread.map((a) => a.id))}><CheckCheck /> Mark all read</button>}
+        {unread.length > 0 && <button className="btn btn-secondary" onClick={() => void markAllRead()}><CheckCheck /> Mark all read</button>}
       </header>
       {list.error && <Notice>{list.error}</Notice>}
+      {!list.data && !list.error && <SkeletonRows rows={4} height={72} />}
       {list.data?.length === 0 ? (
         <Empty icon={<Bell />} title="No outliers yet">
           Track a few competitors on the Competitors page. Once a creator has five or more posts of a format, any post far above their usual shows up here.

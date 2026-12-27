@@ -1,29 +1,46 @@
 import { useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Trash2, Copy } from 'lucide-react';
 import { sb } from '../lib/client';
-import { editItem, type Person, type PipelineItem } from '../lib/pipeline';
+import { useLive, must } from '../lib/data';
+import { editItem, POST_PLATFORMS, type Person, type PipelineItem, type PostPlatform } from '../lib/pipeline';
+import { asAssist, assistText } from '../lib/assist';
+import { addDays, localDate } from '../lib/dates';
 import { STAGES, type Stage } from '../lib/model';
 import { go } from '../lib/router';
 import { Field, Modal, useToast } from '../ui/kit';
+import { AssistView, copyText } from './Assist';
 
-/** Create (item = null) or edit a pipeline item. */
+/** Create (item = null) or edit a pipeline item: stage, date, owner, product, hook, where it gets posted (and whether it was), notes and any AI script. */
 export function ItemModal({ item, libraryId, people, canEdit, defaults, onClose, onSaved }: {
   item: PipelineItem | null; libraryId: string; people: Person[]; canEdit: boolean; defaults?: { stage?: Stage; due_date?: string };
   onClose: () => void; onSaved: () => void;
 }) {
   const toast = useToast();
+  const products = useLive(async () => must(sb().from('products').select('id, name').eq('library_id', libraryId).order('name')) as Promise<{ id: string; name: string }[]>, [], libraryId);
   const [title, setTitle] = useState(item?.title ?? '');
   const [due, setDue] = useState(item?.due_date ?? defaults?.due_date ?? '');
   const [stage, setStage] = useState<Stage>(item?.stage ?? defaults?.stage ?? 'saved');
   const [assignee, setAssignee] = useState(item?.assignee_id ?? '');
+  const [productId, setProductId] = useState(item?.product_id ?? '');
+  const [hook, setHook] = useState(item?.hook ?? '');
+  const [notes, setNotes] = useState(item?.notes ?? '');
+  const [platforms, setPlatforms] = useState<PostPlatform[]>(item?.platforms ?? []);
+  const [posted, setPosted] = useState<Partial<Record<PostPlatform, boolean>>>(item?.repurpose ?? {});
   const [busy, setBusy] = useState(false);
+  const script = asAssist(item?.script);
+  const today = localDate();
+
+  const togglePlatform = (p: PostPlatform) => setPlatforms((cur) => (cur.includes(p) ? cur.filter((x) => x !== p) : POST_PLATFORMS.map((x) => x.id).filter((x) => x === p || cur.includes(x))));
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
     if (!title.trim()) return;
     setBusy(true);
     try {
-      const values = { title: title.trim().slice(0, 200), due_date: due || null, assignee_id: assignee || null };
+      // The checklist only keeps platforms the idea is still meant for
+      const repurpose = Object.fromEntries(platforms.filter((p) => posted[p]).map((p) => [p, true]));
+      const values = { title: title.trim().slice(0, 200), due_date: due || null, assignee_id: assignee || null, product_id: productId || null,
+        hook: hook.trim().slice(0, 500) || null, notes: notes.trim().slice(0, 5000) || null, platforms, repurpose };
       if (item) {
         await editItem(item, values);
         if (stage !== item.stage) {
@@ -41,7 +58,7 @@ export function ItemModal({ item, libraryId, people, canEdit, defaults, onClose,
   async function remove() {
     if (!item || !confirm('Delete this item?')) return;
     const { error } = await sb().from('pipeline_items').delete().eq('id', item.id);
-    if (error) toast(error.message, 'error'); else { onSaved(); onClose(); }
+    if (error) toast(error.message, 'error'); else { toast('Item deleted'); onSaved(); onClose(); }
   }
 
   return (
@@ -54,11 +71,49 @@ export function ItemModal({ item, libraryId, people, canEdit, defaults, onClose,
           </Field>
           <Field label="Due date"><input className="input" type="date" value={due} onChange={(e) => setDue(e.target.value)} disabled={!canEdit} /></Field>
         </div>
-        <Field label="Assigned to">
-          <select className="select" value={assignee} onChange={(e) => setAssignee(e.target.value)} disabled={!canEdit}>
-            <option value="">Nobody</option>{people.filter((p) => p.role !== 'viewer').map((p) => <option key={p.user_id} value={p.user_id}>{p.display_name}</option>)}
-          </select>
-        </Field>
+        {canEdit && (
+          <div className="row wrap quick-dates" aria-label="Quick dates">
+            <button type="button" className="chip chip-toggle" aria-pressed={due === today} onClick={() => setDue(today)}>Today</button>
+            <button type="button" className="chip chip-toggle" aria-pressed={due === addDays(today, 1)} onClick={() => setDue(addDays(today, 1))}>Tomorrow</button>
+            {due && <button type="button" className="chip" onClick={() => setDue(addDays(due, 1))}>+1 day</button>}
+            <button type="button" className="chip" onClick={() => setDue(addDays(due || today, 7))}>+1 week</button>
+            {due && <button type="button" className="chip" onClick={() => setDue('')}>No date</button>}
+          </div>
+        )}
+        <div className="grid-2">
+          <Field label="Assigned to">
+            <select className="select" value={assignee} onChange={(e) => setAssignee(e.target.value)} disabled={!canEdit}>
+              <option value="">Nobody</option>{people.filter((p) => p.role !== 'viewer').map((p) => <option key={p.user_id} value={p.user_id}>{p.display_name}</option>)}
+            </select>
+          </Field>
+          <Field label="Product">
+            <select className="select" value={productId} onChange={(e) => setProductId(e.target.value)} disabled={!canEdit}>
+              <option value="">None</option>{products.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </Field>
+        </div>
+        <Field label="Hook"><input className="input" value={hook} onChange={(e) => setHook(e.target.value)} disabled={!canEdit} maxLength={500} placeholder="The first line people hear" /></Field>
+        <fieldset className="fieldset">
+          <legend className="label">Post on, and tick when it's posted (TikTok → Reels → Shorts)</legend>
+          <div className="repurpose">
+            {POST_PLATFORMS.map((p) => (
+              <div key={p.id} className={`repurpose-item ${platforms.includes(p.id) ? 'on' : ''}`}>
+                <button type="button" className="chip chip-toggle" aria-pressed={platforms.includes(p.id)} onClick={() => togglePlatform(p.id)} disabled={!canEdit}>{p.label}</button>
+                {platforms.includes(p.id) && (
+                  <label className="check small"><input type="checkbox" checked={!!posted[p.id]} disabled={!canEdit} onChange={(e) => setPosted((x) => ({ ...x, [p.id]: e.target.checked }))} /> Posted</label>
+                )}
+              </div>
+            ))}
+          </div>
+        </fieldset>
+        <Field label="Notes"><textarea className="textarea" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} disabled={!canEdit} maxLength={5000} placeholder="Shots, sounds, which creator, links" /></Field>
+        {script && (
+          <details className="script-box" open={!item?.notes}>
+            <summary>{script.kind === 'script' ? 'AI script' : 'Creator brief'}</summary>
+            <AssistView r={script} />
+            <button type="button" className="btn btn-ghost btn-sm" onClick={async () => toast((await copyText(assistText(script))) ? 'Copied' : 'Copy failed', 'info')}><Copy /> Copy</button>
+          </details>
+        )}
         <div className="row-between">
           <div className="row">
             {item?.video_id && <button type="button" className="btn btn-ghost btn-sm" onClick={() => { onClose(); go(`video/${item.video_id}`); }}>Open saved video</button>}

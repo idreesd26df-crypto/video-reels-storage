@@ -10,6 +10,7 @@ import { useOutbox } from '../lib/use-outbox';
 import { go } from '../lib/router';
 import { Field, Notice, useToast } from '../ui/kit';
 import { extractVideoLinks, linkPreview } from '../lib/links';
+import { tagName } from '../lib/model';
 import { VoiceRecorder } from './Voice';
 
 type Tag = { kind: 'hook' | 'format' | 'product' | 'custom'; name: string };
@@ -149,7 +150,7 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
                 </div>
               ) : null;
             })}
-            <form className="row" onSubmit={(e) => { e.preventDefault(); const n = newTag.trim().slice(0, 40); if (n) { toggle({ kind: newKind, name: n }); setNewTag(''); } }}>
+            <form className="row" onSubmit={(e) => { e.preventDefault(); const n = tagName(newTag); if (n) { toggle({ kind: newKind, name: n }); setNewTag(''); } }}>
               <select className="select w-auto" value={newKind} onChange={(e) => setNewKind(e.target.value as Tag['kind'])} aria-label="New tag type">
                 <option value="hook">Hook</option><option value="format">Format</option><option value="product">Product</option>
               </select>
@@ -227,14 +228,15 @@ export function SuggestTags({ videoId, libraryId }: { videoId: string; libraryId
     // Details arrive a moment after a save; wait briefly so the AI has a title or caption to read
     for (let i = 0; i < 4; i++) {
       const { data, error } = await sb().functions.invoke('suggest-tags', { body: { videoId } });
-      if (error) { toast('Tag suggestions failed', 'error'); break; }
+      if (error || !data) { toast('Tag suggestions failed', 'error'); break; }
       if (data.suggestions?.length || !/no title/.test(data.note ?? '')) { setList(data.suggestions ?? []); if (data.note) toast(data.note); break; }
       await new Promise((r) => setTimeout(r, 1500));
+      if (i === 3) { setList([]); toast('No title or caption yet, so no suggestions. Try again in a minute.'); }
     }
     setBusy(false);
   }
   async function add(t: { kind: string; name: string }) {
-    const tag = await sb().from('tags').upsert({ library_id: libraryId, kind: t.kind, name: t.name }, { onConflict: 'library_id,kind,name' }).select('id').single();
+    const tag = await sb().from('tags').upsert({ library_id: libraryId, kind: t.kind, name: tagName(t.name) }, { onConflict: 'library_id,kind,name' }).select('id').single();
     if (tag.error) return toast(tag.error.message, 'error');
     const r = await sb().from('video_tags').insert({ library_id: libraryId, video_id: videoId, tag_id: tag.data.id, added_by: 'ai' });
     if (r.error && !/duplicate/.test(r.error.message)) return toast(r.error.message, 'error');
