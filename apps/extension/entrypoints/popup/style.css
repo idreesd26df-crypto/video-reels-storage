@@ -53,3 +53,25 @@ body { min-height: 200px; }
 .select-sm { height: 28px; font-size: 12px; max-width: 150px; padding-top: 0; padding-bottom: 0; }
 .plain-list { margin: 4px 0 0; padding-left: 16px; }
 .plain-list li { max-width: 280px; }
+
+/* v0.7: search, Inbox link, shortcuts, options page */
+.input-icon { position: relative; }
+.input-icon svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; color: var(--text-3); pointer-events: none; }
+.input-icon .input { padding-left: 32px; }
+.aitem.is-cursor { border-color: var(--accent); background: var(--accent-soft); }
+.inbox-link { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border-radius: var(--r); background: var(--accent-soft); color: var(--accent); cursor: pointer; font-size: 13px; }
+.inbox-link:hover { filter: brightness(.97); } .inbox-link:focus-visible { box-shadow: var(--focus); }
+.inbox-link .faint { color: var(--accent); opacity: .8; }
+.keys { width: 100%; border-collapse: collapse; font-size: 12px; }
+.keys td { padding: 4px 0; vertical-align: top; } .keys td:first-child { width: 1%; white-space: nowrap; padding-right: 10px; }
+kbd { font: 600 11px/1 ui-monospace, monospace; padding: 3px 6px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text); }
+kbd.unset { color: var(--text-3); font-style: italic; }
+.plain-fieldset { border: 0; padding: 0; margin: 0; }
+.plain-fieldset legend { padding: 0; margin-bottom: 4px; }
+.check { display: flex; gap: 8px; align-items: flex-start; } .check input { margin-top: 2px; }
+.link-btn { all: unset; cursor: pointer; color: var(--accent); font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+.link-btn:focus-visible { box-shadow: var(--focus); border-radius: 4px; }
+body.options { width: auto; }
+html.options-page, body.options { width: auto; min-height: 100vh; background: var(--bg); }
+.options-wrap { max-width: 640px; margin: 0 auto; padding: 32px 20px 64px; display: grid; gap: 20px; }
+.options-wrap .card { padding: 20px; }

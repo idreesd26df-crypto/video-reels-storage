@@ -8,6 +8,7 @@ import { orFallback, type ReadResult } from '@vl/core';
 import { VIDEO_LINK_PATTERNS, VIDEO_SITES, outcomeText } from '../lib/menus';
 import { readTabOf } from '../lib/detect';
 import { chromeTabs, injectIntoOpenTabs } from '../lib/inject';
+import { badgeFor } from '../lib/badge';
 
 export default defineBackground(() => {
   const service = new Service(chromeKV, new QueueDB(), makeClient, undefined, {
@@ -21,24 +22,40 @@ export default defineBackground(() => {
 
   chrome.runtime.onMessage.addListener((msg: Msg, _sender, reply) => {
     if (msg.type === 'open-video') { void openVideo(msg.video_id, msg.url).then(() => reply({ ok: true, data: null })); return true; }
+    if (msg.type === 'open-web') { void openWeb(msg.path).then(() => reply({ ok: true, data: null })); return true; }
     service.handle(msg)
       .then((data) => {
         reply({ ok: true, data });
-        if (msg.type === 'alerts' && Array.isArray(data)) void chrome.action.setBadgeText({ text: data.length ? String(Math.min(data.length, 99)) : '' });
-        if (msg.type === 'mark-alerts-read' || msg.type === 'sign-in' || msg.type === 'sign-in-google' || msg.type === 'profile-snapshot') void checkAlerts(false);
+        if (msg.type === 'alerts' && Array.isArray(data)) void refreshBadge(false, data.length);
+        // Anything that changes what the count shows refreshes it
+        if (['mark-alerts-read', 'sign-in', 'sign-in-google', 'profile-snapshot', 'save', 'save-urls', 'save-url', 'set-default-library', 'set-prefs'].includes(msg.type)) void refreshBadge(false);
         if (msg.type === 'sign-out') void chrome.action.setBadgeText({ text: '' });
       })
       .catch((e: unknown) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }));
     return true; // answer asynchronously
   });
 
-  /** Shows the unread alert count on the toolbar icon, and a notification for alerts not shown before. */
-  async function checkAlerts(notify: boolean) {
-    const list = await service.alerts().catch(() => null);
-    if (!list) return;
-    await chrome.action.setBadgeBackgroundColor({ color: '#e5484d' });
-    await chrome.action.setBadgeText({ text: list.length ? String(Math.min(list.length, 99)) : '' });
-    if (!notify) return;
+  /**
+   * The toolbar icon's count: unread outlier alerts in red, else videos waiting in the Inbox in purple (Settings picks
+   * which), and a notification for alerts not shown before. `knownAlerts` skips reading the alerts again.
+   */
+  let badgeTimer: ReturnType<typeof setTimeout> | undefined;
+  async function refreshBadge(notify: boolean, knownAlerts?: number) {
+    // Several changes in a row (a paste of 20 links) refresh once
+    if (!notify) { clearTimeout(badgeTimer); badgeTimer = setTimeout(() => void paintBadge(false, knownAlerts), 400); return; }
+    await paintBadge(true, knownAlerts);
+  }
+  async function paintBadge(notify: boolean, knownAlerts?: number) {
+    const [list, inbox, prefs] = await Promise.all([
+      knownAlerts == null || notify ? service.alerts().catch(() => null) : Promise.resolve(null),
+      service.inboxCount(), service.getPrefs(),
+    ]);
+    const alerts = list ? list.length : knownAlerts ?? null;
+    const b = badgeFor({ alerts, inbox, mode: prefs.badge });
+    await chrome.action.setBadgeBackgroundColor({ color: b.color });
+    await chrome.action.setBadgeText({ text: b.text });
+    await chrome.action.setTitle({ title: b.title });
+    if (!notify || !list) return;
     const shown: string[] = JSON.parse((await chromeKV.get('vl-notified')) ?? '[]');
     const fresh = list.filter((a) => !shown.includes(a.id));
     for (const a of fresh.slice(0, 3)) {
@@ -49,6 +66,25 @@ export default defineBackground(() => {
       });
     }
     await chromeKV.set('vl-notified', JSON.stringify([...fresh.map((a) => a.id), ...shown].slice(0, 300)));
+  }
+  const checkAlerts = refreshBadge;
+
+  /** Opens a page of the web app (#/inbox, #/accounts…) in a new tab. */
+  async function openWeb(path: string) {
+    const state = await service.state().catch(() => null);
+    const base = (state?.webAppUrl ?? SOURCE.webAppUrl)?.replace(/\/$/, '');
+    const clean = /^#\/[a-z0-9/_-]*$/i.test(path) ? path : '#/library';
+    if (base && /^https?:\/\//.test(base)) await chrome.tabs.create({ url: `${base}/${clean}` });
+  }
+
+  /** Track the creator whose profile is open (keyboard shortcut): the page shows the result, else a notification. */
+  async function trackFromTab(tabId: number, url: string | undefined) {
+    const r = await service.trackAccount(url ?? '');
+    const shown = await tell(tabId, { type: 'show-track-result', outcome: r });
+    if (!shown) chrome.notifications.create(`vl-track-${Date.now()}`, {
+      type: 'basic', iconUrl: chrome.runtime.getURL('icon/128.png'),
+      title: r.ok ? 'Tracking this creator' : "Couldn't track", message: r.ok ? `${r.platform === 'youtube' && !r.handle.startsWith('@') ? 'Channel' : `@${r.handle.replace(/^@/, '')}`} is in Competitors of ${r.libraryName}` : r.error,
+    });
   }
 
   chrome.notifications.onClicked.addListener(async (id) => {
@@ -121,6 +157,7 @@ export default defineBackground(() => {
     makeMenus();
     // Tabs open before this install or update have no page script (or one cut off from the old version): put the new one in
     if (details.reason === 'install' || details.reason === 'update') void injectIntoOpenTabs().catch(() => 0);
+    void refreshBadge(false);
     chrome.alarms.create('vl-flush', { periodInMinutes: 1 });
     chrome.alarms.create('vl-alerts', { periodInMinutes: 30, delayInMinutes: 1 });
   });
@@ -132,9 +169,11 @@ export default defineBackground(() => {
   });
 
   chrome.commands.onCommand.addListener(async (command) => {
-    if (command !== 'quick-save') return;
+    if (command === 'open-library') { void openWeb('#/library'); return; }
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab?.id) void quickSave(tab.id, tab.url);
+    if (!tab?.id) return;
+    if (command === 'quick-save') void quickSave(tab.id, tab.url);
+    if (command === 'track-account') void trackFromTab(tab.id, tab.url);
   });
 
   // Retry saves made while offline.

@@ -1,4 +1,6 @@
 import type { AiSettings, Breakdown, ProfileSnapshot, ReadResult, TagKind } from '@vl/core';
+import type { BadgeMode } from './badge';
+import type { QuickPatch } from './quick-tag';
 
 export interface Library { id: string; name: string; role: 'owner' | 'editor' | 'viewer' }
 export interface Folder { id: string; name: string; parent_id: string | null }
@@ -29,7 +31,7 @@ export type Msg =
   | { type: 'libraries' }
   | { type: 'create-library'; name: string }
   | { type: 'set-default-library'; library_id: string }
-  | { type: 'library-extras'; library_id: string }
+  | { type: 'library-extras'; library_id: string; fresh?: boolean }
   | { type: 'save'; request: SaveRequest }
   | { type: 'save-url'; url: string; library_id?: string }
   | { type: 'save-urls'; text: string; library_id?: string }
@@ -46,7 +48,32 @@ export type Msg =
   | { type: 'set-ai'; settings: AiSettings }
   | { type: 'set-web-app'; url: string }
   | { type: 'save-breakdown'; video_id: string; library_id: string; breakdown: Breakdown; provider: string }
-  | { type: 'video-for-ai'; video_id: string };
+  | { type: 'video-for-ai'; video_id: string }
+  | { type: 'patch-video'; patch: QuickPatch }
+  | { type: 'search'; q: string; library_id?: string }
+  | { type: 'inbox-count' }
+  | { type: 'account-status'; url: string }
+  | { type: 'track-account'; url: string; library_id?: string }
+  | { type: 'get-prefs' }
+  | { type: 'set-prefs'; prefs: Partial<Prefs> }
+  | { type: 'open-web'; path: string };
+
+/** Settings kept on this computer only. */
+export interface Prefs {
+  /** What the toolbar icon's count shows. */
+  badge: BadgeMode;
+  /** The "+ Tag" panel on the page's Save button. */
+  quickPanel: boolean;
+  /** The "Track" button on creator profiles. */
+  trackButton: boolean;
+}
+
+/** A creator profile link and whether the default library tracks it. */
+export interface AccountStatus { platform: 'youtube' | 'tiktok' | 'instagram'; handle: string; accountId: string | null; tracked: boolean; lastError: string | null }
+
+export type TrackOutcome =
+  | { ok: true; accountId: string; platform: 'youtube' | 'tiktok' | 'instagram'; handle: string; libraryName: string; note?: string }
+  | { ok: false; error: string };
 
 export interface State {
   /** False when the library couldn't be reached on first start (offline, or the config server didn't answer). */

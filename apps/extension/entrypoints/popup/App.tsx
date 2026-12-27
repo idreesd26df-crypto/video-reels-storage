@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Bookmark, Bell, Settings, Sparkles, ExternalLink, CheckCircle2, AlertCircle, Flame, LogOut, Check, Library as LibraryIcon, Link2, Clock, X } from 'lucide-react';
+import { Bookmark, Bell, Settings, Sparkles, ExternalLink, CheckCircle2, Flame, Check, Library as LibraryIcon, Link2, Clock, X, Search } from 'lucide-react';
 import { formatCount, providersFrom, runBreakdown, type AiSettings, type Breakdown, type ReadResult, type TagKind } from '@vl/core';
 import type { AlertItem, Folder, KnownVideo, Library, LinkOutcome, RecentItem, SaveOutcome, State, Tag } from '../../lib/messages';
 import { knownLabel } from '../../lib/menus';
@@ -8,6 +8,9 @@ import { SOURCE } from '../../lib/built-in';
 import { ago, pasteSummary } from '../../lib/popup-text';
 import { ask, readActiveTab, readTranscript } from './api';
 import { TagField } from './TagField';
+import { Notice } from './ui';
+import { SettingsForm } from './Settings';
+import { InboxLink, SearchTab, TrackCard } from './Extras';
 
 /** Same short counts as the web app (6.28B, 32.5M, 12.3K). */
 const fmt = (n: number | undefined) => formatCount(n);
@@ -34,10 +37,6 @@ export function App() {
   return <Main state={state} onChange={refresh} />;
 }
 
-function Notice({ kind, children }: { kind: 'error' | 'success' | 'info' | 'warning'; children: React.ReactNode }) {
-  const Icon = kind === 'success' ? CheckCircle2 : AlertCircle;
-  return <div className={`alert alert-${kind}`} role={kind === 'error' ? 'alert' : 'status'}><Icon /><div>{children}</div></div>;
-}
 function GoogleMark() {
   return (
     <svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true">
@@ -102,20 +101,29 @@ function SignIn({ onDone }: { onDone: () => void }) {
   );
 }
 
-type TabId = 'save' | 'alerts' | 'settings';
+type TabId = 'save' | 'search' | 'alerts' | 'settings';
 function Main({ state, onChange }: { state: State; onChange: () => void }) {
   const [tab, setTab] = useState<TabId>('save');
   const [alerts, setAlerts] = useState<AlertItem[] | null>(null);
   const loadAlerts = useCallback(() => ask<AlertItem[]>({ type: 'alerts' }).then(setAlerts).catch(() => setAlerts([])), []);
   useEffect(() => { void loadAlerts(); }, [loadAlerts]);
-  const tabs: { id: TabId; label: string; icon: typeof Bell }[] = [{ id: 'save', label: 'Save', icon: Bookmark }, { id: 'alerts', label: 'Alerts', icon: Bell }, { id: 'settings', label: 'Settings', icon: Settings }];
+  const tabs: { id: TabId; label: string; icon: typeof Bell }[] = [{ id: 'save', label: 'Save', icon: Bookmark }, { id: 'search', label: 'Search', icon: Search }, { id: 'alerts', label: 'Alerts', icon: Bell }, { id: 'settings', label: '', icon: Settings }];
+  // "/" opens search from anywhere in the popup (not while typing)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key === '/' && !t?.closest('input, textarea, select') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); setTab('search'); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
   return (
     <div className="pop">
       <header className="pop-head">
         <span className="logo"><Bookmark /></span>
         <nav className="tabs" role="tablist" aria-label="Sections">
           {tabs.map(({ id, label, icon: Icon }) => (
-            <button key={id} role="tab" className="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+            <button key={id} role="tab" className="tab" aria-selected={tab === id} onClick={() => setTab(id)} aria-label={label || 'Settings'} title={id === 'search' ? 'Search your library (/)' : label || 'Settings'}>
               <Icon aria-hidden /> {label}{id === 'alerts' && !!alerts?.length && <span className="count">{alerts.length}</span>}
             </button>
           ))}
@@ -124,7 +132,8 @@ function Main({ state, onChange }: { state: State; onChange: () => void }) {
       <div className="pop-body">
         {tab === 'save' && <SaveTab state={state} />}
         {tab === 'alerts' && <AlertsTab state={state} alerts={alerts} reload={loadAlerts} />}
-        {tab === 'settings' && <SettingsTab state={state} onChange={onChange} />}
+        {tab === 'search' && <SearchTab state={state} />}
+        {tab === 'settings' && <SettingsForm state={state} onChange={onChange} />}
       </div>
     </div>
   );
@@ -182,6 +191,8 @@ function SaveTab({ state }: { state: State }) {
   return (
     <>
       {state.queue.pending > 0 && <Notice kind="info">{state.queue.pending} saved offline, waiting to send.</Notice>}
+      <InboxLink state={state} />
+      {read === null && tabRead?.url && <TrackCard url={tabRead.url} />}
       {read === undefined && <div className="preview"><div className="preview-thumb skeleton" /><div className="grow stack-sm"><div className="skeleton" style={{ height: 14 }} /><div className="skeleton" style={{ height: 12, width: '60%' }} /></div></div>}
       {read === null && <Anywhere state={state} libs={libs} libraryId={libraryId} setLibraryId={setLibraryId} />}
       {read && (
@@ -433,49 +444,3 @@ function AlertsTab({ state, alerts, reload }: { state: State; alerts: AlertItem[
   );
 }
 
-function SettingsTab({ state, onChange }: { state: State; onChange: () => void }) {
-  const [ai, setAi] = useState<AiSettings | null>(null);
-  const [web, setWeb] = useState(state.webAppUrl ?? '');
-  const [msg, setMsg] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
-  useEffect(() => { void ask<AiSettings>({ type: 'get-ai' }).then(setAi); }, []);
-  const label = { nano: 'Chrome built-in AI', gemini: 'Gemini (free key)', ollama: 'Ollama on this computer' } as const;
-  const move = (i: number, d: number) => { if (!ai) return; const o = [...ai.order]; const j = i + d; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j]!, o[i]!]; setAi({ ...ai, order: o }); };
-  async function save(e: React.FormEvent) {
-    e.preventDefault(); setMsg(null);
-    try {
-      if (ai?.ollamaUrl?.trim()) {
-        const origin = new URL(ai.ollamaUrl.trim()).origin + '/*';
-        const ok = await chrome.permissions.request({ origins: [origin] });
-        if (!ok) throw new Error('Allow access to Ollama on this computer to use it.');
-      }
-      if (ai) await ask({ type: 'set-ai', settings: ai });
-      if (web !== (state.webAppUrl ?? '')) await ask({ type: 'set-web-app', url: web });
-      setMsg({ kind: 'success', text: 'Settings saved on this computer.' }); onChange();
-    } catch (err) { setMsg({ kind: 'error', text: (err as Error).message }); }
-  }
-  return (
-    <form className="stack" onSubmit={save}>
-      <div className="row-between"><div className="stack-xs"><span className="label">Signed in as</span><span className="small ellipsis">{state.email}</span></div>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={async () => { await ask({ type: 'sign-out' }); onChange(); }}><LogOut /> Sign out</button></div>
-      <hr className="divider" />
-      <label className="field"><span className="label">Web app address</span><input className="input" value={web} onChange={(e) => setWeb(e.target.value)} placeholder="https://your-library.pages.dev" /><span className="hint">Used for Open in library links.</span></label>
-      <hr className="divider" />
-      <div className="stack-sm"><span className="label">AI breakdowns, tried in this order</span>
-        {ai && <ol className="order">{ai.order.map((id, i) => (
-          <li key={id}><span>{i + 1}. {label[id]}</span><span className="row-xs"><button type="button" className="btn btn-ghost btn-sm" onClick={() => move(i, -1)} disabled={i === 0} aria-label="Move up">↑</button><button type="button" className="btn btn-ghost btn-sm" onClick={() => move(i, 1)} disabled={i === ai.order.length - 1} aria-label="Move down">↓</button></span></li>
-        ))}</ol>}
-      </div>
-      {ai && <>
-        <label className="field"><span className="label">Gemini API key (optional)</span><input className="input" type="password" value={ai.geminiKey ?? ''} onChange={(e) => setAi({ ...ai, geminiKey: e.target.value })} autoComplete="off" /><span className="hint">Free from Google AI Studio. Stays on this computer.</span></label>
-        <div className="sel-2">
-          <label className="field"><span className="label">Ollama address</span><input className="input" value={ai.ollamaUrl ?? ''} onChange={(e) => setAi({ ...ai, ollamaUrl: e.target.value })} placeholder="http://localhost:11434" /></label>
-          <label className="field"><span className="label">Ollama model</span><input className="input" value={ai.ollamaModel ?? ''} onChange={(e) => setAi({ ...ai, ollamaModel: e.target.value })} placeholder="llama3.2" /></label>
-        </div>
-      </>}
-      {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
-      <div className="foot" style={{ justifyContent: 'flex-end' }}>
-        <button className="btn btn-primary" type="submit">Save settings</button>
-      </div>
-    </form>
-  );
-}

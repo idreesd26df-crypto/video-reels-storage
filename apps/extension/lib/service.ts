@@ -1,17 +1,22 @@
 import { DEFAULT_AI_SETTINGS, SavePayloadSchema, TimeoutError, withTimeout, type AiSettings, type Breakdown, type ProfileSnapshot, type SavePayload } from '@vl/core';
-import { extractVideoLinks, isShortLink, parseVideoLink } from '../../../supabase/functions/_shared/links';
+import { extractVideoLinks, isShortLink, parseAccountLink, parseVideoLink } from '../../../supabase/functions/_shared/links';
+import { cleanQuery, likePattern, searchFilter, SEARCH_LIMIT, toHit, type SearchHit } from './search';
+import { mergeNotes, tagName, type QuickPatch } from './quick-tag';
+import { isBadgeMode, type BadgeMode } from './badge';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { fetchBuiltInConfig, isBuiltInProject } from '@vl/core';
 import type { LibrarySource } from './built-in';
 import { loadConfig, saveConfig, validateConfig, type Config } from './config';
 import { counts, enqueue, flush, PermanentError, type QueueDB } from './queue';
 import type { KV } from './storage';
-import type { AlertItem, Folder, KnownVideo, Library, LinkOutcome, Msg, RecentItem, SaveOutcome, SaveRequest, State, Tag } from './messages';
+import type { AccountStatus, AlertItem, Folder, KnownVideo, Library, LinkOutcome, Msg, Prefs, RecentItem, SaveOutcome, SaveRequest, State, Tag, TrackOutcome } from './messages';
 
 const AI_KEY = 'vl-ai';
 const SNAP_KEY = 'vl-snapshots';
 const SNAP_EVERY_MS = 6 * 3600 * 1000;
 const CONFIG_KEY = 'vl-config';
+const PREFS_KEY = 'vl-prefs';
+const EXTRAS_FRESH_MS = 2 * 60_000;
 export const UNREACHABLE = "Couldn't reach Video Library. Check your connection.";
 
 /** Time limits for every wait in a save, so the Save button never spins forever. */
@@ -37,6 +42,7 @@ export class Service {
   private connecting: Promise<Config | null> | null = null;
   private libsCache: { at: number; list: Library[] } | null = null;
   private known = new Map<string, { at: number; value: KnownVideo | null }>();
+  private extrasCache = new Map<string, { at: number; value: { folders: Folder[]; tags: Tag[] } }>();
   constructor(private kv: KV, private db: QueueDB, private makeClient: ClientFactory, private uuid = () => crypto.randomUUID(),
     private oauth?: OAuthWindow, private fetcher: typeof fetch = (...a) => fetch(...a),
     private source: LibrarySource | null = null) {}
@@ -193,7 +199,16 @@ export class Service {
     if (config) await saveConfig(this.kv, { ...config, defaultLibraryId: library_id });
   }
 
-  async libraryExtras(library_id: string): Promise<{ folders: Folder[]; tags: Tag[] }> {
+  /** Folders and tags of a library, kept for 2 minutes so the page's tag panel opens at once. `fresh` skips the copy. */
+  async libraryExtras(library_id: string, fresh = false): Promise<{ folders: Folder[]; tags: Tag[] }> {
+    const hit = this.extrasCache.get(library_id);
+    if (!fresh && hit && Date.now() - hit.at < EXTRAS_FRESH_MS) return hit.value;
+    const value = await this.loadExtras(library_id);
+    this.extrasCache.set(library_id, { at: Date.now(), value });
+    return value;
+  }
+
+  private async loadExtras(library_id: string): Promise<{ folders: Folder[]; tags: Tag[] }> {
     const sb = await this.sb();
     const [f, t] = await Promise.all([
       sb.from('folders').select('id, name, parent_id').eq('library_id', library_id).order('name'),
@@ -499,6 +514,147 @@ export class Service {
     }
   }
 
+  // ---------- v0.7: quick tags from the page, search, Inbox count, tracking creators, preferences ----------
+
+  /**
+   * Adds tags, a note and a folder to a video that is already saved (the page's tag panel, after the instant save).
+   * A note goes under any note already there. Tags are created in the library when new.
+   */
+  async patchVideo(p: QuickPatch): Promise<{ tags: number; notes: boolean; folder: boolean }> {
+    const sb = await this.sb();
+    if (!/^[0-9a-f-]{36}$/i.test(p.video_id) || !/^[0-9a-f-]{36}$/i.test(p.library_id)) throw new Error('Unknown video');
+    const libs = await this.librariesForSave();
+    const lib = libs?.find((l) => l.id === p.library_id);
+    if (libs && !lib) throw new Error('That library is no longer yours');
+    if (lib?.role === 'viewer') throw new Error('You can view this library but not change it');
+    const patch: Record<string, unknown> = {};
+    if (p.folder_id) patch.folder_id = p.folder_id;
+    if (p.notes?.trim()) {
+      const { data, error } = await withTimeout(sb.from('videos').select('notes').eq('id', p.video_id).maybeSingle(), TIMEOUTS.lookup, SLOW);
+      if (error) throw new Error(error.message);
+      patch.notes = mergeNotes((data as { notes?: string | null } | null)?.notes ?? null, p.notes);
+    }
+    if (Object.keys(patch).length) {
+      const { error } = await withTimeout(sb.from('videos').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', p.video_id), TIMEOUTS.save, SLOW);
+      if (error) throw new Error(error.message);
+    }
+    let added = 0;
+    const names = [...new Map(p.tags.map((t) => [`${t.kind}:${tagName(t.name)}`, { kind: t.kind, name: tagName(t.name) }])).values()].filter((t) => t.name).slice(0, 20);
+    if (names.length) {
+      const { data: tags, error } = await withTimeout(sb.from('tags').upsert(names.map((t) => ({ library_id: p.library_id, ...t })), { onConflict: 'library_id,kind,name' }).select('id'), TIMEOUTS.save, SLOW);
+      if (error) throw new Error(error.message);
+      const rows = ((tags ?? []) as { id: string }[]).map((t) => ({ library_id: p.library_id, video_id: p.video_id, tag_id: t.id, added_by: 'member' }));
+      if (rows.length) {
+        const r = await withTimeout(sb.from('video_tags').upsert(rows, { onConflict: 'video_id,tag_id', ignoreDuplicates: true }), TIMEOUTS.save, SLOW);
+        if (r.error) throw new Error(r.error.message);
+      }
+      added = rows.length;
+      this.extrasCache.delete(p.library_id); // new tags show as chips next time
+    }
+    return { tags: added, notes: !!patch.notes, folder: !!patch.folder_id };
+  }
+
+  /**
+   * Searches the default library (or the one named): title, caption, notes, creator name or handle, and tags.
+   * Newest first, at most 20. Empty for fewer than 2 letters.
+   */
+  async search(q: string, library_id?: string): Promise<SearchHit[]> {
+    const clean = cleanQuery(q);
+    if (clean.length < 2) return [];
+    const config = await loadConfig(this.kv);
+    const lib = library_id ?? config?.defaultLibraryId;
+    if (!lib) throw new Error('Pick a library first');
+    const sb = await this.sb();
+    const p = likePattern(clean);
+    const [accs, tags] = await Promise.all([
+      withTimeout(sb.from('accounts').select('id').eq('library_id', lib).or(`handle.ilike.${p},display_name.ilike.${p}`).limit(50), TIMEOUTS.recent, SLOW),
+      withTimeout(sb.from('tags').select('id').eq('library_id', lib).ilike('name', p.replace(/\*/g, '%')).limit(30), TIMEOUTS.recent, SLOW),
+    ]);
+    const tagIds = ((tags.data ?? []) as { id: string }[]).map((t) => t.id);
+    const tagged = tagIds.length ? await withTimeout(sb.from('video_tags').select('video_id').in('tag_id', tagIds).limit(200), TIMEOUTS.recent, SLOW) : { data: [] };
+    const filter = searchFilter(clean, ((accs.data ?? []) as { id: string }[]).map((a) => a.id), ((tagged.data ?? []) as { video_id: string }[]).map((t) => t.video_id));
+    if (!filter) return [];
+    const { data, error } = await withTimeout(sb.from('videos')
+      .select('id, platform, format, url, title, caption, thumbnail_url, in_inbox, created_at, accounts(handle, display_name), video_tags(tags(name))')
+      .eq('library_id', lib).is('archived_at', null).or(filter).order('created_at', { ascending: false }).limit(SEARCH_LIMIT), TIMEOUTS.recent, SLOW);
+    if (error) throw new Error(error.message);
+    return ((data ?? []) as any[]).map(toHit);
+  }
+
+  /** Videos waiting in the default library's Inbox (null when it can't be told: signed out, offline, no library). */
+  async inboxCount(): Promise<number | null> {
+    try {
+      const config = await loadConfig(this.kv);
+      if (!config?.defaultLibraryId) return null;
+      const sb = await this.sb();
+      const { data: s } = await withTimeout(sb.auth.getSession(), TIMEOUTS.session);
+      if (!s.session) return null;
+      const { count, error } = await withTimeout(sb.from('videos').select('id', { count: 'exact', head: true })
+        .eq('library_id', config.defaultLibraryId).eq('in_inbox', true).is('archived_at', null), TIMEOUTS.recent);
+      return error ? null : count ?? 0;
+    } catch { return null; }
+  }
+
+  /** Is the creator behind this profile link tracked in the default library? Null when it isn't a profile link or can't be told. */
+  async accountStatus(url: string): Promise<AccountStatus | null> {
+    const a = parseAccountLink(url);
+    const config = await loadConfig(this.kv);
+    if (!a || !config?.defaultLibraryId) return null;
+    try {
+      const sb = await this.sb();
+      const { data, error } = await withTimeout(sb.from('accounts').select('id, tracked, display_name, last_error').eq('library_id', config.defaultLibraryId)
+        .eq('platform', a.platform).eq('handle', a.handle).limit(1), TIMEOUTS.lookup);
+      if (error) return null;
+      const row = (data as any[] | null)?.[0];
+      return { platform: a.platform, handle: a.handle, accountId: row?.id ?? null, tracked: !!row?.tracked, lastError: row?.last_error ?? null };
+    } catch { return null; }
+  }
+
+  /**
+   * Tracks the creator behind a profile link in the default library (Competitors). YouTube channels and Instagram
+   * Business or Creator accounts are then checked through their official APIs (the server's daily run, and once now);
+   * TikTok profiles update when someone in the library opens them with the extension. No page is scraped for this.
+   */
+  async trackAccount(url: string, library_id?: string): Promise<TrackOutcome> {
+    const a = parseAccountLink(url);
+    if (!a) return { ok: false, error: 'This page is not a YouTube channel, TikTok profile or Instagram profile' };
+    const target = await this.saveTarget(library_id);
+    if ('error' in target) return { ok: false, error: target.error };
+    try {
+      const sb = await this.sb();
+      const { data, error } = await withTimeout(sb.from('accounts').upsert({
+        library_id: target.library_id, platform: a.platform, handle: a.handle, url: a.url,
+        platform_account_id: a.platform_account_id ?? null, tracked: true, updated_at: new Date().toISOString(),
+      }, { onConflict: 'library_id,platform,handle' }).select('id').single(), TIMEOUTS.save, SLOW);
+      if (error || !data) return { ok: false, error: error?.message ?? 'Could not track this creator' };
+      const accountId = (data as { id: string }).id;
+      let note: string | undefined;
+      if (a.platform !== 'tiktok') {
+        // Finds the channel behind an @name, or checks an Instagram account can be tracked; the daily run retries anyway
+        const r = await withTimeout(sb.functions.invoke('enrich-video', { body: { accountId } }), TIMEOUTS.save, SLOW).catch(() => null);
+        const d = r?.data as { ok?: boolean; note?: string } | undefined;
+        if (d && d.ok === false && d.note) note = String(d.note).slice(0, 160);
+      } else note = 'Its posts update each time someone in the library opens this profile with the extension.';
+      return { ok: true, accountId, platform: a.platform, handle: a.handle, libraryName: target.lib?.name ?? 'your library', note };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  async getPrefs(): Promise<Prefs> {
+    try {
+      const p = JSON.parse((await this.kv.get(PREFS_KEY)) ?? '{}') as Partial<Prefs>;
+      return { badge: isBadgeMode(p.badge) ? p.badge : 'both', quickPanel: p.quickPanel !== false, trackButton: p.trackButton !== false };
+    } catch { return { badge: 'both', quickPanel: true, trackButton: true }; }
+  }
+
+  async setPrefs(p: Partial<Prefs>): Promise<Prefs> {
+    const cur = await this.getPrefs();
+    const next: Prefs = { badge: isBadgeMode(p.badge) ? p.badge as BadgeMode : cur.badge, quickPanel: p.quickPanel ?? cur.quickPanel, trackButton: p.trackButton ?? cur.trackButton };
+    await this.kv.set(PREFS_KEY, JSON.stringify(next));
+    return next;
+  }
+
   async handle(msg: Msg): Promise<unknown> {
     switch (msg.type) {
       case 'state': return this.state();
@@ -510,7 +666,7 @@ export class Service {
       case 'libraries': return this.libraries();
       case 'create-library': return this.createLibrary(msg.name);
       case 'set-default-library': return this.setDefaultLibrary(msg.library_id);
-      case 'library-extras': return this.libraryExtras(msg.library_id);
+      case 'library-extras': return this.libraryExtras(msg.library_id, msg.fresh);
       case 'save': return this.save(msg.request);
       case 'save-url': return this.saveUrl(msg.url, msg.library_id);
       case 'save-urls': return this.saveUrls(msg.text, msg.library_id);
@@ -526,6 +682,13 @@ export class Service {
       case 'set-web-app': return this.setWebApp(msg.url);
       case 'video-for-ai': return this.videoForAi(msg.video_id);
       case 'save-breakdown': return this.saveBreakdown(msg.video_id, msg.library_id, msg.breakdown, msg.provider);
+      case 'patch-video': return this.patchVideo(msg.patch);
+      case 'search': return this.search(msg.q, msg.library_id);
+      case 'inbox-count': return this.inboxCount();
+      case 'account-status': return this.accountStatus(msg.url);
+      case 'track-account': return this.trackAccount(msg.url, msg.library_id);
+      case 'get-prefs': return this.getPrefs();
+      case 'set-prefs': return this.setPrefs(msg.prefs);
       default: throw new Error('Unknown message');
     }
   }

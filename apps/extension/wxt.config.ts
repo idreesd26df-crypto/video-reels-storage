@@ -26,11 +26,12 @@ export default defineConfig({
     ],
     // Only asked for when you turn on Ollama in Settings
     optional_host_permissions: ['http://localhost/*', 'http://127.0.0.1/*'],
+    // Chrome allows four suggested shortcuts; each can be changed at chrome://extensions/shortcuts
     commands: {
-      'quick-save': {
-        suggested_key: { default: 'Alt+Shift+S' },
-        description: 'Save the video on this page',
-      },
+      _execute_action: { suggested_key: { default: 'Alt+Shift+V' }, description: 'Open Video Library' },
+      'quick-save': { suggested_key: { default: 'Alt+Shift+S' }, description: 'Save the video on this page' },
+      'open-library': { suggested_key: { default: 'Alt+Shift+L' }, description: 'Open your library' },
+      'track-account': { suggested_key: { default: 'Alt+Shift+T' }, description: 'Track the creator whose profile is open' },
     },
   }),
 });

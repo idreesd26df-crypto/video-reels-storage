@@ -1,5 +1,7 @@
 import { readPage, pickReader, youtubeCaptionTrack, json3Url, parseJson3, readTikTokProfile, tiktokProfileHandle, orFallback } from '@vl/core';
-import type { KnownVideo, SaveOutcome } from '../lib/messages';
+import type { AccountStatus, Folder, KnownVideo, Prefs, SaveOutcome, Tag, TrackOutcome } from '../lib/messages';
+import { openQuickPanel, PANEL_CSS } from '../lib/page-panel';
+import { profilePage, trackLabel } from '../lib/profile-page';
 import { knownLabel, outcomeText } from '../lib/menus';
 import { askExtension, claimPage, contextAlive, HOST_ID, NO_ANSWER, OWNER_ATTR, ownsPage, removeStaleButtons, saveOutcomeFrom, UPDATED } from '../lib/runtime';
 
@@ -8,6 +10,7 @@ const CHECK = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" strok
 const CLOCK = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
 /** Longest the button waits for the extension's answer (the background has its own limits; this is the last guard). */
 const ANSWER_MS = 30000;
+const RADAR = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M19.07 4.93A10 10 0 1 1 12 2"/><path d="M16.24 7.76A6 6 0 1 1 12 6"/><circle cx="12" cy="12" r="2"/><path d="m13.4 10.6 6-6"/></svg>';
 const ALERT = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>';
 
 export default defineContentScript({
@@ -55,10 +58,22 @@ export default defineContentScript({
         kbd { font: 500 11px/1 ui-monospace, monospace; padding: 3px 5px; border-radius: 5px; background: rgba(255,255,255,.18); }
         .spin { width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.9); border-right-color: transparent; border-radius: 50%; animation: s .7s linear infinite; }
         @keyframes s { to { transform: rotate(360deg); } }
+        button[data-mode="track"] { background: linear-gradient(135deg, #0f766e, #0d9488); box-shadow: 0 6px 20px rgba(13,148,136,.35); }
+        button[data-mode="track"][data-state="known"] { background: #fff; color: #0f766e; box-shadow: 0 6px 20px rgba(0,0,0,.18), inset 0 0 0 1.5px #0d9488; }
         @media (prefers-reduced-motion: reduce) { button { transition: none; } .spin { animation: none; } }
+        ${PANEL_CSS}
       </style>
-      <button type="button" aria-label="Save this video to your library" title="Save to your library (Alt+Shift+S)"></button>`;
+      <button type="button" aria-label="Save this video to your library" title="Save to your library (Alt+Shift+S)"></button>
+      <button type="button" class="tagbtn" hidden aria-label="Add tags, a note or a folder to this video">＋ Tag &amp; note</button>`;
     const btn = root.querySelector('button')!;
+    const tagBtn = root.querySelector<HTMLButtonElement>('.tagbtn')!;
+    /** save: on a video page. track: on a creator's profile page. */
+    let mode: 'save' | 'track' = 'save';
+    /** The video on this page once it's in the library (saved now or before), for the tag panel. */
+    let inLibrary: { video_id: string; library_id: string } | null = null;
+    /** The creator profile on this page and whether it's tracked. */
+    let profile: { url: string; status: AccountStatus | null } | null = null;
+    let prefs: Prefs = { badge: 'both', quickPanel: true, trackButton: true };
     /** Set once the extension was reloaded or updated: the button then only offers to reload the page. */
     let orphaned = false;
     /** The video on this page if it's already in the library (looked up on each new video). */
@@ -71,9 +86,19 @@ export default defineContentScript({
     };
     const idle = () => {
       if (orphaned) return;
+      if (mode === 'track') return idleTrack();
       if (known) { btn.dataset.state = 'known'; setLabel(CHECK, knownLabel(known), `${knownLabel(known)} in ${known.libraryName} · click to open it`); return; }
       delete btn.dataset.state; btn.innerHTML = `${ICON}<span class="label">Save</span><kbd>Alt⇧S</kbd>`; btn.title = 'Save to your library (Alt+Shift+S)';
     };
+    function idleTrack() {
+      btn.dataset.mode = 'track';
+      const p = profilePage(location.href);
+      if (profile?.status?.tracked) { btn.dataset.state = 'known'; setLabel(CHECK, 'Tracked in Competitors', 'Tracked in Competitors · click to open the Competitors page'); return; }
+      delete btn.dataset.state;
+      setLabel(RADAR, p ? trackLabel(p) : 'Track this creator', 'Track this creator for outlier alerts (Alt+Shift+T)');
+    }
+    /** The "+ Tag & note" button shows once the video is in the library (and only if not turned off in Settings). */
+    const syncTagBtn = () => { tagBtn.hidden = !(mode === 'save' && inLibrary && prefs.quickPanel && !orphaned && btn.dataset.state !== 'busy' && btn.dataset.state !== 'err'); };
     idle();
     let resetTimer: number | undefined;
     let guardTimer: number | undefined;
@@ -82,6 +107,7 @@ export default defineContentScript({
       if (orphaned) return;
       orphaned = true;
       clearTimeout(resetTimer); clearTimeout(guardTimer);
+      tagBtn.hidden = true; root.querySelector('.panel')?.remove(); delete btn.dataset.mode;
       btn.dataset.state = 'updated'; setLabel(ALERT, UPDATED, 'The extension was updated. Reload this page to use it here.');
       // The extension's timers are gone with it; a plain one keeps the reload button on video pages only, until a newer copy takes over
       const watch = window.setInterval(() => {
@@ -95,6 +121,7 @@ export default defineContentScript({
     const busy = () => {
       clearTimeout(resetTimer); clearTimeout(guardTimer);
       btn.dataset.state = 'busy'; btn.innerHTML = '<span class="spin" aria-hidden="true"></span><span class="label">Saving…</span>';
+      tagBtn.hidden = true;
       guardTimer = window.setTimeout(() => { if (btn.dataset.state === 'busy') show({ ok: false, error: NO_ANSWER }); }, ANSWER_MS + 2000);
     };
     function show(outcome: SaveOutcome) {
@@ -103,6 +130,7 @@ export default defineContentScript({
       if (outcome.ok && outcome.status === 'saved') {
         btn.dataset.state = 'ok'; setLabel(CHECK, outcomeText(outcome, 60));
         known = { videoId: outcome.videoId, libraryId: outcome.libraryId, libraryName: outcome.libraryName, savedBy: null, savedAt: new Date().toISOString(), mine: true };
+        if (outcome.canEdit) inLibrary = { video_id: outcome.videoId, library_id: outcome.libraryId };
         resetTimer = window.setTimeout(idle, 3500);
       } else if (outcome.ok) {
         // Queued: kept in the extension and retried every minute
@@ -114,21 +142,72 @@ export default defineContentScript({
         setLabel(ALERT, `Couldn't save: ${reason} · click to retry`, outcome.error);
         resetTimer = window.setTimeout(idle, 12000);
       }
+      syncTagBtn();
     }
+
+    /** What the page button shows after tracking a creator (from a click or the keyboard shortcut). */
+    function showTrack(r: TrackOutcome) {
+      if (orphaned) return;
+      clearTimeout(resetTimer); clearTimeout(guardTimer);
+      if (r.ok) {
+        profile = { url: location.href, status: { platform: r.platform, handle: r.handle, accountId: r.accountId, tracked: true, lastError: null } };
+        btn.dataset.state = 'ok'; setLabel(CHECK, `Tracking in ${r.libraryName}`, r.note ?? `Tracking in ${r.libraryName}`);
+        resetTimer = window.setTimeout(idle, 4000);
+      } else {
+        btn.dataset.state = 'err';
+        setLabel(ALERT, `Couldn't track: ${r.error.length > 48 ? `${r.error.slice(0, 47)}…` : r.error}`, r.error);
+        resetTimer = window.setTimeout(idle, 10000);
+      }
+    }
+
+    /** Asks whether the creator on this profile page is already tracked (quietly). */
+    async function checkProfile() {
+      const url = location.href;
+      profile = { url, status: null };
+      idle();
+      const r = await ask<{ ok: boolean; data?: AccountStatus | null }>({ type: 'account-status', url }, 5000);
+      if (profile?.url !== url || orphaned || mode !== 'track') return;
+      profile.status = r.kind === 'answer' && r.value?.ok ? r.value.data ?? null : null;
+      if (!btn.dataset.state || btn.dataset.state === 'known') idle();
+    }
+
+    tagBtn.addEventListener('click', () => {
+      if (!inLibrary || orphaned || !ctx.isValid) return;
+      const video = inLibrary;
+      openQuickPanel(root, video, {
+        extras: async () => {
+          const r = await ask<{ ok: boolean; data?: { folders: Folder[]; tags: Tag[] } }>({ type: 'library-extras', library_id: video.library_id }, 6000);
+          return r.kind === 'answer' && r.value?.ok && r.value.data ? r.value.data : null;
+        },
+        send: async (patch) => {
+          const r = await ask<{ ok: boolean; error?: string }>({ type: 'patch-video', patch }, 15000);
+          if (r.kind === 'orphaned') { markOrphaned(); return 'the extension was updated; reload the page'; }
+          if (r.kind === 'timeout') return 'the library took too long to answer';
+          if (r.kind === 'error') return r.error;
+          return r.value?.ok ? null : r.value?.error ?? 'no answer from the extension';
+        },
+        open: () => { void ask({ type: 'open-video', video_id: video.video_id, url: location.href }, 5000); },
+        done: (summary) => { clearTimeout(resetTimer); btn.dataset.state = 'ok'; setLabel(CHECK, summary); resetTimer = window.setTimeout(idle, 3000); },
+      });
+    });
 
     /** Asks the extension whether this video is already saved (quietly; nothing shows if it can't tell). */
     async function checkKnown() {
       const read = readPage(document, new URL(location.href));
       const key = read ? `${read.platform}:${read.platform_id}` : '';
       if (key === knownFor) return;
-      knownFor = key; known = null;
+      knownFor = key; known = null; inLibrary = null;
+      root.querySelector('.panel')?.remove();
       if (btn.dataset.state !== 'busy') idle();
+      syncTagBtn();
       if (!read) return;
       const r = await ask<{ ok: boolean; data?: KnownVideo | null }>({ type: 'lookup', platform: read.platform, platform_id: read.platform_id }, 5000);
       if (knownFor !== key || orphaned) return; // moved on to another video meanwhile
       if (r.kind === 'orphaned') { void ctx.isInvalid; return; } // reading isInvalid lets the context notice it was cut off
       known = r.kind === 'answer' && r.value?.ok && r.value.data ? r.value.data : null;
+      if (known && !inLibrary) inLibrary = { video_id: known.videoId, library_id: known.libraryId };
       if (!btn.dataset.state || btn.dataset.state === 'known') idle();
+      syncTagBtn();
     }
 
     // YouTube captions, read once per video, for AI breakdowns
@@ -155,6 +234,14 @@ export default defineContentScript({
       if (orphaned) { location.reload(); return; }
       if (btn.dataset.state === 'busy') return;
       if (!ctx.isValid) return; // cut off: onInvalidated shows "Extension updated"
+      if (mode === 'track') {
+        if (btn.dataset.state === 'known') { void ask({ type: 'open-web', path: '#/accounts' }, 5000); return; }
+        busy(); setLabel('<span class="spin" aria-hidden="true"></span>', 'Tracking…');
+        const r = await ask<{ ok: boolean; data?: TrackOutcome; error?: string }>({ type: 'track-account', url: location.href }, ANSWER_MS);
+        if (r.kind === 'orphaned') return markOrphaned();
+        showTrack(r.kind === 'answer' && r.value?.ok && r.value.data ? r.value.data : { ok: false, error: r.kind === 'timeout' ? NO_ANSWER : r.kind === 'error' ? r.error : r.value?.error ?? 'No answer from the extension' });
+        return;
+      }
       if (btn.dataset.state === 'known' && known) {
         void ask({ type: 'open-video', video_id: known.videoId, url: location.href }, 5000).then((r) => { if (r.kind === 'orphaned') markOrphaned(); });
         return;
@@ -181,6 +268,7 @@ export default defineContentScript({
       // Answered, so the background knows the page showed it (else it shows a notification)
       if (msg?.type === 'show-busy') { busy(); reply({ ok: !orphaned && host.isConnected }); return; }
       if (msg?.type === 'show-result') { show(msg.outcome as SaveOutcome); reply({ ok: !orphaned && host.isConnected }); return; }
+      if (msg?.type === 'show-track-result') { const ok = !orphaned && host.isConnected && mode === 'track'; if (ok) showTrack(msg.outcome as TrackOutcome); reply({ ok }); return; }
     };
     chrome.runtime.onMessage.addListener(onMessage);
 
@@ -203,11 +291,23 @@ export default defineContentScript({
       if (location.href === last) return;
       last = location.href;
       const onVideo = pickReader(new URL(location.href)) !== null;
-      if (onVideo && !host.isConnected) document.documentElement.appendChild(host);
-      if (!onVideo && host.isConnected) host.remove();
+      const onProfile = !onVideo && prefs.trackButton && profilePage(location.href) !== null;
+      const was = mode;
+      mode = onProfile ? 'track' : 'save';
+      if (mode === 'save') delete btn.dataset.mode;
+      if (was !== mode) { clearTimeout(resetTimer); delete btn.dataset.state; }
+      root.querySelector('.panel')?.remove();
+      if ((onVideo || onProfile) && !host.isConnected) document.documentElement.appendChild(host);
+      if (!onVideo && !onProfile && host.isConnected) host.remove();
       if (onVideo) void checkKnown();
+      else { inLibrary = null; knownFor = ''; syncTagBtn(); }
+      if (onProfile) void checkProfile();
       maybeSnapshot();
     };
+    // Settings for the page button (tag panel, Track button); the defaults hold until they arrive
+    void ask<{ ok: boolean; data?: Prefs | null }>({ type: 'get-prefs' }, 4000).then((r) => {
+      if (r.kind === 'answer' && r.value?.ok && r.value.data) { prefs = { ...prefs, ...r.value.data }; last = ''; sync(); }
+    });
     sync();
     ctx.addEventListener(document, 'yt-navigate-finish', sync);
     // ctx.setInterval checks every second that the extension is still there; once it isn't, onInvalidated runs
