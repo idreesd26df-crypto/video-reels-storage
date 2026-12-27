@@ -1,6 +1,6 @@
 // Video Library service worker: opens the app with no connection, and shows push alerts.
 // It caches the app's own files only. Library data always comes live from Supabase.
-const CACHE = 'vl-app-v5';
+const CACHE = 'vl-app-v6';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './index.html', './manifest.webmanifest', './icons/icon-192.png'])).then(() => self.skipWaiting()));
@@ -16,7 +16,9 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin) return; // Supabase, embeds and thumbnails go straight to the network
   if (req.mode === 'navigate') {
     // Pages: try the network, fall back to the saved app shell (also when a Share opens the app offline)
-    e.respondWith(fetch(req).then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('./index.html', copy)); return res; })
+    // Only the app itself is kept as the shell: the /download page (or any other page) must never replace it
+    const shell = /\/(index\.html)?$/.test(url.pathname);
+    e.respondWith(fetch(req).then((res) => { if (shell && res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('./index.html', copy)); } return res; })
       .catch(() => caches.match('./index.html')));
     return;
   }

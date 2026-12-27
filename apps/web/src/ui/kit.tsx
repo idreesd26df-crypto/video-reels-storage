@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AlertCircle, CheckCircle2, Info, X, Bookmark } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Info, X, Bookmark, WifiOff } from 'lucide-react';
 import type { Platform } from '@vl/core';
 import { initials } from '../lib/model';
 
@@ -44,38 +44,69 @@ export function Field({ label, hint, children, htmlFor }: { label: string; hint?
   );
 }
 
-/* Toasts */
-type Toast = { id: number; text: string; kind: 'info' | 'error' };
-const ToastCtx = createContext<(text: string, kind?: Toast['kind']) => void>(() => {});
+/* Toasts (an optional action button, e.g. Undo, keeps the toast up a little longer) */
+export interface ToastAction { label: string; run: () => void }
+type Toast = { id: number; text: string; kind: 'info' | 'error'; action?: ToastAction };
+type PushToast = (text: string, kind?: Toast['kind'], action?: ToastAction) => void;
+const ToastCtx = createContext<PushToast>(() => {});
 export const useToast = () => useContext(ToastCtx);
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [list, setList] = useState<Toast[]>([]);
   const n = useRef(0);
-  const push = useCallback((text: string, kind: Toast['kind'] = 'info') => {
+  const drop = useCallback((id: number) => setList((l) => l.filter((t) => t.id !== id)), []);
+  const push = useCallback<PushToast>((text, kind = 'info', action) => {
     const id = ++n.current;
-    setList((l) => [...l, { id, text, kind }]);
-    setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), 4000);
-  }, []);
+    // At most three at once, newest last
+    setList((l) => [...l.slice(-2), { id, text, kind, action }]);
+    setTimeout(() => drop(id), action ? 7000 : kind === 'error' ? 6000 : 4000);
+  }, [drop]);
   return (
     <ToastCtx.Provider value={push}>
       {children}
       <div className="toasts" aria-live="polite">
-        {list.map((t) => <div key={t.id} className={`toast ${t.kind === 'error' ? 'toast-error' : ''}`}>{t.text}</div>)}
+        {list.map((t) => (
+          <div key={t.id} className={`toast ${t.kind === 'error' ? 'toast-error' : ''}`} role={t.kind === 'error' ? 'alert' : 'status'}>
+            <span className="grow">{t.text}</span>
+            {t.action && <button className="toast-action" onClick={() => { t.action!.run(); drop(t.id); }}>{t.action.label}</button>}
+            <button className="toast-x" onClick={() => drop(t.id)} aria-label="Dismiss"><X /></button>
+          </div>
+        ))}
       </div>
     </ToastCtx.Provider>
   );
 }
 
+/** A thin bar while the device is offline: saves still queue, live updates pause. */
+export function OfflineBanner() {
+  const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false));
+  useEffect(() => {
+    const on = () => setOnline(true), off = () => setOnline(false);
+    window.addEventListener('online', on); window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+  }, []);
+  if (online) return null;
+  return <div className="offline-bar" role="status"><WifiOff aria-hidden /> You're offline. Saves wait and send when you're back; lists may be out of date.</div>;
+}
+
+/** Grey placeholder rows while a list loads (instead of a spinner). */
+export function SkeletonRows({ rows = 4, height = 44 }: { rows?: number; height?: number }) {
+  return <div className="stack-sm" aria-busy="true" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <div key={i} className="skeleton" style={{ height }} />)}</div>;
+}
+
 /* Side panel */
 export function Drawer({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  // Runs once per opening: a parent re-render (live updates) must not pull focus out of a field being typed in
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     ref.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    // Escape closes the top-most layer only: a dialog opened from this panel closes first
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !ref.current?.querySelector('.modal')) close.current(); };
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('keydown', onKey); prev?.focus?.(); };
-  }, [onClose]);
+  }, []);
   return (
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <aside className={`drawer ${wide ? 'drawer-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
@@ -90,14 +121,20 @@ export function Drawer({ title, onClose, children, wide }: { title: string; onCl
 }
 
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const prev = document.activeElement as HTMLElement | null;
+    // Focus moves into the dialog (unless a field inside already took it) and back when it closes
+    if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close.current(); };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    return () => { document.removeEventListener('keydown', onKey); prev?.focus?.(); };
+  }, []);
   return (
     <div className="overlay overlay-center" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal card" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="modal card" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
         <header className="row-between"><h2>{title}</h2><button className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><X /></button></header>
         {children}
       </div>
