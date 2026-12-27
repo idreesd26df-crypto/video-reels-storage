@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">Video Library Saver</string>
+  <string name="share_label">Video Library</string>
+  <string name="paste_label">Save copied link</string>
+  <string name="tile_label">Save link</string>
+</resources>

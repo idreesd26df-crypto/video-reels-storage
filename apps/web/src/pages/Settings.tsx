@@ -7,12 +7,13 @@ import { applyTheme, getTheme, type Theme } from '../lib/theme';
 import { useSession } from '../lib/session';
 import { go } from '../lib/router';
 import { Field, useToast } from '../ui/kit';
+import { PhoneSettings } from './PhoneSettings';
 
 export function SettingsPage({ creating }: { creating?: boolean }) {
   return (
     <div className="page page-narrow">
       <header className="page-head"><div><h1>{creating ? 'New library' : 'Settings'}</h1>{!creating && <p className="muted">Your profile, alerts, AI and how the app looks.</p>}</div></header>
-      {creating ? <NewLibrary /> : (<><Profile /><LibrarySettings /><Ai /><Look /><Connection /></>)}
+      {creating ? <NewLibrary /> : (<><Profile /><LibrarySettings /><PhoneSettings /><Ai /><Look /><Connection /></>)}
     </div>
   );
 }
@@ -60,7 +61,7 @@ function Profile() {
     <form className="card stack" onSubmit={save}>
       <h2 className="row"><User aria-hidden /> Profile</h2>
       <Field label="Display name" hint={`Signed in as ${email}. Members see this name.`}><input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required /></Field>
-      <Field label="Telegram chat id" hint={chatBad ? 'A chat id is only digits, like 123456789.' : 'Optional. Outlier alerts are sent here once a day if the bot is set up (see the README).'}>
+      <Field label="Telegram chat id" hint={chatBad ? 'A chat id is only digits, like 123456789.' : 'Optional. Linking with the bot below fills this in. Outlier alerts are sent here once a day.'}>
         <input className="input" value={chat ?? ''} onChange={(e) => setChat(e.target.value)} inputMode="numeric" placeholder="123456789" disabled={chat === null} />
       </Field>
       <div className="row-end"><button className="btn btn-primary" disabled={!name.trim() || chatBad}>Save profile</button></div>

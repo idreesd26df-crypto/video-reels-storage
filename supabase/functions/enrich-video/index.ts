@@ -1,6 +1,8 @@
 // Fills a saved video's details from official sources after a save.
 // Runs with the caller's own login, so row-level security decides what they may change.
-import { channelLookup, igDiscoveryUrl, igErrorMessage, parseChannel, parseIgDiscovery, parseTikTokOembed, parseYouTubeVideo } from '../_shared/enrich.ts';
+import { channelLookup, igDiscoveryUrl, igErrorMessage, parseChannel, parseIgDiscovery } from '../_shared/enrich.ts';
+import { enrichVideo } from '../_shared/enrich-run.ts';
+import { notifyFriends } from '../_shared/push-run.ts';
 import { Rest } from '../_shared/rest.ts';
 
 const cors = {
@@ -32,60 +34,16 @@ Deno.serve(async (req) => {
   catch (e) { return json({ error: (e as Error).message }, 500); }
   if (!video) return json({ error: 'not found' }, 404);
 
-  const filled: string[] = [];
-  try {
-    if (video.platform === 'youtube') {
-      const key = Deno.env.get('YOUTUBE_API_KEY');
-      if (!key) return json({ filled, note: 'YOUTUBE_API_KEY is not set' });
-      const api = new URL(`${Deno.env.get('YOUTUBE_API_BASE') ?? 'https://www.googleapis.com/youtube/v3'}/videos`);
-      api.searchParams.set('part', 'snippet,statistics,contentDetails');
-      api.searchParams.set('id', video.platform_id);
-      api.searchParams.set('key', key);
-      const res = await fetch(api, { signal: AbortSignal.timeout(8000) });
-      if (!res.ok) return json({ filled, note: `YouTube API answered ${res.status}` });
-      const yt = parseYouTubeVideo(await res.json());
-      if (!yt) return json({ filled, note: 'video not found on YouTube' });
-
-      let accountId: string | null = video.account_id;
-      if (yt.channel_id) {
-        const [acc] = await db.upsert('accounts', {
-          library_id: video.library_id, platform: 'youtube', handle: yt.channel_id,
-          platform_account_id: yt.channel_id, display_name: yt.channel_title ?? null,
-          url: `https://www.youtube.com/channel/${yt.channel_id}`, updated_at: new Date().toISOString(),
-        }, 'library_id,platform,handle');
-        if (acc) { accountId = acc.id; filled.push('account'); }
-      }
-      await db.update('videos', `id=eq.${video.id}`, {
-        title: yt.title ?? video.title,
-        caption: video.caption ?? yt.caption ?? null,
-        published_at: yt.published_at ?? video.published_at,
-        thumbnail_url: yt.thumbnail_url ?? video.thumbnail_url,
-        account_id: accountId,
-        updated_at: new Date().toISOString(),
-      });
-      filled.push('title', 'published_at', 'thumbnail_url');
-      if (Object.keys(yt.stats).length) {
-        await db.insert('video_stats', { library_id: video.library_id, video_id: video.id, ...yt.stats, source: 'api' });
-        filled.push('stats');
-      }
-    } else if (video.platform === 'tiktok') {
-      const api = new URL('https://www.tiktok.com/oembed');
-      api.searchParams.set('url', video.url);
-      const res = await fetch(api, { signal: AbortSignal.timeout(8000) });
-      if (!res.ok) return json({ filled, note: `TikTok oEmbed answered ${res.status}` });
-      const o = parseTikTokOembed(await res.json());
-      const patch: Record<string, string> = {};
-      if (!video.title && o.title) patch.title = o.title;
-      if (!video.thumbnail_url && o.thumbnail_url) patch.thumbnail_url = o.thumbnail_url;
-      if (Object.keys(patch).length) {
-        await db.update('videos', `id=eq.${video.id}`, { ...patch, updated_at: new Date().toISOString() });
-        filled.push(...Object.keys(patch));
-      }
-    }
-    return json({ filled });
-  } catch (e) {
-    return json({ filled, note: `lookup failed: ${(e as Error).message}` });
+  const result = await enrichVideo(db, video);
+  // Friends who asked for it get a push about a new save (once per video)
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (serviceKey && video.source === 'saved') {
+    const service = new Rest(Deno.env.get('SUPABASE_URL')!, serviceKey, `Bearer ${serviceKey}`);
+    const work = notifyFriends(service, video.id).catch(() => 0);
+    // @ts-ignore EdgeRuntime exists in Supabase's runtime
+    if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(work); else await work;
   }
+  return json(result);
 });
 
 /** Right after someone adds a competitor: find the YouTube channel behind an @name, or check an Instagram account can be tracked. */

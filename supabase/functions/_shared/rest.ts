@@ -4,7 +4,7 @@
 export class Rest {
   constructor(private base: string, private apikey: string, private auth: string) {}
 
-  private async call(method: string, path: string, body?: unknown, prefer?: string) {
+  async call(method: string, path: string, body?: unknown, prefer?: string) {
     const res = await fetch(`${this.base}/rest/v1/${path}`, {
       method,
       headers: {
@@ -17,7 +17,7 @@ export class Rest {
     });
     const text = await res.text();
     const data = text ? JSON.parse(text) : null;
-    if (!res.ok) throw new Error(data?.message ?? `HTTP ${res.status}`);
+    if (!res.ok) { const e = new Error(data?.message ?? `HTTP ${res.status}`) as Error & { code?: string }; e.code = data?.code; throw e; }
     return data;
   }
 

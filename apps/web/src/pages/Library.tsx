@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Search, Flame, FolderPlus, Puzzle } from 'lucide-react';
+import { Search, Flame, FolderPlus, Puzzle, GraduationCap } from 'lucide-react';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { accountLabel, applyFilters, bestStats, emptyFilters, formatCount, outlier, tagKey, VIDEO_SELECT, type Filters, type VideoRow } from '../lib/model';
@@ -74,6 +74,8 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
         {canEdit(lib) && <button className="btn btn-ghost btn-sm" onClick={newFolder}><FolderPlus /> New folder</button>}
         <span className="grow" />
         <label className="check small"><input type="checkbox" checked={filters.includeTracked} onChange={(e) => set('includeTracked', e.target.checked)} /> Show tracked posts</label>
+        <label className="check small"><input type="checkbox" checked={!!filters.showArchived} onChange={(e) => set('showArchived', e.target.checked)} /> Show archived</label>
+        <button className="btn btn-ghost btn-sm" onClick={() => go(filters.folder ? `study/${filters.folder}` : 'study')}><GraduationCap /> Study mode</button>
       </div>
 
       {videos.error && <Notice>{videos.error}</Notice>}

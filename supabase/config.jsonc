@@ -511,5 +511,12 @@
       // and column/key alignment. Set to "null" to emit raw, unformatted SQL.
       // "format_options": "{\"keywordCase\":\"upper\",\"indent\":2,\"maxWidth\":180,\"commaStyle\":\"trailing\"}",
     }
+  },
+
+  // Phone saves (save key) and Telegram arrive without a Supabase login; each function checks its own key or secret
+  "functions": {
+    "quick-save": { "verify_jwt": false },
+    "telegram-webhook": { "verify_jwt": false },
+    "track-accounts": { "verify_jwt": false }
   }
 }

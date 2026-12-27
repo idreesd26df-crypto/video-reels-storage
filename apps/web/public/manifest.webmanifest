@@ -1,0 +1,25 @@
+{
+  "name": "Video Library",
+  "short_name": "Video Library",
+  "description": "Save and share competitor videos, hooks and formats with your team.",
+  "id": "./",
+  "start_url": "./#/inbox",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0e0e12",
+  "theme_color": "#5b4cf0",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "params": { "title": "share_title", "text": "share_text", "url": "share_url" }
+  },
+  "shortcuts": [
+    { "name": "Paste a copied link", "short_name": "Paste link", "url": "./#/save/paste", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Inbox", "url": "./#/inbox", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

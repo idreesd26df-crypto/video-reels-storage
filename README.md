@@ -1,10 +1,18 @@
-# Video Library v0.3
+# Video Library v0.4
 
 Save competitor videos from YouTube, Shorts, TikTok and Instagram Reels into libraries you share with friends,
 then study them, track the creators and plan your own versions. Free to run: Supabase free tier, a free static
 host, and free AI (Chrome's built-in AI, a free Gemini key, or Ollama on your computer).
 
-What's new in v0.3:
+What's new in v0.4 (phones):
+- **Phone app**: the web app installs on Android, iPhone and computers. A bottom tab bar on phones: Inbox, Library, Save, Alerts, More.
+- **Save from the Share menu**: on Android the installed app shows up in every app's Share menu; on iPhone a Shortcut you make once does the same.
+- **Save without the Share menu**: copy a link and tap **Paste copied link**; on iPhone double-tap the back of the phone (Back Tap) or press the Action button; on Android tap a Quick Settings tile (optional Android app); send it to the **Telegram bot**; save to an unlisted **YouTube playlist** (imported daily); or **import** your TikTok favourites and Instagram saved posts from their data downloads.
+- **Inbox**: every phone save lands here. Swipe right to file it in a folder, left to archive, up to add it to the pipeline, or tag several at once. Saving a video that's already there says who saved it.
+- **AI tag suggestions** from one free Gemini key on the server, so friends need no key of their own.
+- **Push alerts** for outliers (and, if you want, friends' saves) with a count on the app icon; **voice notes** on videos; **offline saving**; a **friend activity** feed; **study mode** (full-screen vertical scroll through a folder with hooks and notes on top).
+
+What's in v0.3:
 - **YouTube @name links**: track a channel by pasting `youtube.com/@name` (or an old `/user/` link). It finds the channel and merges it with the same channel if you already saved its videos.
 - **Instagram profile tracking**: Business and Creator accounts are checked once a day through Instagram's official free API (Business Discovery): followers, recent Reels and their views, with the same outlier alerts.
 - **Google sign-in** in the web app and the extension, next to email and password.
@@ -26,19 +34,19 @@ What's in v0.2:
 ### 1. Make the database (Supabase)
 1. Create a free project at supabase.com.
 2. Open **SQL Editor**. Paste and **Run** each file in `supabase/migrations/`, one at a time, in this order:
-   `20261224000001_core.sql`, `20261225000002_phases_2_to_5.sql`, `20261225000003_realtime_more.sql`, then `20261225000004_v03.sql`.
-   (Coming from v0.2: run only `20261225000004_v03.sql`. From v0.1: run the last three.)
+   `20261224000001_core.sql`, `20261225000002_phases_2_to_5.sql`, `20261225000003_realtime_more.sql`, `20261225000004_v03.sql`, then `20261227000005_v04_mobile.sql`.
+   (Coming from v0.3: run only `20261227000005_v04_mobile.sql`. From v0.2: run the last two. From v0.1: run the last four.)
 3. **Authentication > Sign In / Providers**: Email is on. To let friends in without a confirmation email, turn off **Confirm email**.
 4. **Project Settings > API**: copy the **Project URL** and the **anon public** key. These are safe to give your friends; the database rules protect the data.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.3.0.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.4.0.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and connect and sign in again. Your library is safe in Supabase.)
 3. Click the icon, paste the Project URL and anon key (and your web app address once you have it), and create your account.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.3.0.zip` to a static host, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.4.0.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it, paste the same two values, sign in.
 Then put its address in the extension's **Settings** tab so "Open in library" links work.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself.
@@ -57,8 +65,11 @@ Invite friends from the web app's **Members** page: create a link and send it to
    npx supabase link --project-ref YOUR-PROJECT-REF
    npx supabase secrets set YOUTUBE_API_KEY=YOUR-KEY CRON_SECRET=ANY-LONG-RANDOM-TEXT
    npx supabase functions deploy enrich-video
-   npx supabase functions deploy track-accounts
+   npx supabase functions deploy track-accounts --no-verify-jwt
+   npx supabase functions deploy quick-save --no-verify-jwt
+   npx supabase functions deploy suggest-tags
    ```
+   `quick-save` is how phones save (it checks the member's login or a save key itself, hence `--no-verify-jwt`).
 3. Daily run (Cloudflare Workers free plan), in `workers/cron`:
    ```
    npx wrangler login
@@ -93,7 +104,34 @@ Renew the token every 60 days (repeat steps 3, 5 and 6). When it expires, the Co
 4. **Authentication > URL Configuration > Redirect URLs**: add your web app's address with `/**` at the end (for example `https://your-library.pages.dev/**`) and the extension's address `https://aimilfijkimeccbcamhalplfhclaeehb.chromiumapp.org/**`.
 5. "Continue with Google" now shows in the web app and the extension. If someone already has a confirmed email account with the same Gmail address, Supabase normally links the two into one account.
 
+### 9. Phone app and saving from phones
+1. Open the web app on the phone. **Android (Chrome):** menu, **Install app**. **iPhone (Safari):** Share, **Add to Home Screen**.
+2. In the app open **More > Save from your phone**. It walks through each way, with your save address filled in:
+   - **iPhone:** make a save key in **Settings > Save keys**, then build two Shortcuts (one in the Share menu, one for Back Tap or the Action button). Apple only imports Shortcut files that were shared through iCloud, so you build them from the steps (about 5 minutes).
+   - **Android:** the installed app is already in the Share menu. For one-tap saving and a Quick Settings tile, install `video-library-android-0.4.0.apk` (Android asks once to allow installs from Chrome or Files), open it, paste the save address and a save key.
+3. **YouTube playlist import** (library owner): in **Settings**, paste a playlist link. Make the playlist Unlisted in YouTube; Watch Later can't be read.
+4. **Import** (More > Import): pick the .zip from TikTok's **Download your data** or Instagram's **Download your information** (JSON format). It is read on the device; only video links are sent.
+
+### 10. Push alerts and AI tag suggestions (optional, free)
+1. Run `node scripts/make-vapid-keys.mjs` and run the command it prints (put your email in it). Also `npx supabase secrets set APP_URL=https://YOUR-WEB-APP-ADDRESS/`.
+2. For tag suggestions, make a free key at aistudio.google.com and `npx supabase secrets set GEMINI_API_KEY=THE-KEY`.
+3. Deploy again: `npx supabase functions deploy track-accounts --no-verify-jwt`, `quick-save --no-verify-jwt`, `enrich-video` and `suggest-tags`.
+4. Each person turns on alerts in **Settings > Push alerts on this device**. On iPhone this works from the Home Screen app, iOS 16.4 or later.
+
+### 11. Telegram bot for saving (optional, free)
+Uses the bot from step 6.
+1. `npx supabase secrets set TELEGRAM_WEBHOOK_SECRET=ANY-LONG-TEXT TELEGRAM_BOT_USERNAME=YourBotName` (the secret may use only letters, digits, `_` and `-`).
+2. `npx supabase functions deploy telegram-webhook --no-verify-jwt`
+3. Tell Telegram where to send messages (one time, in a browser or terminal):
+   `https://api.telegram.org/botTHE-TOKEN/setWebhook?url=https://YOUR-PROJECT-REF.supabase.co/functions/v1/telegram-webhook&secret_token=THE-SAME-SECRET`
+4. Each person taps **Settings > Link Telegram** and sends the code to the bot. After that, any video link sent or shared to the bot is saved, with tag buttons in the reply. Linking also sends that person's outlier alerts to the same chat.
+
 ## Limits to know
+- Phone saves carry only the link. YouTube details come from the YouTube API; TikTok's title and creator come from TikTok's free oEmbed; Instagram Reels saved from a phone show only their link until someone opens them with the extension. View counts for TikTok and Instagram still come from the extension.
+- iPhone gets the Home Screen web app plus Shortcuts, not an App Store app: publishing a native iPhone app needs Apple's paid developer program, which breaks the free rule.
+- Saves made with no connection go out the next time the app is open and online (not in the background).
+- The Android app is installed outside the Play Store. Google plans developer checks for such apps from 2027 (a free account covers a small group of devices); if it stops installing, the installable web app still works. Each build is signed with a key made on the computer that built it, so a newer build from another computer needs the old app removed first (then paste the save address and key again).
+- Instagram's data download may not include links for saved posts; the importer reads whatever post links it finds.
 - TikTok and Instagram numbers come from the page you are looking at when you save or open a profile. Nothing crawls those sites in the background.
 - Instagram tracking works only for Business and Creator accounts, needs your own Professional account and a token you renew every 60 days, and keeps Reels and videos only (not photos). Instagram's API may not give view counts for every post; posts without views can't raise an alert.
 - YouTube `/c/` custom links can't be looked up by the API; open the channel and copy its `@name` link instead.
@@ -110,13 +148,16 @@ npm run build                 # extension (apps/extension/.output/chrome-mv3) an
 ```
 Full local checks (Docker): `npx supabase start`, then `node scripts/mock-youtube.mjs &`,
 `MOCK_YOUTUBE=1 node --test scripts/integration.test.mjs`, `node e2e/run.mjs` (extension in Chromium) and
-`node e2e/web.mjs` (web app with screenshots in light and dark). All tests use made-up data only.
+`node e2e/web.mjs` (web app with screenshots in light and dark) and `node e2e/phone.mjs` (phone-size screens: Share,
+paste, Inbox swiping, offline saving, import, settings). Android app: `ANDROID_JAR=path/to/android.jar apps/android/build.sh`.
+All tests use made-up data only.
 
 ## Layout
 - `packages/core`: page readers, profile reader, captions, AI breakdown and providers, maths, design system CSS
 - `apps/extension`: WXT Chrome extension (on-page button, background worker, popup)
-- `apps/web`: React web app
+- `apps/web`: React web app, installable (manifest, service worker, Share target), with the phone screens
+- `apps/android`: optional Android app (Share target, Quick Settings tile), plain Java, built with free tools
 - `supabase/migrations`: schema with row-level security
-- `supabase/functions`: `enrich-video` (YouTube API, TikTok oEmbed, checking a new competitor) and `track-accounts` (daily YouTube and Instagram tracking, Telegram)
+- `supabase/functions`: `enrich-video` (YouTube API, TikTok oEmbed, checking a new competitor), `track-accounts` (daily YouTube and Instagram tracking, playlist import, Telegram and push alerts), `quick-save` (saving from phones), `telegram-webhook` (the saving bot) and `suggest-tags` (AI tags)
 - `workers/cron`: Cloudflare Worker that starts the daily tracking
 - `e2e`, `scripts`, `supabase/tests`: browser tests, live checks, database role tests

@@ -1,3 +1,4 @@
+import { VoiceNotes } from './Voice';
 import { useState } from 'react';
 import { ExternalLink, Sparkles, Trash2, Send, CalendarPlus, X, Plus, Flame } from 'lucide-react';
 import type { Breakdown } from '@vl/core';
@@ -200,6 +201,11 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
         <h3>Notes</h3>
         <textarea className="textarea" rows={3} value={notes ?? v.notes ?? ''} onChange={(e) => setNotes(e.target.value)} onBlur={saveNotes} disabled={!edit}
           placeholder={edit ? 'What to copy, what to change, which product fits' : 'No notes'} maxLength={5000} aria-label="Notes" />
+      </section>
+
+      <section className="section">
+        <h3>Voice notes</h3>
+        <VoiceNotes libraryId={lib.id} videoId={v.id} />
       </section>
 
       <section className="section">

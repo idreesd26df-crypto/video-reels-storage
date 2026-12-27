@@ -17,6 +17,9 @@ export interface VideoRow {
   published_at: string | null;
   created_at: string;
   folder_id: string | null;
+  in_inbox?: boolean;
+  archived_at?: string | null;
+  saved_via?: string;
   account_id: string | null;
   accounts: { handle: string; display_name: string | null } | null;
   profiles: { display_name: string } | null;
@@ -27,7 +30,7 @@ export interface VideoRow {
   video_products: { products: { id: string; name: string } | null }[];
 }
 
-export const VIDEO_SELECT = 'id, platform, platform_id, format, source, url, title, caption, notes, thumbnail_url, published_at, created_at, folder_id, account_id, ' +
+export const VIDEO_SELECT = 'id, platform, platform_id, format, source, url, title, caption, notes, thumbnail_url, published_at, created_at, folder_id, account_id, in_inbox, archived_at, saved_via, ' +
   'accounts(handle, display_name), profiles(display_name), video_stats(views, likes, comments, taken_at), ' +
   'video_tags(added_by, tags(id, kind, name)), alerts(ratio), video_products(products(id, name))';
 
@@ -39,6 +42,7 @@ export interface Filters {
   folder: string;
   product: string;
   includeTracked: boolean;
+  showArchived?: boolean;
   sort: 'newest' | 'views' | 'likes' | 'outlier';
 }
 
@@ -62,6 +66,7 @@ export function applyFilters(rows: VideoRow[], f: Filters): VideoRow[] {
   const q = f.search.trim().toLowerCase();
   const out = rows.filter((v) => {
     if (!f.includeTracked && v.source === 'tracked') return false;
+    if (!f.showArchived && v.archived_at) return false;
     if (f.platform && v.platform !== f.platform) return false;
     if (f.format && v.format !== f.format) return false;
     if (f.folder && v.folder_id !== f.folder) return false;

@@ -175,3 +175,125 @@ test('v0.3: Instagram tracking reads Reels, followers and raises an outlier aler
   assert.ok(bad.last_checked_at && /Business or Creator/.test(bad.last_error), JSON.stringify(bad));
   await users.owner.c.from('libraries').delete().eq('id', lib3);
 });
+
+// ---------- v0.4: saving from phones ----------
+const fn = (name, init) => fetch(`${URL_}/functions/v1/${name}`, init);
+const mockLog = async () => (await fetch('http://127.0.0.1:8787/telegram-log')).json();
+const eventually = async (read, ok, ms = 8000) => { const end = Date.now() + ms; let last; while (Date.now() < end) { last = await read(); if (ok(last)) return last; await new Promise((r) => setTimeout(r, 300)); } return last; };
+const needMock = { skip: !process.env.MOCK_YOUTUBE && 'needs MOCK_YOUTUBE=1' };
+
+test('v0.4: a save key saves a shared link to the Inbox, and the same link again says who saved it', needMock, async () => {
+  const { data: key, error } = await users.owner.c.rpc('create_save_key', { key_label: 'Made-up iPhone' });
+  assert.ifError(error);
+  const yt = `abcd${run.slice(-7).padStart(7, '0')}`.slice(0, 11);
+  const post = (body, k = key, q = '') => fn(`quick-save${q}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-save-key': k }, body: JSON.stringify(body) });
+  const r = await post({ text: `look at this https://youtu.be/${yt}?si=tracking`, library_id: lib, tags: [{ kind: 'hook', name: 'question' }] });
+  const j = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(j));
+  assert.equal(j.status, 'saved'); assert.match(j.message, /Saved to the Inbox/);
+  const { data: v } = await eventually(() => users.owner.c.from('videos').select('url, saved_via, in_inbox, title, format, saved_by').eq('id', j.video_id).single(), (x) => x.data?.title);
+  assert.deepEqual([v.url, v.saved_via, v.in_inbox, v.saved_by], [`https://www.youtube.com/watch?v=${yt}`, 'shortcut', true, users.owner.id]);
+  assert.equal(v.title, 'Made-up API title', 'details filled from the YouTube API stand-in');
+  const again = await post({ url: `https://www.youtube.com/watch?v=${yt}` }, key, '?format=text');
+  assert.equal(again.headers.get('content-type')?.startsWith('text/plain'), true);
+  assert.match(await again.text(), /^Already in Test library .*saved by Test owner/);
+  const bad = await post({ url: `https://youtu.be/${yt}` }, 'vlk_' + '0'.repeat(48));
+  assert.equal(bad.status, 401);
+  const none = await fn('quick-save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"url":"https://youtu.be/abcdefghijk"}' });
+  assert.equal(none.status, 401);
+  const notVideo = await post({ text: 'https://www.youtube.com/@madeupchannel' });
+  assert.equal(notVideo.status, 400);
+});
+
+test('v0.4: members save with their own login; viewers cannot; TikTok saves learn the creator', needMock, async () => {
+  const call = async (who, body) => {
+    const { data: { session } } = await who.c.auth.getSession();
+    return fn('quick-save', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: ANON }, body: JSON.stringify(body) });
+  };
+  const id = `74${Date.now()}00`.slice(0, 19);
+  const r = await call(users.editor, { url: `https://www.tiktok.com/@someone/video/${id}?_r=1`, library_id: lib, saved_via: 'share', notes: 'made-up note' });
+  const j = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(j));
+  const { data: v } = await eventually(() => users.editor.c.from('videos').select('saved_via, notes, title, accounts(handle)').eq('id', j.video_id).single(), (x) => x.data?.accounts);
+  assert.equal(v.saved_via, 'share'); assert.equal(v.notes, 'made-up note');
+  assert.equal(v.title, 'Made-up TikTok title'); assert.equal(v.accounts?.handle, 'made.up.tok');
+  const viewer = await call(users.viewer, { url: `https://www.tiktok.com/@someone/video/${id.slice(0, -1)}9`, library_id: lib });
+  assert.equal(viewer.status, 403);
+  for (const f of ['save_link_core', 'use_save_key', 'claim_telegram_link', 'tag_video_for']) {
+    const { error } = await users.owner.c.rpc(f, f === 'use_save_key' ? { raw: 'x' } : f === 'claim_telegram_link' ? { c: 'x', chat: '123' } : f === 'tag_video_for' ? { uid: users.owner.id, vid: users.owner.id, tag: users.owner.id } : { uid: users.owner.id, p: {} });
+    assert.ok(error, `${f} must be server-only`);
+  }
+});
+
+test('v0.4: the Telegram bot links a chat with a code, saves a link and tags it from a button', needMock, async () => {
+  const hook = (update, secret = 'test-webhook-secret-not-real-0001') => fn('telegram-webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-telegram-bot-api-secret-token': secret }, body: JSON.stringify(update) });
+  assert.equal((await hook({ message: { chat: { id: 1 }, text: 'hi' } }, 'wrong-secret-wrong-secret')).status, 403);
+  await mockLog();
+  const chat = Number(`9${Date.now() % 1e9}`);
+  const { data: code } = await users.owner.c.rpc('create_telegram_link_code');
+  await hook({ message: { chat: { id: chat }, text: `/start ${code}` } });
+  let log = await mockLog();
+  assert.match(log.at(-1).body.text, /^Linked to Test owner/);
+  await users.owner.c.from('profiles').update({ default_library_id: lib }).eq('id', users.owner.id);
+  const id = `75${Date.now()}00`.slice(0, 19);
+  await hook({ message: { chat: { id: chat }, text: `https://www.tiktok.com/@x/video/${id}` } });
+  log = await mockLog();
+  const sent = log.find((l) => l.method === 'sendMessage');
+  assert.match(sent.body.text, /^Saved to the Inbox in Test library/);
+  const button = sent.body.reply_markup?.inline_keyboard?.flat().find((b) => b.text === 'question');
+  assert.ok(button, JSON.stringify(sent.body));
+  assert.ok(button.callback_data.length <= 64);
+  await hook({ callback_query: { id: 'cb1', data: button.callback_data, message: { chat: { id: chat } } } });
+  log = await mockLog();
+  assert.equal(log.at(-1).body.text, 'Tagged: question');
+  const { data: v } = await users.owner.c.from('videos').select('saved_via, video_tags(tags(name))').eq('platform_id', id).single();
+  assert.equal(v.saved_via, 'telegram');
+  assert.ok(v.video_tags.some((t) => t.tags.name === 'question'));
+  await hook({ message: { chat: { id: chat + 1 }, text: `https://www.tiktok.com/@x/video/${id}` } });
+  log = await mockLog();
+  assert.match(log.at(-1).body.text, /^Link this chat first/);
+});
+
+test('v0.4: the daily job imports a library\'s YouTube playlist into its Inbox', needMock, async () => {
+  const lib4 = crypto.randomUUID();
+  assert.ifError((await users.owner.c.from('libraries').insert({ id: lib4, name: `Import ${run}`, owner_id: users.owner.id, youtube_import_playlist_id: 'PLmadeupimport000001' })).error);
+  const lib5 = crypto.randomUUID();
+  assert.ifError((await users.owner.c.from('libraries').insert({ id: lib5, name: `Missing ${run}`, owner_id: users.owner.id, youtube_import_playlist_id: 'PLmissingplaylist001' })).error);
+  const r = await fn('track-accounts', { method: 'POST', headers: { Authorization: `Bearer ${ANON}`, 'x-cron-secret': 'test-cron-secret-not-real-0001' } });
+  const report = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(report));
+  const { data: vids } = await users.owner.c.from('videos').select('platform_id, saved_via, in_inbox, title').eq('library_id', lib4).order('platform_id');
+  assert.deepEqual(vids.map((v) => [v.platform_id, v.saved_via, v.in_inbox]), [['imp00001xxx', 'import', true], ['imp00002xxx', 'import', true]]);
+  assert.equal(vids[0].title, 'Made-up API title');
+  const { data: l5 } = await users.owner.c.from('libraries').select('youtube_import_error').eq('id', lib5).single();
+  assert.match(l5.youtube_import_error ?? '', /not found/);
+  await users.owner.c.from('libraries').delete().in('id', [lib4, lib5]);
+});
+
+test('v0.4: tag suggestions use the server\'s Gemini key and prefer the library\'s own tags', needMock, async () => {
+  const { data: v } = await users.editor.c.from('videos').select('id').eq('library_id', lib).not('title', 'is', null).limit(1).single();
+  const r = await users.editor.c.functions.invoke('suggest-tags', { body: { videoId: v.id } });
+  assert.ifError(r.error);
+  assert.deepEqual(r.data.suggestions, [{ kind: 'hook', name: 'question', known: true }, { kind: 'format', name: 'Talking head', known: false }]);
+  const other = await users.outsider.c.functions.invoke('suggest-tags', { body: { videoId: v.id } });
+  assert.ok(other.error, 'an outsider gets nothing');
+});
+
+test('v0.4: voice notes are stored privately for library members only', async () => {
+  const { data: v } = await users.viewer.c.from('videos').select('id').eq('library_id', lib).limit(1).single();
+  const path = `${lib}/${v.id}/${crypto.randomUUID()}.webm`;
+  const audio = new Blob([new Uint8Array([26, 69, 223, 163, 1, 2, 3])], { type: 'audio/webm' });
+  const up = await users.viewer.c.storage.from('voice-notes').upload(path, audio, { contentType: 'audio/webm' });
+  assert.ifError(up.error);
+  assert.ifError((await users.viewer.c.from('voice_notes').insert({ library_id: lib, video_id: v.id, path, seconds: 3, user_id: users.viewer.id })).error);
+  const mine = await users.owner.c.storage.from('voice-notes').download(path);
+  assert.ifError(mine.error);
+  const theirs = await users.outsider.c.storage.from('voice-notes').download(path);
+  assert.ok(theirs.error, 'an outsider cannot play it');
+  const sneak = await users.outsider.c.storage.from('voice-notes').upload(`${lib}/${v.id}/sneak.webm`, audio, { contentType: 'audio/webm' });
+  assert.ok(sneak.error, 'an outsider cannot add one');
+  const { data: feed } = await users.owner.c.from('activity').select('kind').eq('library_id', lib);
+  assert.ok(feed.some((f) => f.kind === 'voice') && feed.some((f) => f.kind === 'save'));
+  const { error } = await users.editor.c.rpc('save_push_subscription', { ep: 'https://push.example.com/made-up', key_p256dh: 'B'.repeat(87), key_auth: 'A'.repeat(22), friends: true });
+  assert.ifError(error);
+});

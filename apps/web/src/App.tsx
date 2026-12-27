@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { Bell, CalendarDays, Clapperboard, KanbanSquare, LogOut, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus } from 'lucide-react';
+import { Bell, CalendarDays, Clapperboard, KanbanSquare, LogOut, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu } from 'lucide-react';
 import { forgetWebConfig, googleEnabled, loadWebConfig, rememberInvite, saveWebConfig, sb, takeRememberedInvite } from './lib/client';
 import { go, useRoute } from './lib/router';
 import { SessionProvider, useSession } from './lib/session';
@@ -14,6 +14,13 @@ import { ProductsPage } from './pages/Products';
 import { MembersPage } from './pages/Members';
 import { SettingsPage } from './pages/Settings';
 import { useUnreadAlerts } from './pages/Alerts';
+import { SavePage } from './pages/Save';
+import { InboxPage } from './pages/Inbox';
+import { StudyPage } from './pages/Study';
+import { ActivityPage } from './pages/Activity';
+import { ImportPage } from './pages/Import';
+import { PhoneSetupPage } from './pages/PhoneSetup';
+import { flushQueue, queued } from './lib/phone';
 
 export function App() {
   return <ToastProvider><Root /></ToastProvider>;
@@ -123,12 +130,15 @@ function Auth() {
 }
 
 const NAV = [
+  { path: 'inbox', label: 'Inbox', icon: Inbox },
   { path: 'library', label: 'Library', icon: Clapperboard },
   { path: 'accounts', label: 'Competitors', icon: Radar },
   { path: 'alerts', label: 'Alerts', icon: Bell },
   { path: 'pipeline', label: 'Pipeline', icon: KanbanSquare },
   { path: 'calendar', label: 'Calendar', icon: CalendarDays },
   { path: 'products', label: 'Products', icon: ShoppingBag },
+  { path: 'activity', label: 'Activity', icon: Activity },
+  { path: 'import', label: 'Import', icon: Upload },
   { path: 'members', label: 'Members', icon: Users },
   { path: 'settings', label: 'Settings', icon: SettingsIcon },
 ];
@@ -139,6 +149,18 @@ function Shell() {
   const toast = useToast();
   const page = route[0] ?? 'library';
   const unread = useUnreadAlerts(library?.id ?? null, userId);
+
+  // A video shared to the app before sign-in, and saves made with no connection
+  const [shared] = useState(() => { const t = sessionStorage.getItem('vl-shared'); sessionStorage.removeItem('vl-shared'); return t ?? undefined; });
+  useEffect(() => { if (shared) go('save'); }, []);
+  useEffect(() => {
+    const flush = () => { if (queued().length) void flushQueue().then((r) => { if (r.sent) toast(`${r.sent} save${r.sent > 1 ? 's' : ''} made offline went to the library`); r.failed.forEach((f) => toast(f, 'error')); }); };
+    flush();
+    window.addEventListener('online', flush);
+    const vis = () => { if (document.visibilityState === 'visible') flush(); };
+    document.addEventListener('visibilitychange', vis);
+    return () => { window.removeEventListener('online', flush); document.removeEventListener('visibilitychange', vis); };
+  }, []);
 
   // An invite link opened before a Google sign-in
   useEffect(() => { const code = takeRememberedInvite(); if (code && route[0] !== 'invite') go(`invite/${code}`); }, []);
@@ -155,6 +177,7 @@ function Shell() {
   }, [route[0], route[1]]);
 
   if (libraries === null) return <div className="auth-wrap"><Spinner /></div>;
+  if (page === 'study' && library) return <StudyPage key={library.id} folderId={route[1]} />;
   if (libraries.length === 0 && page !== 'settings') return <FirstLibrary />;
 
   return (
@@ -186,6 +209,11 @@ function Shell() {
       </nav>
       <main className="content" id="main">
         {page === 'settings' && route[1] === 'new' ? <SettingsPage creating /> : !library ? <Spinner /> : (
+          page === 'save' ? <SavePage key={library.id} shared={shared} autoPaste={route[1] === 'paste'} /> :
+          page === 'inbox' ? <InboxPage key={library.id} /> :
+          page === 'activity' ? <ActivityPage key={library.id} /> :
+          page === 'import' ? <ImportPage key={library.id} /> :
+          page === 'phone-setup' ? <PhoneSetupPage /> :
           page === 'library' || page === 'video' ? <LibraryPage key={library.id} openVideo={page === 'video' ? route[1] : undefined} /> :
           page === 'accounts' ? <AccountsPage key={library.id} /> :
           page === 'alerts' ? <AlertsPage key={library.id} /> :
@@ -194,9 +222,34 @@ function Shell() {
           page === 'products' ? <ProductsPage key={library.id} /> :
           page === 'members' ? <MembersPage key={library.id} /> :
           page === 'settings' ? <SettingsPage key={library.id} creating={route[1] === 'new'} /> :
+          page === 'more' ? <MorePage /> :
           <LibraryPage key={library.id} />
         )}
       </main>
+      <nav className="tabbar" aria-label="Phone">
+        <a href="#/inbox" className={page === 'inbox' ? 'active' : ''}><Inbox aria-hidden /><span>Inbox</span></a>
+        <a href="#/library" className={page === 'library' || page === 'video' ? 'active' : ''}><Clapperboard aria-hidden /><span>Library</span></a>
+        <a href="#/save" className={`tab-save ${page === 'save' ? 'active' : ''}`} aria-label="Save a video"><PlusCircle aria-hidden /><span>Save</span></a>
+        <a href="#/alerts" className={page === 'alerts' ? 'active' : ''}><Bell aria-hidden /><span>Alerts</span>{unread > 0 && <span className="count">{unread}</span>}</a>
+        <a href="#/more" className={page === 'more' || (!['inbox', 'library', 'video', 'save', 'alerts'].includes(page)) ? 'active' : ''}><Menu aria-hidden /><span>More</span></a>
+      </nav>
+    </div>
+  );
+}
+
+function MorePage() {
+  const { displayName, email } = useSession();
+  return (
+    <div className="page page-narrow">
+      <header className="page-head"><div><h1>More</h1><p className="muted">{displayName} · {email}</p></div></header>
+      <ul className="more-list card">
+        {NAV.filter((n) => !['inbox', 'library', 'alerts'].includes(n.path)).map(({ path, label, icon: Icon }) => (
+          <li key={path}><a href={`#/${path}`}><Icon aria-hidden /> {label}</a></li>
+        ))}
+        <li><a href="#/study"><Clapperboard aria-hidden /> Study mode</a></li>
+        <li><a href="#/phone-setup"><PlusCircle aria-hidden /> Save from your phone</a></li>
+        <li><button className="link-btn danger-text" onClick={() => sb().auth.signOut()}><LogOut aria-hidden /> Sign out</button></li>
+      </ul>
     </div>
   );
 }

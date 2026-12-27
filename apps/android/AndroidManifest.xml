@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Video Library Saver: share a video link (or copy one and tap the Quick Settings tile) and it goes to your library's Inbox. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.videolibrary.saver">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:allowBackup="false"
+      android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.DarkActionBar">
+    <activity android:name=".MainActivity" android:exported="true" android:label="@string/app_name">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+    </activity>
+    <!-- Shows as "Video Library" in every app's Share menu; saves at once without opening a screen -->
+    <activity android:name=".ShareActivity" android:exported="true" android:label="@string/share_label"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:noHistory="true">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="text/plain" />
+      </intent-filter>
+    </activity>
+    <!-- Reads the copied link (Android only lets the app on screen read it), saves it, closes -->
+    <activity android:name=".ClipboardActivity" android:exported="true" android:label="@string/paste_label"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:noHistory="true"
+        android:taskAffinity="" />
+    <service android:name=".SaveTileService" android:exported="true" android:label="@string/tile_label"
+        android:icon="@drawable/ic_tile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+    </service>
+  </application>
+</manifest>

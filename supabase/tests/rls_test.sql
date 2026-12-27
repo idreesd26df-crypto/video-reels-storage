@@ -147,5 +147,77 @@ reset role;
 insert into auth.users (id, email, raw_user_meta_data) values ('00000000-0000-0000-0000-0000000000f7', 'google.madeup@example.com', '{"full_name":"Made Up Google"}');
 select pg_temp.check((select display_name from profiles where id = '00000000-0000-0000-0000-0000000000f7') = 'Made Up Google', 'v0.3: Google sign-in uses the Google name');
 
+-- v0.4: saving links from phones, save keys, Telegram linking, voice notes, activity, push
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into libraries (id, name, owner_id) values ('11111111-1111-1111-1111-111111111114', 'V04 library', '00000000-0000-0000-0000-00000000000a');
+insert into invites (code, library_id, role, created_by) values
+  ('edit4', '11111111-1111-1111-1111-111111111114', 'editor', '00000000-0000-0000-0000-00000000000a'),
+  ('view4', '11111111-1111-1111-1111-111111111114', 'viewer', '00000000-0000-0000-0000-00000000000a');
+insert into tags (id, library_id, kind, name) values ('bbbbbbbb-0000-0000-0000-000000000004', '11111111-1111-1111-1111-111111111114', 'format', 'green screen');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select accept_invite('edit4');
+select pg_temp.check((save_link('{"platform":"tiktok","platform_id":"7400000000000000001","format":"short","url":"https://www.tiktok.com/@madeup/video/7400000000000000001","saved_via":"share","tags":[{"kind":"hook","name":"POV"}],"notes":"made-up note"}')->>'status') = 'saved', 'v0.4: an editor saves a link to their only library');
+select pg_temp.check((select in_inbox and saved_via = 'share' and saved_by = auth.uid() and notes = 'made-up note' from videos where platform_id = '7400000000000000001'), 'v0.4: the phone save lands in the Inbox, marked as shared');
+select pg_temp.check((select count(*) from video_tags vt join videos v on v.id = vt.video_id where v.platform_id = '7400000000000000001' and vt.tagged_by = auth.uid()) = 1, 'v0.4: the tag records who added it');
+select pg_temp.check((save_link('{"platform":"tiktok","platform_id":"7400000000000000001","url":"https://www.tiktok.com/@madeup/video/7400000000000000001"}')->>'status') = 'exists', 'v0.4: saving the same video again says it is already there');
+select pg_temp.check((save_link('{"platform":"tiktok","platform_id":"7400000000000000002","url":"https://www.tiktok.com/@madeup/video/7400000000000000002","client_id":"44444444-4444-4444-4444-444444444444"}')->>'status') = 'saved', 'v0.4: an offline save');
+select pg_temp.check((save_link('{"platform":"tiktok","platform_id":"7400000000000000002","url":"https://www.tiktok.com/@madeup/video/7400000000000000002","client_id":"44444444-4444-4444-4444-444444444444"}')->>'status') = 'exists', 'v0.4: the same offline save sent twice is kept once');
+select pg_temp.refused($$select save_link('{"platform":"tiktok","platform_id":"bad id!","url":"https://www.tiktok.com/x"}')$$, 'v0.4: a link with a bad video ID');
+select pg_temp.refused($$select save_link('{"platform":"tiktok","platform_id":"7400000000000000003","url":"javascript:alert(1)"}')$$, 'v0.4: a link that is not https');
+select pg_temp.check(tag_video_for(auth.uid(), (select id from videos where platform_id = '7400000000000000001'), 'bbbbbbbb-0000-0000-0000-000000000004') = 'green screen', 'v0.4: a Telegram tag button adds a tag');
+
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select accept_invite('view4');
+select pg_temp.refused($$select save_link('{"library_id":"11111111-1111-1111-1111-111111111114","platform":"tiktok","platform_id":"7400000000000000004","url":"https://www.tiktok.com/@madeup/video/7400000000000000004"}')$$, 'v0.4: a viewer saving a link');
+select pg_temp.refused($$select tag_video_for(auth.uid(), (select id from videos where platform_id = '7400000000000000001'), 'bbbbbbbb-0000-0000-0000-000000000004')$$, 'v0.4: a viewer tagging through Telegram');
+insert into voice_notes (library_id, video_id, path, seconds)
+  select library_id, id, library_id || '/' || id || '/note1.webm', 12 from videos where platform_id = '7400000000000000001';
+select pg_temp.check((select count(*) from voice_notes) = 1, 'v0.4: a viewer can leave a voice note, like a comment');
+select pg_temp.refused($$insert into voice_notes (library_id, video_id, path, seconds) select library_id, id, 'elsewhere/note2.webm', 5 from videos where platform_id = '7400000000000000001'$$, 'v0.4: a voice note stored outside its video''s folder');
+select pg_temp.check((select count(*) from activity where library_id = '11111111-1111-1111-1111-111111111114') >= 5, 'v0.4: members see saves, tags and voice notes in the activity feed');
+
+reset role;
+create temp table v4 as select id from videos where platform_id = '7400000000000000001';
+grant select on v4 to authenticated;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000d';
+select pg_temp.refused($$select save_link('{"library_id":"11111111-1111-1111-1111-111111111114","platform":"tiktok","platform_id":"7400000000000000005","url":"https://www.tiktok.com/@madeup/video/7400000000000000005"}')$$, 'v0.4: an outsider saving into someone else''s library');
+select pg_temp.check((select count(*) from activity) = 0, 'v0.4: an outsider sees no activity');
+select pg_temp.check((select count(*) from voice_notes) = 0, 'v0.4: an outsider sees no voice notes');
+select pg_temp.refused($$insert into voice_notes (library_id, video_id, path, seconds) select '11111111-1111-1111-1111-111111111114', id, '11111111-1111-1111-1111-111111111114/' || id || '/n.webm', 5 from v4$$, 'v0.4: an outsider adding a voice note');
+
+-- Save keys: shown once, stored as a hash, limited to 60 saves an hour, can be cancelled
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+create temp table k as select create_save_key('Made-up phone') as raw;
+select pg_temp.check((select raw ~ '^vlk_[0-9a-f]{48}$' from k), 'v0.4: a new save key has the right shape');
+select pg_temp.check((select count(*) from save_keys where key_hash = (select raw from k)) = 0, 'v0.4: the key itself is not stored');
+select pg_temp.check(use_save_key((select raw from k)) = '00000000-0000-0000-0000-00000000000a', 'v0.4: the key belongs to its owner');
+select pg_temp.refused($$select use_save_key('vlk_000000000000000000000000000000000000000000000000')$$, 'v0.4: a made-up key');
+do $$ begin for i in 2..60 loop perform use_save_key((select raw from k)); end loop; end $$;
+select pg_temp.refused($$select use_save_key((select raw from k))$$, 'v0.4: the 61st save in an hour');
+select cancel_save_key((select id from save_keys limit 1));
+update save_keys set window_count = 0;
+select pg_temp.refused($$select use_save_key((select raw from k))$$, 'v0.4: a cancelled key');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.check((select count(*) from save_keys) = 0, 'v0.4: nobody sees someone else''s save keys');
+
+-- Telegram linking with a one-time code
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+create temp table c as select create_telegram_link_code() as code;
+select pg_temp.check(claim_telegram_link((select code from c), '123456789') is not null, 'v0.4: the code links a Telegram chat');
+select pg_temp.check(claim_telegram_link((select code from c), '987654321') is null, 'v0.4: the code works only once');
+select pg_temp.check((select chat_id from telegram_links) = '123456789', 'v0.4: the owner sees their linked chat');
+select pg_temp.refused($$insert into telegram_links (user_id, chat_id) values (auth.uid(), '555555')$$, 'v0.4: linking a chat without a code');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.check((select count(*) from telegram_links) = 0, 'v0.4: nobody sees someone else''s Telegram link');
+select save_push_subscription('https://push.example.com/made-up-endpoint', repeat('A', 87), repeat('B', 22), true);
+select pg_temp.check((select count(*) from push_subscriptions) = 1, 'v0.4: a phone subscribes to push alerts');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select count(*) from push_subscriptions) = 0, 'v0.4: nobody sees someone else''s push subscriptions');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+delete from libraries where id = '11111111-1111-1111-1111-111111111114';
+reset role;
+
 select 'ALL ROLE TESTS PASSED' as result;
 

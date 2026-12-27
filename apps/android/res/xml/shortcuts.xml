@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut android:shortcutId="paste" android:enabled="true" android:icon="@mipmap/ic_launcher"
+      android:shortcutShortLabel="@string/paste_label">
+    <intent android:action="android.intent.action.VIEW" android:targetPackage="app.videolibrary.saver"
+        android:targetClass="app.videolibrary.saver.ClipboardActivity" />
+  </shortcut>
+</shortcuts>
