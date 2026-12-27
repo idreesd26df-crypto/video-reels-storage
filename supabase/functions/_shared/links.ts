@@ -78,29 +78,90 @@ export function parseVideoLink(link: string | null | undefined): VideoLink | nul
   return null;
 }
 
-/** Follows a short link's redirects (at most 5, only through allowed hosts) to the real video page. */
-export async function resolveShortLink(link: string, f: typeof fetch = fetch): Promise<string | null> {
-  let current = link;
-  for (let hop = 0; hop < 5; hop++) {
-    if (!allowedHost(current)) return null;
-    if (!isShortLink(current)) return current;
-    const res = await f(current, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(6000) }).catch(() => null);
-    if (!res) return null;
-    const next = res.headers.get('location');
-    try { await res.body?.cancel(); } catch { /* ignore */ }
-    if (!next || res.status < 300 || res.status >= 400) return null;
-    current = new URL(next, current).toString();
+/** How long a short link may take to open, in total over every redirect, before the save gives up on it. */
+export const SHORT_LINK_BUDGET_MS = 5000;
+
+/**
+ * Follows a short link's redirects (at most 5, only through allowed hosts) to the real video page.
+ * The whole walk has one time limit (default 5 s), so a slow TikTok never holds a save for long.
+ */
+export async function resolveShortLink(link: string, f: typeof fetch = fetch, budgetMs = SHORT_LINK_BUDGET_MS): Promise<string | null> {
+  const deadline = Date.now() + budgetMs;
+  const walk = async (): Promise<string | null> => {
+    let current = link;
+    for (let hop = 0; hop < 5; hop++) {
+      if (!allowedHost(current)) return null;
+      if (!isShortLink(current)) return current;
+      const left = deadline - Date.now();
+      if (left <= 0) return null;
+      const res = await f(current, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(left) }).catch(() => null);
+      if (!res) return null;
+      const next = res.headers.get('location');
+      try { await res.body?.cancel(); } catch { /* ignore */ }
+      if (!next || res.status < 300 || res.status >= 400) return null;
+      current = new URL(next, current).toString();
+    }
+    return null;
+  };
+  // A fetch that ignores its abort signal still can't hold the save past the deadline
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cap = new Promise<null>((r) => { timer = setTimeout(() => r(null), Math.max(0, budgetMs)); });
+  try { return await Promise.race([walk(), cap]); } finally { clearTimeout(timer); }
+}
+
+export type ReadLinkResult =
+  | { ok: true; link: VideoLink }
+  | { ok: false; reason: 'no_link' | 'not_video' | 'short_unresolved'; found?: string };
+
+/** Like readSharedLink, but says why nothing was read, so the save screen can show a clear reason. */
+export async function readSharedLinkDetailed(input: { url?: unknown; text?: unknown; title?: unknown }, f: typeof fetch = fetch, budgetMs = SHORT_LINK_BUDGET_MS): Promise<ReadLinkResult> {
+  const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 2000) : '');
+  const found = findLink(str(input.url)) ?? findLink(str(input.text)) ?? findLink(str(input.title));
+  if (!found) return { ok: false, reason: 'no_link' };
+  if (isShortLink(found)) {
+    const real = await resolveShortLink(found, f, budgetMs);
+    if (!real) return { ok: false, reason: 'short_unresolved', found };
+    const link = parseVideoLink(real);
+    return link ? { ok: true, link } : { ok: false, reason: 'not_video', found };
   }
-  return null;
+  const link = parseVideoLink(found);
+  return link ? { ok: true, link } : { ok: false, reason: 'not_video', found };
 }
 
 /** Everything a share can contain, down to one saved-video link. */
 export async function readSharedLink(input: { url?: unknown; text?: unknown; title?: unknown }, f: typeof fetch = fetch): Promise<VideoLink | null> {
-  const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 2000) : '');
-  const link = findLink(str(input.url)) ?? findLink(str(input.text)) ?? findLink(str(input.title));
-  if (!link) return null;
-  const real = isShortLink(link) ? await resolveShortLink(link, f) : link;
-  return parseVideoLink(real);
+  const r = await readSharedLinkDetailed(input, f);
+  return r.ok ? r.link : null;
+}
+
+/** The message a person sees when nothing could be read from what they saved. */
+export function readLinkError(r: Extract<ReadLinkResult, { ok: false }>): string {
+  if (r.reason === 'short_unresolved') {
+    const site = r.found && /instagram/i.test(r.found) ? 'Instagram' : 'TikTok';
+    return `${site} didn't open this share link in time. Press Retry, or open the video and copy its full link.`;
+  }
+  return 'No TikTok, Instagram or YouTube video link found in what was shared';
+}
+
+/**
+ * Every video link in a pasted block (one per line, or separated by spaces), in order, without duplicates.
+ * Short share links are kept as they are; the server opens them. At most `max` links.
+ */
+export function extractVideoLinks(text: string | null | undefined, max = 50): { links: string[]; truncated: boolean } {
+  if (!text) return { links: [], truncated: false };
+  const seen = new Set<string>(); const links: string[] = [];
+  const re = /(?:https?:\/\/|\b)(?:www\.|m\.|mobile\.|vm\.|vt\.)?(?:youtube\.com|youtu\.be|tiktok\.com|instagram\.com)\/[^\s<>"'`]+/gi;
+  for (const m of text.slice(0, 200000).matchAll(re)) {
+    const raw = m[0].replace(/[),.;!?]+$/, '');
+    const link = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    let key: string | null = null;
+    if (isShortLink(link)) key = `short:${link.replace(/\/+$/, '').toLowerCase()}`;
+    else { const v = parseVideoLink(link); if (v) key = `${v.platform}:${v.platform_id}`; }
+    if (!key || seen.has(key)) continue;
+    if (links.length >= max) return { links, truncated: true };
+    seen.add(key); links.push(link);
+  }
+  return { links, truncated: false };
 }
 
 /** Pulls every video link out of a data download (TikTok or Instagram), JSON or text, without duplicates. */

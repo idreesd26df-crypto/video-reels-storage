@@ -2,7 +2,8 @@
 // No npm imports: the function starts faster and has nothing to download at runtime.
 
 export class Rest {
-  constructor(private base: string, private apikey: string, private auth: string) {}
+  /** timeoutMs: optional limit per request; a request that takes longer fails with code 'timeout'. */
+  constructor(private base: string, private apikey: string, private auth: string, private timeoutMs?: number) {}
 
   async call(method: string, path: string, body?: unknown, prefer?: string) {
     const res = await fetch(`${this.base}/rest/v1/${path}`, {
@@ -14,6 +15,12 @@ export class Rest {
         ...(prefer ? { Prefer: prefer } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
+      ...(this.timeoutMs ? { signal: AbortSignal.timeout(this.timeoutMs) } : {}),
+    }).catch((e: unknown) => {
+      const timedOut = e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError');
+      const err = new Error(timedOut ? 'The database took too long to answer' : 'Could not reach the database') as Error & { code?: string };
+      err.code = timedOut ? 'timeout' : 'network';
+      throw err;
     });
     const text = await res.text();
     const data = text ? JSON.parse(text) : null;

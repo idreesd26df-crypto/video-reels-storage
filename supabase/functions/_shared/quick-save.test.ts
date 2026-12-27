@@ -1,0 +1,76 @@
+// The quick-save function run in Node with a fake Deno: the answer must come back before the slow background work
+// (details, push), a stuck short link or a stuck database must not hold it, and errors say what to do.
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
+
+type Handler = (req: Request) => Promise<Response>;
+let handler!: Handler;
+const background: Promise<unknown>[] = [];
+const env: Record<string, string> = { SUPABASE_URL: 'https://madeupproject01.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'made-up-service-key', SUPABASE_ANON_KEY: 'made-up-anon-key' };
+let routes: (url: string, init?: RequestInit) => Promise<Response>;
+
+beforeAll(async () => {
+  vi.stubGlobal('Deno', { serve: (h: Handler) => { handler = h; }, env: { get: (k: string) => env[k] } });
+  vi.stubGlobal('EdgeRuntime', { waitUntil: (p: Promise<unknown>) => { background.push(p); } });
+  vi.stubGlobal('fetch', (u: string | URL | Request, init?: RequestInit) => routes(String(u), init));
+  // A path built at run time: the Deno-only function (and its .ts imports) stays out of the Node typecheck
+  const fn = '../quick-save/index.ts';
+  await import(/* @vite-ignore */ fn);
+});
+beforeEach(() => { background.length = 0; });
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const post = (body: unknown) => handler(new Request('https://madeupproject01.supabase.co/functions/v1/quick-save', {
+  method: 'POST', headers: { Authorization: 'Bearer made-up-user-token', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+}));
+const never = () => new Promise<Response>(() => {});
+const saved = { status: 'saved', video_id: '00000000-0000-4000-8000-000000000001', library_id: '00000000-0000-4000-8000-0000000000aa', library_name: 'Made Up Library', saved_by_name: null };
+
+describe('quick-save answers fast', () => {
+  it('answers as soon as the row is saved; details and push run afterwards', async () => {
+    let detailsAsked = false;
+    routes = async (u) => {
+      if (u.endsWith('/rest/v1/rpc/save_link')) return json(saved);
+      if (u.includes('/rest/v1/videos')) { detailsAsked = true; return never(); } // slow background work never finishes
+      return never();
+    };
+    const res = await post({ text: 'https://youtu.be/abcdefghijk', client_id: '00000000-0000-4000-8000-0000000000c1' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: 'saved', message: 'Saved to the Inbox in Made Up Library', platform: 'youtube' });
+    expect(background).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(detailsAsked).toBe(true); // started, but the answer didn't wait for it
+  });
+  it('a TikTok share link that never opens gets a clear answer within the 5 s budget, not a hang', async () => {
+    routes = async (u) => (u.startsWith('https://vm.tiktok.com/') ? never() : json(saved));
+    const t0 = Date.now();
+    const res = await post({ text: 'https://vm.tiktok.com/ZMmadeup1/' });
+    expect(Date.now() - t0).toBeLessThan(6500);
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ reason: 'short_unresolved', retry: true, error: expect.stringMatching(/didn't open this share link in time/) });
+  }, 10000);
+  it('a database that doesn\'t answer gives "try again", not an endless wait', async () => {
+    routes = async (_u, init) => new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('timed out', 'TimeoutError'))));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const p = post({ text: 'https://youtu.be/abcdefghijk' });
+      await vi.advanceTimersByTimeAsync(10_500);
+      const res = await p;
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ retry: true });
+    } finally { vi.useRealTimers(); }
+  });
+  it('refusals keep their reason', async () => {
+    routes = async (u) => (u.endsWith('/rpc/save_link') ? json({ code: 'VL403', message: 'You can only view this library' }, 400) : never());
+    const res = await post({ text: 'https://youtu.be/abcdefghijk' });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'You can only view this library' });
+    const none = await post({ text: 'hello' });
+    expect(none.status).toBe(400);
+  });
+  it('accepts saves sent by the extension', async () => {
+    let sent: any = null;
+    routes = async (u, init) => { if (u.endsWith('/rpc/save_link')) { sent = JSON.parse(String(init?.body)); return json(saved); } return never(); };
+    await post({ url: 'https://www.youtube.com/shorts/abcdefghijk', saved_via: 'extension' });
+    expect(sent.p).toMatchObject({ saved_via: 'extension', format: 'short' });
+  });
+});

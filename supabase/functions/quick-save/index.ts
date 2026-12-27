@@ -1,7 +1,9 @@
 // Saves a video link from a phone: the installed app's Share screen, iPhone Shortcuts, the Android app, the Telegram-free paths.
 // Two ways in: a personal save key (header x-save-key, for Shortcuts and the Android app) or the member's own login.
 // GET returns the public settings the app needs (the push key). Nothing secret.
-import { readSharedLink } from '../_shared/links.ts';
+// Speed: the answer goes back as soon as the row is saved. Short links get 5 s in total to open; details, AI and
+// friends' push alerts run afterwards (EdgeRuntime.waitUntil), never before the answer.
+import { readLinkError, readSharedLinkDetailed } from '../_shared/links.ts';
 import { Rest } from '../_shared/rest.ts';
 import { enrichVideo } from '../_shared/enrich-run.ts';
 import { notifyFriends } from '../_shared/push-run.ts';
@@ -11,7 +13,9 @@ const cors = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-save-key',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
 };
-const VIA = new Set(['share', 'shortcut', 'app', 'android', 'web', 'import']);
+const VIA = new Set(['share', 'shortcut', 'app', 'android', 'web', 'import', 'extension']);
+/** Each database call gets this long; the answer must come back fast, so a stuck call fails instead of hanging. */
+const DB_TIMEOUT_MS = 10000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function reply(body: Record<string, unknown>, status: number, asText: boolean) {
@@ -40,7 +44,9 @@ Deno.serve(async (req) => {
 
   const base = Deno.env.get('SUPABASE_URL')!;
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-  const service = new Rest(base, serviceKey, `Bearer ${serviceKey}`);
+  const service = new Rest(base, serviceKey, `Bearer ${serviceKey}`, DB_TIMEOUT_MS);
+  // Background work (details, push) has no answer waiting on it, so it keeps the plain client
+  const background = new Rest(base, serviceKey, `Bearer ${serviceKey}`);
   const saveKey = req.headers.get('x-save-key');
   const auth = req.headers.get('Authorization');
 
@@ -50,13 +56,14 @@ Deno.serve(async (req) => {
     catch (e) {
       const code = (e as { code?: string }).code;
       if (code === 'VL429') return reply({ error: 'Too many saves this hour with this key. Try again later.' }, 429, asText);
+      if (code === 'timeout' || code === 'network') return reply({ error: 'The library is slow to answer right now. Try again in a moment.', retry: true }, 503, asText);
       return reply({ error: 'This save key is not valid. Make a new one in Settings.' }, 401, asText);
     }
   } else if (!auth) {
     return reply({ error: 'Sign in, or send your save key in the x-save-key header' }, 401, asText);
   }
 
-  const anonRest = auth ? new Rest(base, Deno.env.get('SUPABASE_ANON_KEY')!, auth) : null;
+  const anonRest = auth ? new Rest(base, Deno.env.get('SUPABASE_ANON_KEY')!, auth, DB_TIMEOUT_MS) : null;
   const save = (p: unknown) => (uid ? service.rpc('save_link_core', { uid, p }) : anonRest!.rpc('save_link', { p }));
 
   // Import: up to 50 links at once from a TikTok or Instagram data download
@@ -64,28 +71,41 @@ Deno.serve(async (req) => {
     if (body.links.length > 50) return reply({ error: 'Send at most 50 links at a time' }, 400, asText);
     const counts = { saved: 0, existing: 0, skipped: 0 }; const fresh: string[] = [];
     const lib = typeof body.library_id === 'string' && UUID.test(body.library_id) ? body.library_id : null;
-    for (const raw of body.links) {
-      const l = typeof raw === 'string' ? await readSharedLink({ url: raw }) : null;
-      if (!l) { counts.skipped++; continue; }
-      try {
-        const r: any = await save({ platform: l.platform, platform_id: l.platform_id, format: l.format, url: l.url, library_id: lib, saved_via: 'import', inbox: true });
-        if (r.status === 'saved') { counts.saved++; fresh.push(r.video_id); } else counts.existing++;
-      } catch (e) {
-        const code = (e as { code?: string }).code;
-        if (code === 'VL401' || code === 'VL403') return reply({ error: (e as Error).message, ...counts }, code === 'VL401' ? 401 : 403, asText);
-        counts.skipped++;
+    let refused: { message: string; code: string } | null = null;
+    // A few links at a time: short links open in parallel, so 50 links don't take 50 round trips
+    const queue = [...body.links];
+    async function worker() {
+      while (queue.length && !refused) {
+        const raw = queue.shift();
+        const r = typeof raw === 'string' ? await readSharedLinkDetailed({ url: raw }) : null;
+        if (!r?.ok) { counts.skipped++; continue; }
+        const l = r.link;
+        try {
+          const s: any = await save({ platform: l.platform, platform_id: l.platform_id, format: l.format, url: l.url, library_id: lib, saved_via: 'import', inbox: true });
+          if (s.status === 'saved') { counts.saved++; fresh.push(s.video_id); } else counts.existing++;
+        } catch (e) {
+          const code = (e as { code?: string }).code ?? '';
+          if (code === 'VL401' || code === 'VL403') refused = { message: (e as Error).message, code };
+          else counts.skipped++;
+        }
       }
     }
+    await Promise.all(Array.from({ length: 6 }, worker));
+    if (refused) {
+      const r = refused as { message: string; code: string };
+      return reply({ error: r.message, ...counts }, r.code === 'VL401' ? 401 : 403, asText);
+    }
     const work = (async () => {
-      for (const id of fresh) { const [video] = await service.select('videos', `id=eq.${id}&select=*`); if (video) await enrichVideo(service, video); }
+      for (const id of fresh) { const [video] = await background.select('videos', `id=eq.${id}&select=*`); if (video) await enrichVideo(background, video); }
     })().catch(() => undefined);
     // @ts-ignore EdgeRuntime exists in Supabase's runtime
     if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(work); else await work;
     return reply({ ...counts, message: `${counts.saved} new, ${counts.existing} already saved, ${counts.skipped} skipped` }, 200, asText);
   }
 
-  const link = await readSharedLink({ url: body.url, text: body.text, title: body.title });
-  if (!link) return reply({ error: 'No TikTok, Instagram or YouTube video link found in what was shared' }, 400, asText);
+  const read = await readSharedLinkDetailed({ url: body.url, text: body.text, title: body.title });
+  if (!read.ok) return reply({ error: readLinkError(read), reason: read.reason, retry: read.reason === 'short_unresolved' }, read.reason === 'short_unresolved' ? 422 : 400, asText);
+  const link = read.link;
 
   const tags = Array.isArray(body.tags) ? body.tags.slice(0, 20).filter((t: any) => t && typeof t.name === 'string' && typeof t.kind === 'string') : [];
   const p = {
@@ -104,8 +124,9 @@ Deno.serve(async (req) => {
     saved = await save(p);
   } catch (e) {
     const err = e as { code?: string; message: string };
+    if (err.code === 'timeout' || err.code === 'network') return reply({ error: 'The library is slow to answer right now. Try again in a moment.', retry: true }, 503, asText);
     const status = err.code === 'VL401' ? 401 : err.code === 'VL403' ? 403 : err.code === 'VL400' ? 400 : 500;
-    return reply({ error: status === 500 ? 'Saving failed; try again' : err.message }, status, asText);
+    return reply({ error: status === 500 ? 'Saving failed; try again' : err.message, ...(status === 500 ? { retry: true } : {}) }, status, asText);
   }
 
   const name = saved.library_name ?? 'your library';
@@ -115,9 +136,9 @@ Deno.serve(async (req) => {
 
   if (saved.status === 'saved') {
     const work = (async () => {
-      const [video] = await service.select('videos', `id=eq.${saved.video_id}&select=*`);
-      if (video) await enrichVideo(service, video);
-      await notifyFriends(service, saved.video_id);
+      const [video] = await background.select('videos', `id=eq.${saved.video_id}&select=*`);
+      if (video) await enrichVideo(background, video);
+      await notifyFriends(background, saved.video_id);
     })().catch(() => undefined);
     // @ts-ignore EdgeRuntime exists in Supabase's runtime
     if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(work); else await work;
