@@ -1,8 +1,21 @@
-# Video Library v0.6
+# Video Library v0.7
 
 Save competitor videos from YouTube, Shorts, TikTok and Instagram Reels into libraries you share with friends,
 then study them, track the creators and plan your own versions. Free to run: Supabase free tier, a free static
 host, and free AI (Chrome's built-in AI, a free Gemini key, or Ollama on your computer).
+
+What's new in v0.7:
+- **Extension: tag while you save.** After the instant save, **+ Tag & note** on the page opens a small panel with your
+  library's hook and format chips, a new-tag box, folder and note. The save never waits for it.
+- **Extension: Track a creator from their profile** (YouTube channel, TikTok or Instagram profile; **Alt+Shift+T**). It goes to
+  Competitors through the same official-API checks as the web app (Instagram stays on Business Discovery; nothing is scraped).
+- **Extension: search your library** from the popup (titles, captions, notes, creators, tags), an **Inbox count** on the
+  toolbar icon (unread alerts first), a **settings page** and a shortcut list (Alt+Shift+V popup, S save, L library, T track).
+- **Android app 0.7.0:** recent saves with how each went, **Add note** right after sharing, dark mode.
+- **Hooks** are real opening lines only: long YouTube videos use their title (or a kept AI hook), never a description line;
+  Shorts, TikToks and Reels use the caption's first sentence only when it reads like a hook.
+- **Shorts** are told apart by the player's shape (YouTube's own answer), not by length: a 19-second horizontal clip is a video.
+- **Faster web app:** each page downloads when first opened (initial JavaScript 768 KB to 473 KB).
 
 What's new in v0.4 (phones):
 - **Phone app**: the web app installs on Android, iPhone and computers. A bottom tab bar on phones: Inbox, Library, Save, Alerts, More.
@@ -34,20 +47,20 @@ What's in v0.2:
 ### 1. Make the database (Supabase)
 1. Create a free project at supabase.com.
 2. Open **SQL Editor**. Paste and **Run** each file in `supabase/migrations/`, one at a time, in this order:
-   `20261224000001_core.sql`, `20261225000002_phases_2_to_5.sql`, `20261225000003_realtime_more.sql`, `20261225000004_v03.sql`, `20261227000005_v04_mobile.sql`, then `20261228000006_v06_creator_tools.sql`.
-   (Coming from v0.4 or v0.5: run only `20261228000006_v06_creator_tools.sql`. From v0.3: run the last two. From v0.2: the last three.)
+   `20261224000001_core.sql`, `20261225000002_phases_2_to_5.sql`, `20261225000003_realtime_more.sql`, `20261225000004_v03.sql`, `20261227000005_v04_mobile.sql`, `20261228000006_v06_creator_tools.sql`, then `20261229000007_v07_format_check.sql`.
+   (Coming from v0.6: run only `20261229000007_v07_format_check.sql`. From v0.4 or v0.5: the last two. From v0.3: the last three. From v0.2: the last four.)
 3. **Authentication > Sign In / Providers**: Email is on. To let friends in without a confirmation email, turn off **Confirm email**.
 4. **Project Settings > API**: copy the **Project URL** and the **anon public** key. The apps never ask anyone for them: the Project URL is built into
    each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.6.0.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.7.0.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.6.0.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.7.0.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
@@ -110,7 +123,7 @@ Renew the token every 60 days (repeat steps 3, 5 and 6). When it expires, the Co
 1. Open the web app on the phone. **Android (Chrome):** menu, **Install app**. **iPhone (Safari):** Share, **Add to Home Screen**.
 2. In the app open **More > Save from your phone**. It walks through each way, with your save address filled in:
    - **iPhone:** make a save key in **Settings > Save keys**, then build two Shortcuts (one in the Share menu, one for Back Tap or the Action button). Apple only imports Shortcut files that were shared through iCloud, so you build them from the steps (about 5 minutes).
-   - **Android:** the installed app is already in the Share menu. For one-tap saving and a Quick Settings tile, install `video-library-android-0.6.0.apk` (Android asks once to allow installs from Chrome or Files), open it and paste a save key (the save address is built in).
+   - **Android:** the installed app is already in the Share menu. For one-tap saving and a Quick Settings tile, install `video-library-android-0.7.0.apk` (Android asks once to allow installs from Chrome or Files), open it and paste a save key (the save address is built in).
 3. **YouTube playlist import** (library owner): in **Settings**, paste a playlist link. Make the playlist Unlisted in YouTube; Watch Later can't be read.
 4. **Import** (More > Import): pick the .zip from TikTok's **Download your data** or Instagram's **Download your information** (JSON format). It is read on the device; only video links are sent.
 
@@ -177,6 +190,46 @@ Every build talks to one library only, so nobody pastes a Project URL or key, an
   is ignored and removed from the address).
 - Your own copy: put your Project URL and config worker address in `apps/web/.env.production`, `apps/extension/.env.production`
   (also `WXT_WEB_APP_URL`) and the `SUPABASE_URL` / `CONFIG_URL` defaults in `apps/android/build.sh`, then build.
+
+## Extension, Android and fixes (v0.7.0)
+- **Extension 0.7.0**
+  - **+ Tag & note** on the page button after a save (and on videos already in the library): hook and format chips from the
+    library (most used first), a new-tag box (Enter adds), folder, note. Done patches the saved video; a note goes under any
+    note already there. Keys typed in the panel never reach the site's shortcuts. Esc closes, Ctrl+Enter is Done.
+  - **Track** on YouTube channel, TikTok and Instagram profile pages (any channel tab): adds the creator to Competitors of the
+    default library (`accounts` upsert, `tracked = true`), then asks `enrich-video` to find the channel / check the Instagram
+    account once, like the web app. **Tracked in Competitors** opens the page. Shortcut Alt+Shift+T.
+  - **Popup:** a Search tab (title, caption, notes, creator name or handle, tags; up to 20 newest, arrow keys and Enter open
+    the web app; `/` from anywhere outside a text box), "N waiting in your Inbox" with a link, a Track card on profiles.
+  - **Toolbar count:** unread alerts (red), else videos waiting in the default library's Inbox (purple). Choose alerts only,
+    Inbox only or nothing in Settings.
+  - **Settings page** (right-click the icon > Options): default library, toolbar count, page button extras on or off, web
+    app address, AI, and every keyboard shortcut with a **Change** link to `chrome://extensions/shortcuts`.
+  - The page script is 33 KB instead of 77 KB (the shared package no longer drags its validation library into it).
+- **Android 0.7.0** (versionCode 8, same signing key): the main screen lists the last 20 saves with Saved / Already saved /
+  Waiting to send / Refused and when (tap opens the video, Clear empties it; offline saves update once they go). Sharing
+  shows a small card with the answer and **Add note** for a few seconds, then closes by itself. Follows the phone's dark theme.
+- **Hooks:** one rule everywhere (Hooks page, product best hook): long YouTube videos use the title or a kept AI hook, never
+  a description line; Shorts/TikTok/Reels use the caption's first sentence if it reads like a hook (3 to 30 words, mostly
+  letters, no link, not a run of hashtags or mentions, no credits, "subscribe", codes or social handles), else the title.
+  The same line is listed once (the version with more views) and the source reads AI breakdown, Caption opening line or
+  Video title.
+- **Shorts:** `videos.list` now also asks for `player` with a size, whose shape follows the video's (taller than wide is a
+  Short). Length alone never makes a Short any more (it used to: up to 3 minutes counted). A watch?v= link shows as a YouTube
+  video at once; the daily run rechecks 50 older Shorts a day in one API call and turns only those YouTube says are wider
+  than tall back into long videos (no blind update of existing rows). Refresh details does the same for one video.
+- **Web app:** pages load on demand (initial JavaScript 767,790 to 472,585 bytes; 215 KB to 136 KB gzipped; React and
+  Supabase in their own cached files); a page that can't load says why and offers Reload.
+- **Fixed:** Calendar Undo could fail after a second move (it guessed the version); Settings started its profile read
+  during render and could stay disabled after a failed read; the alert level didn't follow changes; Import could run with
+  nothing ticked; Study mode downloaded every view reading of 200 videos; the Products board scanned every link per
+  product; a TikTok profile tracked with capitals never matched a visit (handles now lower-case and matched in any case);
+  a note sent with a link that was already saved was dropped when the video had a note (now added under it).
+- Deploy, in this order: run `supabase/migrations/20261229000007_v07_format_check.sql`; redeploy `track-accounts`,
+  `enrich-video`, `quick-save` and `telegram-webhook` (single-file builds in the v0.7.0 folder; JWT settings unchanged);
+  then the web build, and the extension and APK on `/download`. No new secrets.
+- Render check: `ICU_DATA=… CHROME=/path/to/chrome node e2e/render-v07.mjs` (every v0.6 check, plus the new pages and the
+  extension popup and settings page with `chrome.*` stubbed; made-up data only). Needs `npm run build` first.
 
 ## Creator tools and fixes (v0.6.0)
 - **Hooks** (new page): every opening line the team saved, from kept AI breakdowns and the first line of captions (and long

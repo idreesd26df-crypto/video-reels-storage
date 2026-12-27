@@ -55,9 +55,6 @@ body { min-height: 200px; }
 .plain-list li { max-width: 280px; }
 
 /* v0.7: search, Inbox link, shortcuts, options page */
-.input-icon { position: relative; }
-.input-icon svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; color: var(--text-3); pointer-events: none; }
-.input-icon .input { padding-left: 32px; }
 .aitem.is-cursor { border-color: var(--accent); background: var(--accent-soft); }
 .inbox-link { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border-radius: var(--r); background: var(--accent-soft); color: var(--accent); cursor: pointer; font-size: 13px; }
 .inbox-link:hover { filter: brightness(.97); } .inbox-link:focus-visible { box-shadow: var(--focus); }
