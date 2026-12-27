@@ -44,7 +44,7 @@ describe('buildPrompt and extractJson', () => {
 describe('providers', () => {
   it('Gemini sends the key in a header, not the URL, and reads the text', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: good }] } }] }), { status: 200 }));
-    const p = geminiProvider('made-up-key', 'gemini-2.5-flash', f as unknown as typeof fetch);
+    const p = geminiProvider('made-up-key', 'gemini-3.5-flash-lite', f as unknown as typeof fetch);
     expect(await p.available()).toBe(true);
     expect(await p.complete('hi', {})).toBe(good);
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];

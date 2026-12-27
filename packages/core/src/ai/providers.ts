@@ -2,7 +2,7 @@ import type { AiProvider } from './breakdown';
 
 type Fetch = typeof fetch;
 
-export function geminiProvider(apiKey: string | undefined, model = 'gemini-2.5-flash', f: Fetch = fetch): AiProvider {
+export function geminiProvider(apiKey: string | undefined, model = 'gemini-3.5-flash-lite', f: Fetch = fetch): AiProvider {
   return {
     id: 'gemini',
     label: 'Gemini (your key)',
