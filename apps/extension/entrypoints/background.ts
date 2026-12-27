@@ -9,6 +9,7 @@ import { VIDEO_LINK_PATTERNS, VIDEO_SITES, outcomeText } from '../lib/menus';
 import { readTabOf } from '../lib/detect';
 import { chromeTabs, injectIntoOpenTabs } from '../lib/inject';
 import { badgeFor } from '../lib/badge';
+import { ensureAlarms } from '../lib/alarms';
 
 export default defineBackground(() => {
   const service = new Service(chromeKV, new QueueDB(), makeClient, undefined, {
@@ -158,10 +159,11 @@ export default defineBackground(() => {
     // Tabs open before this install or update have no page script (or one cut off from the old version): put the new one in
     if (details.reason === 'install' || details.reason === 'update') void injectIntoOpenTabs().catch(() => 0);
     void refreshBadge(false);
-    chrome.alarms.create('vl-flush', { periodInMinutes: 1 });
-    chrome.alarms.create('vl-alerts', { periodInMinutes: 30, delayInMinutes: 1 });
+    void ensureAlarms(chrome.alarms).catch(() => undefined);
   });
-  chrome.runtime.onStartup.addListener(() => { void checkAlerts(false); service.flush().catch(() => undefined); });
+  chrome.runtime.onStartup.addListener(() => { void checkAlerts(false); service.flush().catch(() => undefined); void ensureAlarms(chrome.alarms).catch(() => undefined); });
+  // Each time the worker starts (Chrome may have dropped the timers on a restart)
+  void ensureAlarms(chrome.alarms).catch(() => undefined);
 
   chrome.contextMenus.onClicked.addListener((info, tab) => {
     if (info.menuItemId === 'vl-save-link' && info.linkUrl) void saveLinkFromMenu(info.linkUrl);

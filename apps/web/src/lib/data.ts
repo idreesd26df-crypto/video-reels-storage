@@ -7,8 +7,12 @@ export function useLive<T>(load: () => Promise<T>, tables: string[], libraryId: 
   const [error, setError] = useState('');
   const loadRef = useRef(load);
   loadRef.current = load;
+  // Only the newest request may set the data: an older, slower one (the previous video, before a live update) is dropped
+  const seq = useRef(0);
   const reload = useCallback(async () => {
-    try { setData(await loadRef.current()); setError(''); } catch (e) { setError((e as Error).message); }
+    const n = ++seq.current;
+    try { const v = await loadRef.current(); if (n === seq.current) { setData(v); setError(''); } }
+    catch (e) { if (n === seq.current) setError((e as Error).message); }
   }, []);
   useEffect(() => {
     void reload();

@@ -3,6 +3,7 @@ package app.videolibrary.saver;
 public final class SaverAccess {
   public static boolean validAddress(String a) { return Saver.validAddress(a); }
   public static boolean validKey(String k) { return Saver.validKey(k); }
+  public static boolean hasVideoLink(String t) { return Saver.hasVideoLink(t); }
   public static String post(String addr, String key, String text, String via) { return Saver.post(addr, key, text, via); }
   /** {status, message} of one request with the given time limits. */
   public static Object[] send(String addr, String key, String text, String via, int connectMs, int readMs) { Outbox.Result r = Saver.send(addr, key, text, via, connectMs, readMs); return new Object[] { r.status, r.message, r.retryLater() }; }

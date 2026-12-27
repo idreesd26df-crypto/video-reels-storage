@@ -186,7 +186,7 @@ export function HooksPage() {
           <button className="btn btn-ghost btn-icon btn-sm" onClick={() => setPicked(new Set())} aria-label="Clear ticks"><X /></button>
         </div>
       )}
-      {swipeOpen && <SwipeModal title={`${lib.name} hook swipe file`} hooks={chosen} ticked={picked.size > 0} onClose={() => setSwipeOpen(false)} />}
+      {swipeOpen && <SwipeModal title={`${lib.name}: hooks`} hooks={chosen} ticked={picked.size > 0} onClose={() => setSwipeOpen(false)} />}
       {assistFor && <AssistModal kind="script" videoId={assistFor.id} videoTitle={(assistFor.title ?? assistFor.caption ?? 'saved video').slice(0, 80)} onClose={() => setAssistFor(null)} />}
     </div>
   );
@@ -201,7 +201,7 @@ function SwipeModal({ title, hooks, ticked, onClose }: { title: string; hooks: H
   return (
     <Modal title="Swipe file" onClose={onClose}>
       <p className="muted small">{hooks.length} hook{hooks.length === 1 ? '' : 's'} ({ticked ? 'the ones you ticked' : 'everything shown'}), grouped by hook type ({types} group{types === 1 ? '' : 's'}), best first.</p>
-      <div className="swipe-actions">
+      <div className="swipefile-actions">
         <button className="btn btn-primary btn-lg" onClick={async () => toast((await copyText(swipeText(hooks))) ? 'Copied: paste it into your notes or script' : 'Copy failed', 'info')}><Copy /> Copy all</button>
         <button className="btn btn-secondary btn-lg" onClick={() => downloadText(`${file}.md`, swipeMarkdown(title, hooks, date), 'text/markdown')}><FileText /> Markdown (.md)</button>
         <button className="btn btn-secondary btn-lg" onClick={() => downloadCsv(`${file}.csv`, swipeCsv(hooks))}><Download /> Spreadsheet (.csv)</button>

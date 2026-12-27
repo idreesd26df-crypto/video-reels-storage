@@ -430,8 +430,8 @@ kbd { font: 500 11px/1 var(--mono); padding: 2px 5px; border-radius: 5px; backgr
 .hook-pick input { flex: none; width: 18px; height: 18px; margin: 4px 0 0; accent-color: var(--accent); cursor: pointer; }
 .hook-picked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-sm); }
 .pick-bar { position: sticky; bottom: 12px; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding: 8px 12px; box-shadow: var(--shadow-lg); }
-.swipe-actions { display: grid; gap: var(--s2); }
-.swipe-actions .btn { justify-content: flex-start; }
+.swipefile-actions { display: grid; gap: var(--s2); }
+.swipefile-actions .btn { justify-content: flex-start; }
 .sheet-grab { display: none; }
 .week { display: grid; gap: var(--s3); }
 .week-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
@@ -487,7 +487,7 @@ kbd { font: 500 11px/1 var(--mono); padding: 2px 5px; border-radius: 5px; backgr
   .hook-actions .btn { flex: 1 1 auto; }
   .more-list a, .more-list .link-btn { min-height: 52px; }
 }
-@keyframes sheet { from { transform: translateY(24px); opacity: .6; } }
+@keyframes sheet { from { transform: translateY(32px); } }
 @media (prefers-reduced-motion: reduce) { .modal { animation: none; } }
 @media print { .pick-bar, .tabbar, .sidebar, .phone-top { display: none !important; } }
 .week-unscheduled { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
@@ -504,3 +504,16 @@ kbd { font: 500 11px/1 var(--mono); padding: 2px 5px; border-radius: 5px; backgr
 .drawer .paste-product-row, .modal .paste-product-row { grid-template-columns: 1fr; }
 @media (max-width: 720px) { .paste-product-row { grid-template-columns: 1fr; } .paste-product-row .paste-price { max-width: none; } }
 @media (max-width: 720px) { .input-with-btn .input { height: 52px; } }
+/* Toasts never cover the bar or the sticky Save button they report on */
+@media (max-width: 720px) {
+  body:has(.pick-bar) .toasts, body:has(.save-main) .toasts { bottom: calc(env(safe-area-inset-bottom) + 136px); }
+}
+/* The video panel on small phones: the counts used to push it 27 px wider than the screen */
+.stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.stats dd { overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .detail { grid-template-columns: 96px minmax(0, 1fr); gap: var(--s3); }
+  .stats div { padding: 6px 8px; }
+  .stats dt { font-size: 10px; letter-spacing: .02em; }
+  .stats dd { font-size: 15px; }
+}

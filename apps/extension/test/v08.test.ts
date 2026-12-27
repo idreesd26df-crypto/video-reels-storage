@@ -77,3 +77,15 @@ describe('page button for products', () => {
     expect(productButtonLabel([])).toBe('');
   });
 });
+
+describe('background timers', () => {
+  it('makes again only the timers Chrome dropped (after a browser restart), never doubling one', async () => {
+    const { ensureAlarms } = await import('../lib/alarms');
+    const have = new Map<string, unknown>([['vl-flush', {}]]);
+    const api = { get: vi.fn(async (n: string) => (have.has(n) ? { name: n } : undefined)), create: vi.fn((n: string, info: unknown) => { have.set(n, info); }) };
+    expect(await ensureAlarms(api)).toEqual(['vl-alerts']);
+    expect(api.create).toHaveBeenCalledWith('vl-alerts', { periodInMinutes: 30, delayInMinutes: 1 });
+    expect(await ensureAlarms(api)).toEqual([]);
+    expect(api.create).toHaveBeenCalledTimes(1);
+  });
+});

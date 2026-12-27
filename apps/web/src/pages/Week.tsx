@@ -33,7 +33,7 @@ export function WeekPage() {
         <div className="row wrap">
           <div className="segmented" role="group" aria-label="Week">
             <button onClick={() => setMonday(addDays(monday, -7))} aria-label="Previous week"><ChevronLeft /></button>
-            <button onClick={() => setMonday(mondayOf(today))} aria-pressed={isThisWeek}>This week</button>
+            <button onClick={() => setMonday(mondayOf(today))} aria-checked={isThisWeek} role="switch">This week</button>
             <button onClick={() => setMonday(addDays(monday, 7))} aria-label="Next week"><ChevronRight /></button>
           </div>
           {edit && <button className="btn btn-primary" onClick={() => setOpen({ item: null, due: isThisWeek ? today : monday, assignee: userId })}><Plus /> New idea</button>}
@@ -58,12 +58,12 @@ export function WeekPage() {
             {plan.days.map((d) => {
               const list = plan.rows.flatMap((r) => (r.days[d] ?? []).map((it) => ({ it, who: r.name })));
               return (
-                <section key={d} className="card stack-sm" style={{ padding: 'var(--s3)' }} aria-label={dayName(d, 'long')}>
+                <section key={d} className={`card stack-sm ${list.length ? '' : 'week-empty-day'}`} style={{ padding: list.length ? 'var(--s3)' : '4px var(--s3)' }} aria-label={dayName(d, 'long')}>
                   <div className="row-between">
-                    <h2 className={`small ${d === today ? 'accent-text' : ''}`}>{dayName(d, 'long')}{d === today ? ' · today' : ''}</h2>
+                    <h2 className={`small ${d === today ? 'accent-text' : ''}`}>{dayName(d, 'long')}{d === today ? ' · today' : ''}{list.length ? '' : <span className="faint" style={{ fontWeight: 400 }}> · nothing planned</span>}</h2>
                     {edit && <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setOpen({ item: null, due: d, assignee: userId })} aria-label={`New idea on ${dayName(d, 'long')}`}><Plus /></button>}
                   </div>
-                  {list.length === 0 ? <p className="faint small">Nothing planned</p> : list.map(({ it, who }) => (
+                  {list.length === 0 ? null : list.map(({ it, who }) => (
                     <div key={it.id} className="row" style={{ alignItems: 'flex-start' }}>
                       <span className="avatar avatar-sm" title={who}>{who === NOBODY ? '?' : initials(who)}</span>
                       <div className="grow" style={{ minWidth: 0 }}><IdeaChip it={it} onOpen={() => openItem(it)} /></div>

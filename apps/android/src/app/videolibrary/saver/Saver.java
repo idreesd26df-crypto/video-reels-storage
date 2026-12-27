@@ -50,11 +50,21 @@ final class Saver {
     boolean inLibrary() { return Recent.SAVED.equals(status) || Recent.EXISTS.equals(status); }
   }
 
+  private static final java.util.regex.Pattern VIDEO_HOST = java.util.regex.Pattern.compile(
+      "https?://(?:[a-z0-9-]+\\.)*(?:youtube\\.com|youtu\\.be|tiktok\\.com|instagram\\.com)(?:[/?#:]|$)", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+  /** True when the shared text holds a YouTube, TikTok or Instagram link (the library checks the rest). */
+  static boolean hasVideoLink(String text) { return text != null && VIDEO_HOST.matcher(text).find(); }
+
+  static final String NOT_A_VIDEO = "That isn't a YouTube, TikTok or Instagram link, so nothing was saved. Share a video from one of those apps.";
+
   static Outcome saveWithOutcome(Context c, String text, String via) {
     SharedPreferences p = prefs(c);
     String address = address(p), key = p.getString("key", "");
     if (!validAddress(address) || !validKey(key)) return new Outcome(Recent.REFUSED, "Open Video Library Saver and paste your save key first.");
     if (text == null || text.trim().isEmpty()) return new Outcome(Recent.REFUSED, "Nothing to save. Copy or share a video link first.");
+    // A web page, a product or plain text: say so now, instead of keeping it offline and refusing it later
+    if (!hasVideoLink(text)) return new Outcome(Recent.REFUSED, NOT_A_VIDEO);
     Outbox.Result r = send(address, key, text, via, null, CONNECT_MS, READ_MS);
     long now = System.currentTimeMillis();
     if (r.retryLater()) {
