@@ -41,13 +41,13 @@ What's in v0.2:
    each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.4.2.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.5.0.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.4.2.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.5.0.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
@@ -109,7 +109,7 @@ Renew the token every 60 days (repeat steps 3, 5 and 6). When it expires, the Co
 1. Open the web app on the phone. **Android (Chrome):** menu, **Install app**. **iPhone (Safari):** Share, **Add to Home Screen**.
 2. In the app open **More > Save from your phone**. It walks through each way, with your save address filled in:
    - **iPhone:** make a save key in **Settings > Save keys**, then build two Shortcuts (one in the Share menu, one for Back Tap or the Action button). Apple only imports Shortcut files that were shared through iCloud, so you build them from the steps (about 5 minutes).
-   - **Android:** the installed app is already in the Share menu. For one-tap saving and a Quick Settings tile, install `video-library-android-0.4.2.apk` (Android asks once to allow installs from Chrome or Files), open it and paste a save key (the save address is built in).
+   - **Android:** the installed app is already in the Share menu. For one-tap saving and a Quick Settings tile, install `video-library-android-0.5.0.apk` (Android asks once to allow installs from Chrome or Files), open it and paste a save key (the save address is built in).
 3. **YouTube playlist import** (library owner): in **Settings**, paste a playlist link. Make the playlist Unlisted in YouTube; Watch Later can't be read.
 4. **Import** (More > Import): pick the .zip from TikTok's **Download your data** or Instagram's **Download your information** (JSON format). It is read on the device; only video links are sent.
 
@@ -159,7 +159,7 @@ again afterwards for a production build.
 Android app: `ANDROID_JAR=path/to/android.jar apps/android/build.sh` (`SUPABASE_URL= CONFIG_URL=` gives a build with no save address).
 All tests use made-up data only.
 
-## Built-in library (v0.4.2)
+## Built-in library (since v0.4.2)
 Every build talks to one library only, so nobody pastes a Project URL or key, and there is no connect form:
 - The **project URL** is public and set at build time: `apps/web/.env.production` (`VITE_SUPABASE_URL`),
   `apps/extension/.env.production` (`WXT_SUPABASE_URL`, plus `WXT_WEB_APP_URL`) and `apps/android/build.sh` (`SUPABASE_URL`).
@@ -176,6 +176,30 @@ Every build talks to one library only, so nobody pastes a Project URL or key, an
   is ignored and removed from the address).
 - Your own copy: put your Project URL and config worker address in `apps/web/.env.production`, `apps/extension/.env.production`
   (also `WXT_WEB_APP_URL`) and the `SUPABASE_URL` / `CONFIG_URL` defaults in `apps/android/build.sh`, then build.
+
+## Instant saving and faster browsing (v0.5.0)
+- **Save is instant everywhere.** The web app puts each save in an outbox in the browser, clears the box and says Saved at
+  once, so the next link can be pasted right away. A sender in the background sends it straight away and retries by itself
+  (1 s, 2 s, 4 s … up to 2 minutes, again when the connection is back and when the app opens). **Recent saves** on the Save
+  page shows each one: Sending…, Saved (Open), Already in the library (who saved it), or the reason it failed with Retry.
+  Paste several links at once (one per line, up to 50) to save them all. Enter saves; Shift+Enter makes a new line.
+- **Nothing waits forever.** Every step has a time limit: the sign-in check 4 s (then the login stored in the browser is used),
+  the save request 12 s, short TikTok/Instagram share links 5 s in total on the server (then a clear "press Retry" answer),
+  each database call in `quick-save` 10 s. Details, AI and friends' push alerts run after the answer.
+- **Extension:** the page button saves with what the page shows and says Saved as soon as the library has it; captions
+  follow afterwards. A failure shows the reason on the button ("Couldn't save: … · click to retry"); saves that can't go are
+  kept and retried every minute. A video already in your library shows **Saved by <name>** (click to open it).
+  Right-click any YouTube, TikTok or Instagram link: **Save link to Video Library**, without opening it.
+- **Android app:** time limits on every request; saves made with no connection are kept on the phone and sent by themselves
+  when the network is back (and when the app opens).
+- **Library:** search matches every word across titles, captions, kept AI hooks, notes, creators, savers and tags (press `/`);
+  filters for who saved it and when; select several (checkbox, or `x`) to tag, move, archive or add to the pipeline at once;
+  `j`/`k` to move, Enter to open, `v` to watch the original, `?` for the list; Copy link and Copy hook/caption on each card.
+- **This week:** the biggest outliers and most viewed saves of the week (or 30/90 days), who saved most, and the hooks and
+  formats that came up.
+- Deploy: the web build and the extension and APK on `/download`; redeploy the `quick-save` function (and `telegram-webhook`
+  for the 5 s short-link limit). No database change.
+- Render check without Docker: `CHROME=/path/to/chrome node e2e/render-v05.mjs` (all requests stubbed with made-up data).
 
 ## Layout
 - `packages/core`: page readers, profile reader, captions, AI breakdown and providers, maths, design system CSS

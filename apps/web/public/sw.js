@@ -1,6 +1,6 @@
 // Video Library service worker: opens the app with no connection, and shows push alerts.
 // It caches the app's own files only. Library data always comes live from Supabase.
-const CACHE = 'vl-app-v4';
+const CACHE = 'vl-app-v5';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './index.html', './manifest.webmanifest', './icons/icon-192.png'])).then(() => self.skipWaiting()));
