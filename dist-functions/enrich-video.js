@@ -1,4 +1,4 @@
-// _shared/enrich.ts
+// supabase/functions/_shared/enrich.ts
 var obj = (v) => v && typeof v === "object" ? v : {};
 var s = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
 var n = (v) => typeof v === "string" && /^\d+$/.test(v) ? Number(v) : typeof v === "number" ? v : void 0;
@@ -108,7 +108,7 @@ function igErrorMessage(body, status) {
   return msg.slice(0, 200);
 }
 
-// _shared/enrich-run.ts
+// supabase/functions/_shared/enrich-run.ts
 var env = (k) => typeof Deno !== "undefined" ? Deno.env.get(k) : void 0;
 async function enrichVideo(db, video) {
   const filled = [];
@@ -154,7 +154,7 @@ async function enrichVideo(db, video) {
         filled.push("format");
       }
       await db.update("videos", `id=eq.${video.id}`, patch);
-      filled.push("title", "published_at", "thumbnail_url");
+      for (const k of ["title", "published_at", "thumbnail_url"]) if (patch[k] && patch[k] !== video[k]) filled.push(k);
       if (Object.keys(yt.stats).length) {
         await db.insert("video_stats", { library_id: video.library_id, video_id: video.id, ...yt.stats, source: "api" });
         filled.push("stats");
@@ -190,7 +190,7 @@ async function enrichVideo(db, video) {
   }
 }
 
-// _shared/webpush.ts
+// supabase/functions/_shared/webpush.ts
 var enc = new TextEncoder();
 function b64u(bytes) {
   let s2 = "";
@@ -276,7 +276,7 @@ async function sendPush(target, message, keys, f = fetch) {
   return res.ok ? "ok" : "failed";
 }
 
-// _shared/push-run.ts
+// supabase/functions/_shared/push-run.ts
 function vapidKeys() {
   const publicKey = Deno.env.get("VAPID_PUBLIC_KEY");
   const privateKey = Deno.env.get("VAPID_PRIVATE_KEY");
@@ -322,12 +322,14 @@ async function notifyFriends(service, videoId) {
   }, true);
 }
 
-// _shared/rest.ts
+// supabase/functions/_shared/rest.ts
 var Rest = class {
-  constructor(base, apikey, auth) {
+  /** timeoutMs: optional limit per request; a request that takes longer fails with code 'timeout'. */
+  constructor(base, apikey, auth, timeoutMs) {
     this.base = base;
     this.apikey = apikey;
     this.auth = auth;
+    this.timeoutMs = timeoutMs;
   }
   async call(method, path, body, prefer) {
     const res = await fetch(`${this.base}/rest/v1/${path}`, {
@@ -338,7 +340,13 @@ var Rest = class {
         "Content-Type": "application/json",
         ...prefer ? { Prefer: prefer } : {}
       },
-      body: body === void 0 ? void 0 : JSON.stringify(body)
+      body: body === void 0 ? void 0 : JSON.stringify(body),
+      ...this.timeoutMs ? { signal: AbortSignal.timeout(this.timeoutMs) } : {}
+    }).catch((e) => {
+      const timedOut = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+      const err = new Error(timedOut ? "The database took too long to answer" : "Could not reach the database");
+      err.code = timedOut ? "timeout" : "network";
+      throw err;
     });
     const text = await res.text();
     const data = text ? JSON.parse(text) : null;
@@ -366,7 +374,7 @@ var Rest = class {
   }
 };
 
-// enrich-video/index.ts
+// supabase/functions/enrich-video/index.ts
 var cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -398,6 +406,8 @@ Deno.serve(async (req) => {
     return json({ error: e.message }, 500);
   }
   if (!video) return json({ error: "not found" }, 404);
+  const writable = await db.rpc("can_write", { lib: video.library_id }).catch(() => null);
+  if (writable !== true) return json({ error: "You can only view this library, so you can't refresh its videos" }, 403);
   const result = await enrichVideo(db, video);
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (serviceKey && video.source === "saved") {

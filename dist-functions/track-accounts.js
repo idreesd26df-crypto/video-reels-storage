@@ -1,9 +1,11 @@
-// _shared/rest.ts
+// supabase/functions/_shared/rest.ts
 var Rest = class {
-  constructor(base, apikey, auth) {
+  /** timeoutMs: optional limit per request; a request that takes longer fails with code 'timeout'. */
+  constructor(base, apikey, auth, timeoutMs) {
     this.base = base;
     this.apikey = apikey;
     this.auth = auth;
+    this.timeoutMs = timeoutMs;
   }
   async call(method, path, body, prefer) {
     const res = await fetch(`${this.base}/rest/v1/${path}`, {
@@ -14,7 +16,13 @@ var Rest = class {
         "Content-Type": "application/json",
         ...prefer ? { Prefer: prefer } : {}
       },
-      body: body === void 0 ? void 0 : JSON.stringify(body)
+      body: body === void 0 ? void 0 : JSON.stringify(body),
+      ...this.timeoutMs ? { signal: AbortSignal.timeout(this.timeoutMs) } : {}
+    }).catch((e) => {
+      const timedOut = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+      const err = new Error(timedOut ? "The database took too long to answer" : "Could not reach the database");
+      err.code = timedOut ? "timeout" : "network";
+      throw err;
     });
     const text = await res.text();
     const data = text ? JSON.parse(text) : null;
@@ -42,120 +50,7 @@ var Rest = class {
   }
 };
 
-// _shared/webpush.ts
-var enc = new TextEncoder();
-function b64u(bytes) {
-  let s2 = "";
-  for (const b of bytes) s2 += String.fromCharCode(b);
-  return btoa(s2).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-function fromB64u(s2) {
-  const pad = s2.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s2.length + 3) % 4);
-  const bin = atob(pad);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-var concat = (...a) => {
-  const out = new Uint8Array(a.reduce((n2, x) => n2 + x.length, 0));
-  let o = 0;
-  for (const x of a) {
-    out.set(x, o);
-    o += x.length;
-  }
-  return out;
-};
-async function hkdf(salt, ikm, info, bytes) {
-  const key = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, key, bytes * 8));
-}
-async function encryptPayload(target, payload, salt = crypto.getRandomValues(new Uint8Array(16))) {
-  const uaPublic = fromB64u(target.p256dh);
-  const authSecret = fromB64u(target.auth);
-  if (uaPublic.length !== 65 || authSecret.length < 16) throw new Error("bad subscription keys");
-  const as = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
-  const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", as.publicKey));
-  const uaKey = await crypto.subtle.importKey("raw", uaPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
-  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, as.privateKey, 256));
-  const ikm = await hkdf(authSecret, shared, concat(enc.encode("WebPush: info\0"), uaPublic, asPublic), 32);
-  const cek = await hkdf(salt, ikm, enc.encode("Content-Encoding: aes128gcm\0"), 16);
-  const nonce = await hkdf(salt, ikm, enc.encode("Content-Encoding: nonce\0"), 12);
-  const key = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
-  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, key, concat(payload, new Uint8Array([2]))));
-  const header = new Uint8Array(16 + 4 + 1 + 65);
-  header.set(salt, 0);
-  new DataView(header.buffer).setUint32(16, 4096);
-  header[20] = 65;
-  header.set(asPublic, 21);
-  return concat(header, cipher);
-}
-async function vapidAuth(endpoint, keys, now = Math.floor(Date.now() / 1e3)) {
-  const pub = fromB64u(keys.publicKey);
-  if (pub.length !== 65) throw new Error("VAPID public key must be 65 bytes");
-  const jwk = { kty: "EC", crv: "P-256", x: b64u(pub.slice(1, 33)), y: b64u(pub.slice(33, 65)), d: keys.privateKey, ext: true };
-  const key = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
-  const head = b64u(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
-  const body = b64u(enc.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: now + 12 * 3600, sub: keys.subject })));
-  const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(`${head}.${body}`)));
-  return `vapid t=${head}.${body}.${b64u(sig)}, k=${keys.publicKey}`;
-}
-function knownPushService(endpoint) {
-  let u;
-  try {
-    u = new URL(endpoint);
-  } catch {
-    return false;
-  }
-  if (u.protocol !== "https:" || u.port) return false;
-  const h = u.hostname.toLowerCase();
-  return h === "fcm.googleapis.com" || h === "updates.push.services.mozilla.com" || h === "web.push.apple.com" || h.endsWith(".push.apple.com") || h.endsWith(".notify.windows.com");
-}
-async function sendPush(target, message, keys, f = fetch) {
-  if (!knownPushService(target.endpoint)) return "gone";
-  const body = await encryptPayload(target, enc.encode(JSON.stringify(message)));
-  const res = await f(target.endpoint, {
-    method: "POST",
-    headers: { Authorization: await vapidAuth(target.endpoint, keys), "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: "86400", Urgency: "normal" },
-    body,
-    signal: AbortSignal.timeout(8e3)
-  }).catch(() => null);
-  if (!res) return "failed";
-  try {
-    await res.body?.cancel();
-  } catch {
-  }
-  if (res.status === 404 || res.status === 410) return "gone";
-  return res.ok ? "ok" : "failed";
-}
-
-// _shared/push-run.ts
-function vapidKeys() {
-  const publicKey = Deno.env.get("VAPID_PUBLIC_KEY");
-  const privateKey = Deno.env.get("VAPID_PRIVATE_KEY");
-  if (!publicKey || !privateKey) return null;
-  return { publicKey, privateKey, subject: Deno.env.get("VAPID_SUBJECT") ?? "mailto:video-library@example.com" };
-}
-function appLink(path) {
-  const base = Deno.env.get("APP_URL");
-  return base && /^https?:\/\//.test(base) ? `${base.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}` : void 0;
-}
-async function pushToUsers(service, userIds, message, onlyFriendSaves = false) {
-  const keys = vapidKeys();
-  if (!keys || !userIds.length) return 0;
-  const subs = await service.select(
-    "push_subscriptions",
-    `user_id=in.(${userIds.join(",")})${onlyFriendSaves ? "&friend_saves=eq.true" : ""}&select=id,endpoint,p256dh,auth`
-  );
-  let sent = 0;
-  for (const s2 of subs) {
-    const r = await sendPush(s2, message, keys).catch(() => "failed");
-    if (r === "ok") sent++;
-    if (r === "gone") await service.call("DELETE", `push_subscriptions?id=eq.${s2.id}`).catch(() => void 0);
-  }
-  return sent;
-}
-
-// _shared/enrich.ts
+// supabase/functions/_shared/enrich.ts
 var obj = (v) => v && typeof v === "object" ? v : {};
 var s = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
 var n = (v) => typeof v === "string" && /^\d+$/.test(v) ? Number(v) : typeof v === "number" ? v : void 0;
@@ -191,6 +86,15 @@ function parseYouTubeVideo(body) {
   put("channel_title", s(sn.channelTitle));
   const dur = s(cd.duration);
   put("duration_seconds", dur ? isoDurationSeconds(dur) : void 0);
+  return out;
+}
+function parseTikTokOembed(body) {
+  const b = obj(body);
+  const out = {};
+  const t = s(b.title), a = s(b.author_unique_id), th = httpUrl(b.thumbnail_url);
+  if (t) out.title = t;
+  if (a) out.author_handle = a;
+  if (th) out.thumbnail_url = th;
   return out;
 }
 function uploadsPlaylistId(channelId) {
@@ -283,7 +187,206 @@ function igErrorMessage(body, status) {
   return msg.slice(0, 200);
 }
 
-// track-accounts/index.ts
+// supabase/functions/_shared/enrich-run.ts
+var env = (k) => typeof Deno !== "undefined" ? Deno.env.get(k) : void 0;
+function missingDetailsQuery(nowMs, limit = 25, days = 60) {
+  const since = new Date(nowMs - days * 864e5).toISOString();
+  return `source=eq.saved&title=is.null&enrich_attempts=lt.3&created_at=gte.${since}&platform=in.(youtube,tiktok)&select=*&order=created_at.desc&limit=${Math.max(1, Math.min(limit, 50))}`;
+}
+async function enrichVideo(db, video) {
+  const filled = [];
+  try {
+    if (video.platform === "youtube") {
+      const key = env("YOUTUBE_API_KEY");
+      if (!key) return { filled, note: "YOUTUBE_API_KEY is not set" };
+      const api = new URL(`${env("YOUTUBE_API_BASE") ?? "https://www.googleapis.com/youtube/v3"}/videos`);
+      api.searchParams.set("part", "snippet,statistics,contentDetails");
+      api.searchParams.set("id", video.platform_id);
+      api.searchParams.set("key", key);
+      const res = await fetch(api, { signal: AbortSignal.timeout(8e3) });
+      if (!res.ok) return { filled, note: `YouTube API answered ${res.status}` };
+      const yt = parseYouTubeVideo(await res.json());
+      if (!yt) return { filled, note: "video not found on YouTube" };
+      let accountId = video.account_id;
+      if (yt.channel_id) {
+        const [acc] = await db.upsert("accounts", {
+          library_id: video.library_id,
+          platform: "youtube",
+          handle: yt.channel_id,
+          platform_account_id: yt.channel_id,
+          display_name: yt.channel_title ?? null,
+          url: `https://www.youtube.com/channel/${yt.channel_id}`,
+          updated_at: (/* @__PURE__ */ new Date()).toISOString()
+        }, "library_id,platform,handle");
+        if (acc) {
+          accountId = acc.id;
+          filled.push("account");
+        }
+      }
+      const patch = {
+        title: yt.title ?? video.title,
+        caption: video.caption ?? yt.caption ?? null,
+        published_at: yt.published_at ?? video.published_at,
+        thumbnail_url: yt.thumbnail_url ?? video.thumbnail_url,
+        account_id: accountId,
+        updated_at: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      if (!["extension", "tracked"].includes(video.saved_via ?? "extension") && yt.duration_seconds != null && !String(video.url).includes("/shorts/")) {
+        patch.format = formatFromDuration(yt.duration_seconds);
+        if (patch.format === "short") patch.url = `https://www.youtube.com/shorts/${video.platform_id}`;
+        filled.push("format");
+      }
+      await db.update("videos", `id=eq.${video.id}`, patch);
+      for (const k of ["title", "published_at", "thumbnail_url"]) if (patch[k] && patch[k] !== video[k]) filled.push(k);
+      if (Object.keys(yt.stats).length) {
+        await db.insert("video_stats", { library_id: video.library_id, video_id: video.id, ...yt.stats, source: "api" });
+        filled.push("stats");
+      }
+    } else if (video.platform === "tiktok") {
+      const api = new URL(env("TIKTOK_OEMBED_URL") ?? "https://www.tiktok.com/oembed");
+      api.searchParams.set("url", video.url);
+      const res = await fetch(api, { signal: AbortSignal.timeout(8e3) });
+      if (!res.ok) return { filled, note: `TikTok oEmbed answered ${res.status}` };
+      const o = parseTikTokOembed(await res.json());
+      const patch = {};
+      if (!video.title && o.title) patch.title = o.title;
+      if (!video.thumbnail_url && o.thumbnail_url) patch.thumbnail_url = o.thumbnail_url;
+      if (!video.account_id && o.author_handle && /^[A-Za-z0-9._]{1,40}$/.test(o.author_handle)) {
+        const [acc] = await db.upsert("accounts", {
+          library_id: video.library_id,
+          platform: "tiktok",
+          handle: o.author_handle,
+          url: `https://www.tiktok.com/@${o.author_handle}`,
+          updated_at: (/* @__PURE__ */ new Date()).toISOString()
+        }, "library_id,platform,handle");
+        if (acc) patch.account_id = acc.id;
+        if (/\/@\/video\/|\/share\/video\/|\/embed\//.test(video.url)) patch.url = `https://www.tiktok.com/@${o.author_handle}/video/${video.platform_id}`;
+      }
+      if (Object.keys(patch).length) {
+        await db.update("videos", `id=eq.${video.id}`, { ...patch, updated_at: (/* @__PURE__ */ new Date()).toISOString() });
+        filled.push(...Object.keys(patch));
+      }
+    }
+    return { filled };
+  } catch (e) {
+    return { filled, note: `lookup failed: ${e.message}` };
+  }
+}
+
+// supabase/functions/_shared/webpush.ts
+var enc = new TextEncoder();
+function b64u(bytes) {
+  let s2 = "";
+  for (const b of bytes) s2 += String.fromCharCode(b);
+  return btoa(s2).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function fromB64u(s2) {
+  const pad = s2.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s2.length + 3) % 4);
+  const bin = atob(pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+var concat = (...a) => {
+  const out = new Uint8Array(a.reduce((n2, x) => n2 + x.length, 0));
+  let o = 0;
+  for (const x of a) {
+    out.set(x, o);
+    o += x.length;
+  }
+  return out;
+};
+async function hkdf(salt, ikm, info, bytes) {
+  const key = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, key, bytes * 8));
+}
+async function encryptPayload(target, payload, salt = crypto.getRandomValues(new Uint8Array(16))) {
+  const uaPublic = fromB64u(target.p256dh);
+  const authSecret = fromB64u(target.auth);
+  if (uaPublic.length !== 65 || authSecret.length < 16) throw new Error("bad subscription keys");
+  const as = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", as.publicKey));
+  const uaKey = await crypto.subtle.importKey("raw", uaPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, as.privateKey, 256));
+  const ikm = await hkdf(authSecret, shared, concat(enc.encode("WebPush: info\0"), uaPublic, asPublic), 32);
+  const cek = await hkdf(salt, ikm, enc.encode("Content-Encoding: aes128gcm\0"), 16);
+  const nonce = await hkdf(salt, ikm, enc.encode("Content-Encoding: nonce\0"), 12);
+  const key = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, key, concat(payload, new Uint8Array([2]))));
+  const header = new Uint8Array(16 + 4 + 1 + 65);
+  header.set(salt, 0);
+  new DataView(header.buffer).setUint32(16, 4096);
+  header[20] = 65;
+  header.set(asPublic, 21);
+  return concat(header, cipher);
+}
+async function vapidAuth(endpoint, keys, now = Math.floor(Date.now() / 1e3)) {
+  const pub = fromB64u(keys.publicKey);
+  if (pub.length !== 65) throw new Error("VAPID public key must be 65 bytes");
+  const jwk = { kty: "EC", crv: "P-256", x: b64u(pub.slice(1, 33)), y: b64u(pub.slice(33, 65)), d: keys.privateKey, ext: true };
+  const key = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const head = b64u(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const body = b64u(enc.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: now + 12 * 3600, sub: keys.subject })));
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(`${head}.${body}`)));
+  return `vapid t=${head}.${body}.${b64u(sig)}, k=${keys.publicKey}`;
+}
+function knownPushService(endpoint) {
+  let u;
+  try {
+    u = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "https:" || u.port) return false;
+  const h = u.hostname.toLowerCase();
+  return h === "fcm.googleapis.com" || h === "updates.push.services.mozilla.com" || h === "web.push.apple.com" || h.endsWith(".push.apple.com") || h.endsWith(".notify.windows.com");
+}
+async function sendPush(target, message, keys, f = fetch) {
+  if (!knownPushService(target.endpoint)) return "gone";
+  const body = await encryptPayload(target, enc.encode(JSON.stringify(message)));
+  const res = await f(target.endpoint, {
+    method: "POST",
+    headers: { Authorization: await vapidAuth(target.endpoint, keys), "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: "86400", Urgency: "normal" },
+    body,
+    signal: AbortSignal.timeout(8e3)
+  }).catch(() => null);
+  if (!res) return "failed";
+  try {
+    await res.body?.cancel();
+  } catch {
+  }
+  if (res.status === 404 || res.status === 410) return "gone";
+  return res.ok ? "ok" : "failed";
+}
+
+// supabase/functions/_shared/push-run.ts
+function vapidKeys() {
+  const publicKey = Deno.env.get("VAPID_PUBLIC_KEY");
+  const privateKey = Deno.env.get("VAPID_PRIVATE_KEY");
+  if (!publicKey || !privateKey) return null;
+  return { publicKey, privateKey, subject: Deno.env.get("VAPID_SUBJECT") ?? "mailto:video-library@example.com" };
+}
+function appLink(path) {
+  const base = Deno.env.get("APP_URL");
+  return base && /^https?:\/\//.test(base) ? `${base.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}` : void 0;
+}
+async function pushToUsers(service, userIds, message, onlyFriendSaves = false) {
+  const keys = vapidKeys();
+  if (!keys || !userIds.length) return 0;
+  const subs = await service.select(
+    "push_subscriptions",
+    `user_id=in.(${userIds.join(",")})${onlyFriendSaves ? "&friend_saves=eq.true" : ""}&select=id,endpoint,p256dh,auth`
+  );
+  let sent = 0;
+  for (const s2 of subs) {
+    const r = await sendPush(s2, message, keys).catch(() => "failed");
+    if (r === "ok") sent++;
+    if (r === "gone") await service.call("DELETE", `push_subscriptions?id=eq.${s2.id}`).catch(() => void 0);
+  }
+  return sent;
+}
+
+// supabase/functions/track-accounts/index.ts
 var json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 function safeEqual(a, b) {
   if (a.length !== b.length) return false;
@@ -295,6 +398,7 @@ Deno.serve(async (req) => {
   const secret = Deno.env.get("CRON_SECRET");
   const given = req.headers.get("x-cron-secret") ?? "";
   if (!secret || secret.length < 16 || !safeEqual(given, secret)) return json({ error: "forbidden" }, 403);
+  const started = Date.now();
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   const db = new Rest(Deno.env.get("SUPABASE_URL"), serviceKey, `Bearer ${serviceKey}`);
   const ytKey = Deno.env.get("YOUTUBE_API_KEY");
@@ -307,7 +411,7 @@ Deno.serve(async (req) => {
     if (!r.ok) throw new Error(`YouTube ${path} answered ${r.status}`);
     return r.json();
   };
-  const report = { channels: 0, instagram: 0, posts: 0, imported: 0, errors: [], alertsSent: 0, pushesSent: 0 };
+  const report = { channels: 0, instagram: 0, posts: 0, imported: 0, detailsFilled: 0, errors: [], alertsSent: 0, pushesSent: 0 };
   const now = () => (/* @__PURE__ */ new Date()).toISOString();
   const status = (ids, error) => ids.length ? db.update("accounts", `id=in.(${ids.join(",")})`, { last_checked_at: now(), last_error: error?.slice(0, 300) ?? null }).catch(() => void 0) : void 0;
   if (ytKey) {
@@ -453,6 +557,16 @@ Deno.serve(async (req) => {
         await status(ids, e.message);
       }
     }
+  }
+  const missing = await db.select("videos", missingDetailsQuery(Date.now(), 25)).catch(() => []);
+  const todo = missing.filter((v) => v.platform !== "youtube" || ytKey);
+  for (let i = 0; i < todo.length && Date.now() - started < 6e4; i += 5) {
+    await Promise.all(todo.slice(i, i + 5).map(async (v) => {
+      const r = await enrichVideo(db, v);
+      await db.update("videos", `id=eq.${v.id}`, { enrich_attempts: (v.enrich_attempts ?? 0) + 1, enrich_tried_at: now() }).catch(() => void 0);
+      if (r.filled.includes("title")) report.detailsFilled++;
+      else if (r.note) report.errors.push(`details for ${v.platform} ${v.platform_id}: ${r.note}`);
+    }));
   }
   const bot = Deno.env.get("TELEGRAM_BOT_TOKEN");
   if (bot) {
