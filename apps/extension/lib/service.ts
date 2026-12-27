@@ -602,10 +602,16 @@ export class Service {
     if (!a || !config?.defaultLibraryId) return null;
     try {
       const sb = await this.sb();
-      const { data, error } = await withTimeout(sb.from('accounts').select('id, tracked, display_name, last_error').eq('library_id', config.defaultLibraryId)
-        .eq('platform', a.platform).eq('handle', a.handle).limit(1), TIMEOUTS.lookup);
+      const find = (col: 'handle' | 'url', value: string) => withTimeout(sb.from('accounts').select('id, tracked, display_name, last_error')
+        .eq('library_id', config.defaultLibraryId!).eq('platform', a.platform).eq(col, value).order('tracked', { ascending: false }).limit(1), TIMEOUTS.lookup);
+      const { data, error } = await find('handle', a.handle);
       if (error) return null;
-      const row = (data as any[] | null)?.[0];
+      let row = (data as any[] | null)?.[0];
+      // A YouTube @name is stored under its channel ID once the server found it, keeping the @ link: look that up too
+      if (!row && a.platform === 'youtube' && a.handle.startsWith('@')) {
+        const byUrl = await find('url', a.url);
+        row = byUrl.error ? undefined : (byUrl.data as any[] | null)?.[0];
+      }
       return { platform: a.platform, handle: a.handle, accountId: row?.id ?? null, tracked: !!row?.tracked, lastError: row?.last_error ?? null };
     } catch { return null; }
   }

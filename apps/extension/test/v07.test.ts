@@ -205,6 +205,11 @@ describe('Service: search, Inbox count, tracking, settings', () => {
     expect(await new Service(kv, db, () => f.client).accountStatus('https://www.instagram.com/madeupbrand/')).toEqual({ platform: 'instagram', handle: 'madeupbrand', accountId: ACC, tracked: true, lastError: null });
     expect(await new Service(kv, db, () => f.client).accountStatus('https://example.com/')).toBeNull();
   });
+  it('finds a YouTube @name that the server already turned into its channel, by its @ link', async () => {
+    const f = fakeDb({ accounts: (ops) => (ops.some((o) => o[0] === 'eq' && o[1] === 'url') ? { data: [{ id: ACC, tracked: true, last_error: null }] } : { data: [] }) });
+    expect(await new Service(kv, db, () => f.client).accountStatus('https://www.youtube.com/@MadeUpChef')).toMatchObject({ accountId: ACC, tracked: true });
+    expect(opsOf(f.calls, 'accounts')[1]).toContainEqual(['eq', 'url', 'https://www.youtube.com/@madeupchef']);
+  });
   it('keeps page button and toolbar settings, with safe defaults', async () => {
     const s = new Service(kv, db, () => fakeDb({}).client);
     expect(await s.getPrefs()).toEqual({ badge: 'both', quickPanel: true, trackButton: true });
