@@ -48,11 +48,14 @@ function Profile() {
   // The profile loads a moment after the page: fill the name in when it arrives (it used to stay empty, blocking Save)
   useEffect(() => { setName((cur) => cur || displayName); }, [displayName]);
   const [chat, setChat] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  if (!loaded) {
-    setLoaded(true);
-    void sb().from('profiles').select('telegram_chat_id').eq('id', userId).maybeSingle().then(({ data }) => setChat(data?.telegram_chat_id ?? ''));
-  }
+  // Read once after the first render (it used to start a request during render, twice under React's checks, and could
+  // leave the field disabled forever when the request failed)
+  useEffect(() => {
+    let live = true;
+    void sb().from('profiles').select('telegram_chat_id').eq('id', userId).maybeSingle()
+      .then(({ data }) => { if (live) setChat(data?.telegram_chat_id ?? ''); }, () => { if (live) setChat(''); });
+    return () => { live = false; };
+  }, [userId]);
   const chatBad = !!chat && !/^-?\d{4,20}$/.test(chat.trim());
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -75,6 +78,7 @@ function LibrarySettings() {
   const { library, reloadLibraries } = useSession();
   const toast = useToast();
   const [t, setT] = useState(String(library?.outlier_threshold ?? 3));
+  useEffect(() => { if (library) setT(String(library.outlier_threshold)); }, [library?.id, library?.outlier_threshold]);
   if (!library) return null;
   const owner = library.role === 'owner';
   const bad = !(Number(t) >= 1 && Number(t) <= 100);

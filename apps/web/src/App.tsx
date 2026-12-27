@@ -1,30 +1,43 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Bell, CalendarDays, Clapperboard, KanbanSquare, LogOut, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu, Trophy, AlertCircle, Quote } from 'lucide-react';
 import { connectBuiltIn, googleEnabled, loadWebConfig, refreshBuiltIn, rememberInvite, sb, takeRememberedInvite } from './lib/client';
 import { go, useRoute } from './lib/router';
 import { SessionProvider, useSession } from './lib/session';
-import { Field, GoogleMark, Logo, Notice, OfflineBanner, Spinner, ToastProvider, useToast, Avatar } from './ui/kit';
-import { HooksPage } from './pages/Hooks';
-import { isShareToken, SharedFolderPage } from './pages/Share';
-import { LibraryPage } from './pages/Library';
-import { AccountsPage } from './pages/Accounts';
-import { AlertsPage } from './pages/Alerts';
-import { PipelinePage } from './pages/Pipeline';
-import { CalendarPage } from './pages/Calendar';
-import { ProductsPage } from './pages/Products';
-import { MembersPage } from './pages/Members';
-import { SettingsPage } from './pages/Settings';
-import { useUnreadAlerts } from './pages/Alerts';
-import { SavePage } from './pages/Save';
-import { InboxPage } from './pages/Inbox';
-import { StudyPage } from './pages/Study';
-import { ActivityPage } from './pages/Activity';
-import { ImportPage } from './pages/Import';
-import { PhoneSetupPage } from './pages/PhoneSetup';
+import { Field, GoogleMark, Logo, Notice, OfflineBanner, PageBoundary, Spinner, ToastProvider, useToast, Avatar } from './ui/kit';
+import { isShareToken } from './lib/share-token';
+import { useUnreadAlerts } from './lib/alerts';
 import { startOutbox, useOutbox } from './lib/use-outbox';
 import { outboxCounts } from './lib/outbox';
-import { DigestPage } from './pages/Digest';
+
+/**
+ * Each page is its own download, fetched the first time it opens (the app used to load every page up front).
+ * `preload` warms the likely next pages once the shell is idle, so switching still feels instant.
+ */
+function page<K extends string>(load: () => Promise<Record<K, ComponentType<any>>>, name: K) {
+  const C = lazy(() => load().then((m) => ({ default: m[name] })));
+  return Object.assign(C, { preload: () => void load().catch(() => undefined) });
+}
+const HooksPage = page(() => import('./pages/Hooks'), 'HooksPage');
+const SharedFolderPage = page(() => import('./pages/Share'), 'SharedFolderPage');
+const LibraryPage = page(() => import('./pages/Library'), 'LibraryPage');
+const AccountsPage = page(() => import('./pages/Accounts'), 'AccountsPage');
+const AlertsPage = page(() => import('./pages/Alerts'), 'AlertsPage');
+const PipelinePage = page(() => import('./pages/Pipeline'), 'PipelinePage');
+const CalendarPage = page(() => import('./pages/Calendar'), 'CalendarPage');
+const ProductsPage = page(() => import('./pages/Products'), 'ProductsPage');
+const MembersPage = page(() => import('./pages/Members'), 'MembersPage');
+const SettingsPage = page(() => import('./pages/Settings'), 'SettingsPage');
+const SavePage = page(() => import('./pages/Save'), 'SavePage');
+const InboxPage = page(() => import('./pages/Inbox'), 'InboxPage');
+const StudyPage = page(() => import('./pages/Study'), 'StudyPage');
+const ActivityPage = page(() => import('./pages/Activity'), 'ActivityPage');
+const ImportPage = page(() => import('./pages/Import'), 'ImportPage');
+const PhoneSetupPage = page(() => import('./pages/PhoneSetup'), 'PhoneSetupPage');
+const DigestPage = page(() => import('./pages/Digest'), 'DigestPage');
+
+/** Shown for the moment a page's code is downloading. */
+const PageLoading = () => <div className="page" aria-busy="true"><Spinner label="Loading" /></div>;
 
 export function App() {
   return <ToastProvider><OfflineBanner /><Root /></ToastProvider>;
@@ -64,7 +77,7 @@ function Root() {
     );
   }
   // A read-only share link works for anyone, signed in or not
-  if (shareToken) return <SharedFolderPage token={shareToken} />;
+  if (shareToken) return <PageBoundary><Suspense fallback={<PageLoading />}><SharedFolderPage token={shareToken} /></Suspense></PageBoundary>;
   if (session === undefined) return <div className="auth-wrap"><Spinner /></div>;
   if (!session) return <Auth />;
   return (
@@ -163,6 +176,12 @@ function Shell() {
   const route = useRoute();
   const toast = useToast();
   const page = route[0] ?? 'library';
+  // Once the shell is up, fetch the pages people open most so the first switch doesn't wait
+  useEffect(() => {
+    const warm = () => { LibraryPage.preload(); InboxPage.preload(); SavePage.preload(); AlertsPage.preload(); };
+    const idle = (window as { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback;
+    if (idle) idle(warm); else { const t = window.setTimeout(warm, 1500); return () => clearTimeout(t); }
+  }, []);
   const unread = useUnreadAlerts(library?.id ?? null, userId);
 
   // A video shared to the app before sign-in, and saves made with no connection
@@ -186,7 +205,7 @@ function Shell() {
   }, [route[0], route[1]]);
 
   if (libraries === null) return <div className="auth-wrap"><Spinner /></div>;
-  if (page === 'study' && library) return <StudyPage key={library.id} folderId={route[1]} />;
+  if (page === 'study' && library) return <PageBoundary><Suspense fallback={<PageLoading />}><StudyPage key={library.id} folderId={route[1]} /></Suspense></PageBoundary>;
   if (libraries.length === 0 && page !== 'settings') return <FirstLibrary />;
 
   return (
@@ -218,6 +237,7 @@ function Shell() {
         </div>
       </nav>
       <main className="content" id="main">
+        <PageBoundary key={page}><Suspense fallback={<PageLoading />}>
         {page === 'settings' && route[1] === 'new' ? <SettingsPage creating /> : !library ? <Spinner /> : (
           page === 'save' ? <SavePage key={library.id} shared={shared} autoPaste={route[1] === 'paste'} /> :
           page === 'inbox' ? <InboxPage key={library.id} /> :
@@ -237,6 +257,7 @@ function Shell() {
           page === 'more' ? <MorePage /> :
           <LibraryPage key={library.id} />
         )}
+        </Suspense></PageBoundary>
       </main>
       <nav className="tabbar" aria-label="Phone">
         <a href="#/inbox" className={page === 'inbox' ? 'active' : ''}><Inbox aria-hidden /><span>Inbox</span></a>

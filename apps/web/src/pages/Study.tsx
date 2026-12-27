@@ -16,7 +16,9 @@ export function StudyPage({ folderId }: { folderId?: string }) {
   const [scope, setScope] = useState(folderId ?? '');
   const folders = useLive(async () => must(sb().from('folders').select('id, name').eq('library_id', lib.id).order('name')) as Promise<{ id: string; name: string }[]>, [], lib.id);
   const videos = useLive(async () => {
-    let q = sb().from('videos').select(VIDEO_SELECT).eq('library_id', lib.id).eq('source', 'saved').is('archived_at', null).order('created_at', { ascending: false }).limit(200);
+    // Only each video's latest few readings (it used to download every view count ever taken for 200 videos)
+    let q = sb().from('videos').select(VIDEO_SELECT).eq('library_id', lib.id).eq('source', 'saved').is('archived_at', null).order('created_at', { ascending: false })
+      .order('taken_at', { referencedTable: 'video_stats', ascending: false }).limit(3, { referencedTable: 'video_stats' }).limit(200);
     if (scope) q = q.eq('folder_id', scope);
     return must(q) as Promise<VideoRow[]>;
   }, [], lib.id, [scope]);

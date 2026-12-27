@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { DndContext, PointerSensor, KeyboardSensor, TouchSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { useLive } from '../lib/data';
@@ -28,8 +28,15 @@ export function CalendarPage() {
   const today = localDate(now);
   const days = monthGrid(ym.y, ym.m);
   const shift = (d: number) => setYm(({ y, m }) => { const t = new Date(y, m + d, 1); return { y: t.getFullYear(), m: t.getMonth() }; });
-  const all = (items.data ?? []).filter((i) => !platform || i.platforms?.includes(platform as never));
-  const undated = all.filter((i) => !i.due_date && i.stage !== 'posted');
+  const all = useMemo(() => (items.data ?? []).filter((i) => !platform || i.platforms?.includes(platform as never)), [items.data, platform]);
+  const undated = useMemo(() => all.filter((i) => !i.due_date && i.stage !== 'posted'), [all]);
+  // Items by day, grouped once (each of the 42 day cells used to scan the whole list)
+  const byDay = useMemo(() => {
+    const m = new Map<string, PipelineItem[]>();
+    for (const i of all) if (i.due_date) m.set(i.due_date, [...(m.get(i.due_date) ?? []), i]);
+    return m;
+  }, [all]);
+  const monthKey = `${ym.y}-${String(ym.m + 1).padStart(2, '0')}`;
 
   async function onDragEnd(e: DragEndEvent) {
     const it = items.data?.find((i) => i.id === e.active.id);
@@ -39,9 +46,9 @@ export function CalendarPage() {
     if (due === it.due_date) return;
     items.setData((list) => list?.map((i) => (i.id === it.id ? { ...i, due_date: due } : i)) ?? null);
     try {
-      await moveItem(it, it.stage, due);
+      const version = await moveItem(it, it.stage, due);
       toast(due ? `Moved to ${new Date(due + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}` : 'Date removed', 'info', {
-        label: 'Undo', run: async () => { try { await moveItem({ id: it.id, version: it.version + 1 }, it.stage, it.due_date); } catch (err) { toast((err as Error).message, 'error'); } void items.reload(); },
+        label: 'Undo', run: async () => { try { await moveItem({ id: it.id, version }, it.stage, it.due_date); } catch (err) { toast((err as Error).message, 'error'); } void items.reload(); },
       });
     } catch (err) { toast((err as Error).message, 'error'); }
     void items.reload();
@@ -68,12 +75,12 @@ export function CalendarPage() {
             {WEEKDAYS.map((d) => <div key={d} className="cal-head" role="columnheader">{d}</div>)}
             {days.map((d) => (
               <Day key={d.date} date={d.date} inMonth={d.inMonth} today={d.date === today} onAdd={edit ? () => setOpen({ item: null, due: d.date }) : undefined}>
-                {all.filter((i) => i.due_date === d.date).map((i) => <CalItem key={i.id} item={i} draggable={edit} onOpen={() => setOpen({ item: i })} />)}
+                {(byDay.get(d.date) ?? []).map((i) => <CalItem key={i.id} item={i} draggable={edit} onOpen={() => setOpen({ item: i })} />)}
               </Day>
             ))}
           </div>
         </div>
-        <Agenda items={all.filter((i) => i.due_date && i.due_date.slice(0, 7) === `${ym.y}-${String(ym.m + 1).padStart(2, '0')}`)} today={today} onOpen={(i) => setOpen({ item: i })} />
+        <Agenda items={all.filter((i) => i.due_date?.slice(0, 7) === monthKey)} today={today} onOpen={(i) => setOpen({ item: i })} />
         <Undated active={undated.length > 0 || edit}>
           {undated.map((i) => <CalItem key={i.id} item={i} draggable={edit} onOpen={() => setOpen({ item: i })} />)}
         </Undated>

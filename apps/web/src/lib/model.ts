@@ -151,31 +151,7 @@ export function initials(name: string | null | undefined): string {
 }
 
 /** Parses a pasted profile or channel link into a trackable account. */
-export function parseAccountUrl(raw: string): { platform: Platform; handle: string; url: string; platform_account_id?: string } | null {
-  let u: URL;
-  const t = raw.trim();
-  try { u = new URL(/^https?:\/\//i.test(t) ? t : `https://${t}`); } catch { return null; }
-  const host = u.hostname.replace(/^www\.|^m\./, '');
-  if (host === 'tiktok.com') {
-    const m = u.pathname.match(/^\/@([A-Za-z0-9._]{2,30})\/?$/);
-    return m ? { platform: 'tiktok', handle: m[1]!, url: `https://www.tiktok.com/@${m[1]}` } : null;
-  }
-  if (host === 'instagram.com') {
-    const m = u.pathname.match(/^\/([A-Za-z0-9._]{1,30})\/?$/);
-    if (!m || ['reel', 'reels', 'p', 'explore', 'accounts'].includes(m[1]!)) return null;
-    return { platform: 'instagram', handle: m[1]!.toLowerCase(), url: `https://www.instagram.com/${m[1]!.toLowerCase()}/` };
-  }
-  if (host === 'youtube.com') {
-    const ch = u.pathname.match(/^\/channel\/(UC[A-Za-z0-9_-]{22})(\/[a-z]*)?\/?$/);
-    if (ch) return { platform: 'youtube', handle: ch[1]!, platform_account_id: ch[1]!, url: `https://www.youtube.com/channel/${ch[1]}` };
-    const at = u.pathname.match(/^\/@([A-Za-z0-9._-]{3,30})(\/[a-z]*)?\/?$/);
-    if (at) return { platform: 'youtube', handle: `@${at[1]!.toLowerCase()}`, url: `https://www.youtube.com/@${at[1]!.toLowerCase()}` };
-    const user = u.pathname.match(/^\/user\/([A-Za-z0-9]{1,40})(\/[a-z]*)?\/?$/);
-    if (user) return { platform: 'youtube', handle: `user:${user[1]}`, url: `https://www.youtube.com/user/${user[1]}` };
-    return null;
-  }
-  return null;
-}
+export { parseAccountLink as parseAccountUrl } from '../../../../supabase/functions/_shared/links';
 
 export type Stage = 'saved' | 'scripted' | 'made' | 'posted';
 export const STAGES: { id: Stage; label: string }[] = [

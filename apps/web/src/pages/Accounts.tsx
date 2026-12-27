@@ -103,7 +103,7 @@ export function AccountsPage() {
       ) : (
         <div className="card table-card">
           <table className="table">
-            <thead><tr><th>Creator</th><th className="num">Followers</th><th className="num">Saved</th><th>Track</th><th>Posts checked</th><th /></tr></thead>
+            <thead><tr><th>Creator</th><th className="num">Followers</th><th className="num" title="Saved and tracked videos from this creator">Videos</th><th>Track</th><th>Posts checked</th><th /></tr></thead>
             <tbody>
               {(list.data ? rows : []).map((a) => {
                 const snap = a.account_snapshots[0];

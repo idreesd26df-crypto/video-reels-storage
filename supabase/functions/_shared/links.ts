@@ -179,3 +179,46 @@ export function linksFromExport(text: string, limit = 5000): VideoLink[] {
   }
   return out;
 }
+
+// ---------- Creator profile links (Competitors page, the extension's "Track this account") ----------
+
+export interface AccountLink { platform: Platform; handle: string; url: string; platform_account_id?: string }
+
+/** Instagram paths that are pages of the site, not usernames. */
+const IG_RESERVED = new Set(['reel', 'reels', 'p', 'tv', 'explore', 'accounts', 'direct', 'stories', 'about', 'legal', 'developer', 'web',
+  'challenge', 'emails', 'session', 'graphql', 'api', 'ar', 'tags', 'locations', 'privacy', 'terms', 'help', 'press', 'blog', 'jobs', 'share']);
+/** YouTube @names that are app pages. */
+const YT_RESERVED = new Set(['feed', 'watch', 'results', 'playlist', 'shorts', 'channel', 'user', 'c', 'gaming', 'premium', 'account']);
+
+/**
+ * A creator's profile link in the library's form, or null: youtube.com/@name, /channel/UC…, /user/name (any tab of them),
+ * tiktok.com/@name and instagram.com/name. TikTok and Instagram names are lower-cased (neither is case-sensitive),
+ * YouTube @names too; a channel ID keeps its case.
+ */
+export function parseAccountLink(raw: string | null | undefined): AccountLink | null {
+  if (!raw) return null;
+  let u: URL;
+  const t = raw.trim();
+  try { u = new URL(/^https?:\/\//i.test(t) ? t : `https://${t}`); } catch { return null; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  const h = host(u);
+  if (h === 'tiktok.com') {
+    const m = u.pathname.match(/^\/@([A-Za-z0-9._]{2,30})\/?$/);
+    return m ? { platform: 'tiktok', handle: m[1]!.toLowerCase(), url: `https://www.tiktok.com/@${m[1]!.toLowerCase()}` } : null;
+  }
+  if (h === 'instagram.com') {
+    const m = u.pathname.match(/^\/([A-Za-z0-9._]{1,30})\/?$/);
+    if (!m || IG_RESERVED.has(m[1]!.toLowerCase())) return null;
+    return { platform: 'instagram', handle: m[1]!.toLowerCase(), url: `https://www.instagram.com/${m[1]!.toLowerCase()}/` };
+  }
+  if (h === 'youtube.com') {
+    const ch = u.pathname.match(/^\/channel\/(UC[A-Za-z0-9_-]{22})(\/[a-z]*)?\/?$/);
+    if (ch) return { platform: 'youtube', handle: ch[1]!, platform_account_id: ch[1]!, url: `https://www.youtube.com/channel/${ch[1]}` };
+    const at = u.pathname.match(/^\/@([A-Za-z0-9._-]{3,30})(\/[a-z]*)?\/?$/);
+    if (at && !YT_RESERVED.has(at[1]!.toLowerCase())) return { platform: 'youtube', handle: `@${at[1]!.toLowerCase()}`, url: `https://www.youtube.com/@${at[1]!.toLowerCase()}` };
+    const user = u.pathname.match(/^\/user\/([A-Za-z0-9]{1,40})(\/[a-z]*)?\/?$/);
+    if (user) return { platform: 'youtube', handle: `user:${user[1]}`, url: `https://www.youtube.com/user/${user[1]}` };
+    return null;
+  }
+  return null;
+}

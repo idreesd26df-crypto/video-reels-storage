@@ -10,8 +10,7 @@ import { copyText } from './Assist';
 interface ShareRow { id: string; token_hint: string; show_notes: boolean; created_at: string; expires_at: string | null; revoked_at: string | null }
 
 export const shareUrl = (token: string) => `${location.origin}${location.pathname}#/share/${token}`;
-/** True for a share link token as the server makes them (vls_ and 48 hex digits). */
-export const isShareToken = (t: string | undefined): t is string => !!t && /^vls_[0-9a-f]{48}$/.test(t);
+export { isShareToken } from '../lib/share-token';
 
 /** Read-only links to one folder, for a client or a creator you brief. */
 export function ShareFolder({ folder, editable, onClose }: { folder: { id: string; name: string }; editable: boolean; onClose: () => void }) {

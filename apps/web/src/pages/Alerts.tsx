@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import { Bell, Flame, CheckCheck } from 'lucide-react';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
@@ -13,17 +12,7 @@ interface AlertRow {
     accounts: { handle: string; display_name: string | null } | null; video_stats: { views: number | null; likes: number | null; comments: number | null; taken_at: string }[] } | null;
 }
 
-export function useUnreadAlerts(libraryId: string | null, userId: string): number {
-  const [n, setN] = useState(0);
-  const live = useLive(async () => {
-    if (!libraryId) return 0;
-    const { count, error } = await sb().from('alerts').select('id', { count: 'exact', head: true }).eq('library_id', libraryId).not('read_by', 'cs', `{${userId}}`);
-    if (error) throw new Error(error.message);
-    return count ?? 0;
-  }, ['alerts'], libraryId, [userId]);
-  useEffect(() => setN(live.data ?? 0), [live.data]);
-  return n;
-}
+export { useUnreadAlerts } from '../lib/alerts';
 
 export function AlertsPage() {
   const { library, userId } = useSession();

@@ -34,6 +34,7 @@ export function ImportPage() {
   async function run() {
     if (!found || !libId) return;
     const list = found.filter((f) => keep[f.platform as keyof typeof keep]).map((f) => f.url);
+    if (!list.length) return setError('Tick at least one kind of video to import.');
     setBusy(true); setError(''); setProgress(0);
     const total = { saved: 0, existing: 0, skipped: 0 };
     try {
@@ -68,7 +69,7 @@ export function ImportPage() {
             <div className="row wrap">{(['tiktok', 'instagram', 'youtube'] as const).filter((k) => counts[k]).map((k) => (
               <label key={k} className="chip chip-toggle row"><input type="checkbox" checked={keep[k]} onChange={(e) => setKeep({ ...keep, [k]: e.target.checked })} /> {k === 'tiktok' ? 'TikTok' : k === 'instagram' ? 'Instagram' : 'YouTube'} · {counts[k]}</label>
             ))}</div>
-            <button className="btn btn-primary btn-lg" onClick={run} disabled={busy}>{busy ? `Importing… ${Math.round(progress * 100)}%` : 'Import to the Inbox'}</button>
+            <button className="btn btn-primary btn-lg" onClick={run} disabled={busy || !found!.some((f) => keep[f.platform as keyof typeof keep])}>{busy ? `Importing… ${Math.round(progress * 100)}%` : 'Import to the Inbox'}</button>
           </div>
         )}
         {error && <Notice>{error}</Notice>}

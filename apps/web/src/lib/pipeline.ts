@@ -23,9 +23,11 @@ export const loadPeople = (lib: string) => must(sb().rpc('library_people', { lib
 
 export class ConflictError extends Error { constructor() { super('Someone else changed this item a moment ago. The board has been refreshed, so try again.'); } }
 
-export async function moveItem(it: Pick<PipelineItem, 'id' | 'version'>, stage: Stage, due: string | null) {
-  const { error } = await sb().rpc('move_pipeline_item', { item: it.id, new_stage: stage, new_due: due, expected_version: it.version });
+/** Moves an item to a stage and date; answers its new version (for an Undo that must name the version it undoes). */
+export async function moveItem(it: Pick<PipelineItem, 'id' | 'version'>, stage: Stage, due: string | null): Promise<number> {
+  const { data, error } = await sb().rpc('move_pipeline_item', { item: it.id, new_stage: stage, new_due: due, expected_version: it.version });
   if (error) throw /changed|conflict|version/i.test(error.message) ? new ConflictError() : new Error(error.message);
+  return typeof data === 'number' ? data : it.version + 1;
 }
 
 export type ItemValues = Partial<Pick<PipelineItem, 'title' | 'due_date' | 'assignee_id' | 'hook' | 'notes' | 'script' | 'product_id' | 'platforms' | 'repurpose'>>;

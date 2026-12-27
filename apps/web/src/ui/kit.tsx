@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertCircle, CheckCircle2, Info, X, Bookmark, WifiOff } from 'lucide-react';
 import type { Platform } from '@vl/core';
 import { initials } from '../lib/model';
@@ -161,4 +161,24 @@ export function GoogleMark() {
       <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/>
     </svg>
   );
+}
+
+/**
+ * Catches a page that failed to load or crashed, instead of a blank screen. A page's code is downloaded the first time it
+ * opens, so with no connection (or after an update replaced the files) it says so and offers to try again.
+ */
+export class PageBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  render() {
+    const e = this.state.error;
+    if (!e) return this.props.children;
+    const loading = /dynamically imported module|Failed to fetch|Importing a module script failed|Loading chunk/i.test(e.message);
+    return (
+      <div className="page page-narrow">
+        <Notice>{loading ? (navigator.onLine === false ? 'This page needs a connection the first time it opens. Connect and try again.' : 'The app was updated. Reload to get the new version.') : `Something went wrong on this page: ${e.message.slice(0, 200)}`}</Notice>
+        <div className="row"><button className="btn btn-primary" onClick={() => (loading ? location.reload() : this.setState({ error: null }))}>{loading ? 'Reload' : 'Try again'}</button></div>
+      </div>
+    );
+  }
 }
