@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { Bell, CalendarDays, Clapperboard, KanbanSquare, LogOut, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu, Trophy, AlertCircle, Quote } from 'lucide-react';
+import { Bell, CalendarDays, Clapperboard, KanbanSquare, LogOut, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu, Trophy, AlertCircle, Quote, CalendarRange } from 'lucide-react';
 import { connectBuiltIn, googleEnabled, loadWebConfig, refreshBuiltIn, rememberInvite, sb, takeRememberedInvite } from './lib/client';
 import { go, useRoute } from './lib/router';
 import { SessionProvider, useSession } from './lib/session';
@@ -35,6 +35,7 @@ const ActivityPage = page(() => import('./pages/Activity'), 'ActivityPage');
 const ImportPage = page(() => import('./pages/Import'), 'ImportPage');
 const PhoneSetupPage = page(() => import('./pages/PhoneSetup'), 'PhoneSetupPage');
 const DigestPage = page(() => import('./pages/Digest'), 'DigestPage');
+const WeekPage = page(() => import('./pages/Week'), 'WeekPage');
 
 /** Shown for the moment a page's code is downloading. */
 const PageLoading = () => <div className="page" aria-busy="true"><Spinner label="Loading" /></div>;
@@ -162,6 +163,7 @@ const NAV = [
   { path: 'hooks', label: 'Hooks', icon: Quote },
   { path: 'accounts', label: 'Competitors', icon: Radar },
   { path: 'alerts', label: 'Alerts', icon: Bell },
+  { path: 'week', label: 'Week plan', icon: CalendarRange },
   { path: 'pipeline', label: 'Pipeline', icon: KanbanSquare },
   { path: 'calendar', label: 'Calendar', icon: CalendarDays },
   { path: 'products', label: 'Products', icon: ShoppingBag },
@@ -212,13 +214,7 @@ function Shell() {
     <div className="shell">
       <nav className="sidebar" aria-label="Main">
         <div className="row brand"><Logo /><strong>Video Library</strong></div>
-        <label className="field">
-          <span className="label">Library</span>
-          <select className="select" value={library?.id ?? ''} onChange={(e) => { if (e.target.value === '__new') go('settings/new'); else setLibraryId(e.target.value); }}>
-            {libraries.map((l) => <option key={l.id} value={l.id}>{l.name}{l.role === 'viewer' ? ' · view only' : ''}</option>)}
-            <option value="__new">+ New library</option>
-          </select>
-        </label>
+        <LibraryPicker />
         <ul className="nav">
           {NAV.map(({ path, label, icon: Icon }) => (
             <li key={path}>
@@ -237,6 +233,12 @@ function Shell() {
         </div>
       </nav>
       <main className="content" id="main">
+        {libraries.length > 1 && page !== 'more' && (
+          <div className="phone-top show-phone-flex">
+            <Logo />
+            <LibraryPicker compact />
+          </div>
+        )}
         <PageBoundary key={page}><Suspense fallback={<PageLoading />}>
         {page === 'settings' && route[1] === 'new' ? <SettingsPage creating /> : !library ? <Spinner /> : (
           page === 'save' ? <SavePage key={library.id} shared={shared} autoPaste={route[1] === 'paste'} /> :
@@ -249,6 +251,7 @@ function Shell() {
           page === 'library' || page === 'video' ? <LibraryPage key={library.id} openVideo={page === 'video' ? route[1] : undefined} /> :
           page === 'accounts' ? <AccountsPage key={library.id} /> :
           page === 'alerts' ? <AlertsPage key={library.id} /> :
+          page === 'week' ? <WeekPage key={library.id} /> :
           page === 'pipeline' ? <PipelinePage key={library.id} /> :
           page === 'calendar' ? <CalendarPage key={library.id} /> :
           page === 'products' ? <ProductsPage key={library.id} /> :
@@ -270,6 +273,20 @@ function Shell() {
   );
 }
 
+/** Which library the app shows; in the sidebar, at the top on phones (when there is more than one) and on More. */
+function LibraryPicker({ compact }: { compact?: boolean }) {
+  const { libraries, library, setLibraryId } = useSession();
+  const select = (
+    <select className={`select ${compact ? 'select-compact' : ''}`} value={library?.id ?? ''} aria-label="Library"
+      onChange={(e) => { if (e.target.value === '__new') go('settings/new'); else setLibraryId(e.target.value); }}>
+      {(libraries ?? []).map((l) => <option key={l.id} value={l.id}>{l.name}{l.role === 'viewer' ? ' · view only' : ''}</option>)}
+      <option value="__new">+ New library</option>
+    </select>
+  );
+  if (compact) return select;
+  return <label className="field"><span className="label">Library</span>{select}</label>;
+}
+
 /** Saves still going out (spinner and count) or failed (red), next to Save. */
 function OutboxBadge() {
   const { pending, failed } = outboxCounts(useOutbox().items);
@@ -283,6 +300,7 @@ function MorePage() {
   return (
     <div className="page page-narrow">
       <header className="page-head"><div><h1>More</h1><p className="muted">{displayName} · {email}</p></div></header>
+      <div className="card stack more-library"><LibraryPicker /></div>
       <ul className="more-list card">
         {NAV.filter((n) => !['save', 'inbox', 'library', 'alerts'].includes(n.path)).map(({ path, label, icon: Icon }) => (
           <li key={path}><a href={`#/${path}`}><Icon aria-hidden /> {label}</a></li>

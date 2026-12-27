@@ -47,6 +47,15 @@ export function pipelineCsv(items: CsvItem[], people: { user_id: string; display
       i.product_id ? prod.get(i.product_id) ?? null : null, i.notes ?? null, i.videos?.url ?? null]));
 }
 
+/** Downloads any text file (Markdown, plain text) with a safe file name. */
+export function downloadText(name: string, text: string, type = 'text/plain') {
+  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name.replace(/[^\w.-]+/g, '-'); a.rel = 'noopener';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /** Saves text as a .csv file (with a byte-order mark so Excel reads accents and emoji right). */
 export function downloadCsv(name: string, text: string) {
   const url = URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/csv;charset=utf-8' }));

@@ -28,7 +28,7 @@ export default defineBackground(() => {
         reply({ ok: true, data });
         if (msg.type === 'alerts' && Array.isArray(data)) void refreshBadge(false, data.length);
         // Anything that changes what the count shows refreshes it
-        if (['mark-alerts-read', 'sign-in', 'sign-in-google', 'profile-snapshot', 'save', 'save-urls', 'save-url', 'set-default-library', 'set-prefs'].includes(msg.type)) void refreshBadge(false);
+        if (['mark-alerts-read', 'sign-in', 'sign-in-google', 'profile-snapshot', 'save', 'save-urls', 'save-url', 'save-product', 'set-default-library', 'set-prefs'].includes(msg.type)) void refreshBadge(false);
         if (msg.type === 'sign-out') void chrome.action.setBadgeText({ text: '' });
       })
       .catch((e: unknown) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }));

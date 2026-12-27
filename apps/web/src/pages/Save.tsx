@@ -127,10 +127,6 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
             </select>
           </Field>
         )}
-        <button className={`btn btn-primary btn-lg btn-block ${flash ? 'btn-flash' : ''}`} disabled={!flash && !found.links.length} onClick={() => { if (found.links.length) save(); }} aria-live="polite">
-          {flash ? <><Check /> {flash}</> : <>{open ? <Check /> : <Inbox />} {many ? `Save ${found.links.length} videos` : open ? 'Save with details' : 'Save to Inbox'}</>}
-        </button>
-        {error && <Notice>{error}</Notice>}
         <button className="link-btn row" onClick={() => setOpen(!open)} aria-expanded={open}><ChevronDown style={{ transform: open ? 'rotate(180deg)' : undefined }} /> {open ? 'Hide details' : 'Add folder, tags and a note'}</button>
         {open && (
           <div className="stack">
@@ -160,6 +156,10 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
             <Field label="Note"><textarea className="textarea" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={5000} placeholder="Why it works, what to copy" /></Field>
           </div>
         )}
+        <button className={`btn btn-primary btn-lg btn-block save-main ${flash ? 'btn-flash' : ''}`} disabled={!flash && !found.links.length} onClick={() => { if (found.links.length) save(); }} aria-live="polite">
+          {flash ? <><Check /> {flash}</> : <>{open ? <Check /> : <Inbox />} {many ? `Save ${found.links.length} videos` : open ? 'Save with details' : 'Save to Inbox'}</>}
+        </button>
+        {error && <Notice>{error}</Notice>}
       </div>
       <RecentSaves items={items} onRetry={(id) => box.retry(id)} onRemove={(id) => box.remove(id)} onClear={() => box.clearDone()} />
       <p className="faint small row"><WifiOff /> Saves made with no connection wait in this browser and go out by themselves when you're back online.</p>

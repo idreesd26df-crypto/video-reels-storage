@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Trash2, Copy } from 'lucide-react';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
-import { editItem, POST_PLATFORMS, type Person, type PipelineItem, type PostPlatform } from '../lib/pipeline';
+import { editItem, withAngle, POST_PLATFORMS, type Person, type PipelineItem, type PostPlatform } from '../lib/pipeline';
 import { asAssist, assistText } from '../lib/assist';
 import { addDays, localDate } from '../lib/dates';
 import { STAGES, type Stage } from '../lib/model';
@@ -11,18 +11,22 @@ import { Field, Modal, useToast } from '../ui/kit';
 import { AssistView, copyText } from './Assist';
 
 /** Create (item = null) or edit a pipeline item: stage, date, owner, product, hook, where it gets posted (and whether it was), notes and any AI script. */
-export function ItemModal({ item, libraryId, people, canEdit, defaults, onClose, onSaved }: {
-  item: PipelineItem | null; libraryId: string; people: Person[]; canEdit: boolean; defaults?: { stage?: Stage; due_date?: string };
+export function ItemModal({ item, libraryId, people, canEdit, defaults, heading, onClose, onSaved }: {
+  item: PipelineItem | null; libraryId: string; people: Person[]; canEdit: boolean;
+  defaults?: { stage?: Stage; due_date?: string; title?: string; hook?: string | null; angle?: string | null; video_id?: string | null; product_id?: string | null; assignee_id?: string | null };
+  /** Shown as the dialog's title for a new item ("Save idea" from a video). */
+  heading?: string;
   onClose: () => void; onSaved: () => void;
 }) {
   const toast = useToast();
   const products = useLive(async () => must(sb().from('products').select('id, name').eq('library_id', libraryId).order('name')) as Promise<{ id: string; name: string }[]>, [], libraryId);
-  const [title, setTitle] = useState(item?.title ?? '');
+  const [title, setTitle] = useState(item?.title ?? defaults?.title ?? '');
   const [due, setDue] = useState(item?.due_date ?? defaults?.due_date ?? '');
   const [stage, setStage] = useState<Stage>(item?.stage ?? defaults?.stage ?? 'saved');
-  const [assignee, setAssignee] = useState(item?.assignee_id ?? '');
-  const [productId, setProductId] = useState(item?.product_id ?? '');
-  const [hook, setHook] = useState(item?.hook ?? '');
+  const [assignee, setAssignee] = useState(item?.assignee_id ?? defaults?.assignee_id ?? '');
+  const [productId, setProductId] = useState(item?.product_id ?? defaults?.product_id ?? '');
+  const [hook, setHook] = useState(item?.hook ?? defaults?.hook ?? '');
+  const [angle, setAngle] = useState(item?.angle ?? defaults?.angle ?? '');
   const [notes, setNotes] = useState(item?.notes ?? '');
   const [platforms, setPlatforms] = useState<PostPlatform[]>(item?.platforms ?? []);
   const [posted, setPosted] = useState<Partial<Record<PostPlatform, boolean>>>(item?.repurpose ?? {});
@@ -40,7 +44,7 @@ export function ItemModal({ item, libraryId, people, canEdit, defaults, onClose,
       // The checklist only keeps platforms the idea is still meant for
       const repurpose = Object.fromEntries(platforms.filter((p) => posted[p]).map((p) => [p, true]));
       const values = { title: title.trim().slice(0, 200), due_date: due || null, assignee_id: assignee || null, product_id: productId || null,
-        hook: hook.trim().slice(0, 500) || null, notes: notes.trim().slice(0, 5000) || null, platforms, repurpose };
+        hook: hook.trim().slice(0, 500) || null, ...withAngle(angle, item?.angle), notes: notes.trim().slice(0, 5000) || null, platforms, repurpose };
       if (item) {
         await editItem(item, values);
         if (stage !== item.stage) {
@@ -48,7 +52,7 @@ export function ItemModal({ item, libraryId, people, canEdit, defaults, onClose,
           if (error) throw new Error(error.message);
         }
       } else {
-        const { error } = await sb().from('pipeline_items').insert({ library_id: libraryId, stage, ...values });
+        const { error } = await sb().from('pipeline_items').insert({ library_id: libraryId, stage, video_id: defaults?.video_id ?? null, ...values });
         if (error) throw new Error(error.message);
       }
       toast(item ? 'Saved' : 'Added');
@@ -62,7 +66,7 @@ export function ItemModal({ item, libraryId, people, canEdit, defaults, onClose,
   }
 
   return (
-    <Modal title={item ? 'Edit item' : 'New item'} onClose={onClose}>
+    <Modal title={item ? 'Edit idea' : heading ?? 'New idea'} onClose={onClose}>
       <form className="stack" onSubmit={save}>
         <Field label="Title"><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} disabled={!canEdit} maxLength={200} autoFocus placeholder="Remake: 3 gadgets under $20" /></Field>
         <div className="grid-2">
@@ -92,6 +96,9 @@ export function ItemModal({ item, libraryId, people, canEdit, defaults, onClose,
             </select>
           </Field>
         </div>
+        <Field label="Angle" hint="Your take: who it's for and why they'd buy (e.g. dorm students on a budget)">
+          <input className="input" value={angle} onChange={(e) => setAngle(e.target.value)} disabled={!canEdit} maxLength={500} placeholder="The angle you'll take" />
+        </Field>
         <Field label="Hook"><input className="input" value={hook} onChange={(e) => setHook(e.target.value)} disabled={!canEdit} maxLength={500} placeholder="The first line people hear" /></Field>
         <fieldset className="fieldset">
           <legend className="label">Post on, and tick when it's posted (TikTok → Reels → Shorts)</legend>
@@ -114,12 +121,12 @@ export function ItemModal({ item, libraryId, people, canEdit, defaults, onClose,
             <button type="button" className="btn btn-ghost btn-sm" onClick={async () => toast((await copyText(assistText(script))) ? 'Copied' : 'Copy failed', 'info')}><Copy /> Copy</button>
           </details>
         )}
-        <div className="row-between">
+        <div className="row-between sheet-actions">
           <div className="row">
             {item?.video_id && <button type="button" className="btn btn-ghost btn-sm" onClick={() => { onClose(); go(`video/${item.video_id}`); }}>Open saved video</button>}
             {item && canEdit && <button type="button" className="btn btn-ghost btn-sm danger-text" onClick={remove}><Trash2 /> Delete</button>}
           </div>
-          {canEdit && <button className="btn btn-primary" disabled={busy || !title.trim()}>{item ? 'Save' : 'Add'}</button>}
+          {canEdit && <button className="btn btn-primary" disabled={busy || !title.trim()}>{item ? 'Save' : heading ? 'Save idea' : 'Add'}</button>}
         </div>
       </form>
     </Modal>

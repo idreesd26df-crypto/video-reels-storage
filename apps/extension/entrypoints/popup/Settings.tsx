@@ -46,7 +46,7 @@ export function SettingsForm({ state, onChange, full }: { state: State; onChange
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     void ask<AiSettings>({ type: 'get-ai' }).then(setAi).catch(() => undefined);
-    void ask<Prefs>({ type: 'get-prefs' }).then(setPrefs).catch(() => setPrefs({ badge: 'both', quickPanel: true, trackButton: true }));
+    void ask<Prefs>({ type: 'get-prefs' }).then(setPrefs).catch(() => setPrefs({ badge: 'both', quickPanel: true, trackButton: true, productButton: true }));
     void ask<Library[]>({ type: 'libraries' }).then(setLibs).catch(() => setLibs([]));
   }, []);
   const label = { nano: 'Chrome built-in AI', gemini: 'Gemini (free key)', ollama: 'Ollama on this computer' } as const;
@@ -88,6 +88,7 @@ export function SettingsForm({ state, onChange, full }: { state: State; onChange
           <fieldset className="stack-xs plain-fieldset"><legend className="label row"><MousePointerClick size={14} /> On YouTube, TikTok and Instagram pages</legend>
             <label className="check small"><input type="checkbox" checked={prefs.quickPanel} onChange={(e) => setPrefs({ ...prefs, quickPanel: e.target.checked })} /> "+ Tag &amp; note" after saving (hook and format chips, note, folder)</label>
             <label className="check small"><input type="checkbox" checked={prefs.trackButton} onChange={(e) => setPrefs({ ...prefs, trackButton: e.target.checked })} /> "Track" button on creator profiles</label>
+            <label className="check small"><input type="checkbox" checked={prefs.productButton !== false} onChange={(e) => setPrefs({ ...prefs, productButton: e.target.checked })} /> "Save product" on TikTok videos and product pages (reads only what the page shows)</label>
           </fieldset>
         </>
       )}

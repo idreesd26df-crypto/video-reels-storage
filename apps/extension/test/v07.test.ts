@@ -212,8 +212,8 @@ describe('Service: search, Inbox count, tracking, settings', () => {
   });
   it('keeps page button and toolbar settings, with safe defaults', async () => {
     const s = new Service(kv, db, () => fakeDb({}).client);
-    expect(await s.getPrefs()).toEqual({ badge: 'both', quickPanel: true, trackButton: true });
-    expect(await s.setPrefs({ badge: 'inbox', trackButton: false })).toEqual({ badge: 'inbox', quickPanel: true, trackButton: false });
+    expect(await s.getPrefs()).toEqual({ badge: 'both', quickPanel: true, trackButton: true, productButton: true });
+    expect(await s.setPrefs({ badge: 'inbox', trackButton: false })).toEqual({ badge: 'inbox', quickPanel: true, trackButton: false, productButton: true });
     expect(await s.setPrefs({ badge: 'loud' as never })).toMatchObject({ badge: 'inbox' });
     await kv.set('vl-prefs', '{broken');
     expect((await s.getPrefs()).badge).toBe('both');

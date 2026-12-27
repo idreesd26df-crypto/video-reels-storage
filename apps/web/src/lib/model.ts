@@ -155,7 +155,7 @@ export { parseAccountLink as parseAccountUrl } from '../../../../supabase/functi
 
 export type Stage = 'saved' | 'scripted' | 'made' | 'posted';
 export const STAGES: { id: Stage; label: string }[] = [
-  { id: 'saved', label: 'Saved idea' }, { id: 'scripted', label: 'Scripted' }, { id: 'made', label: 'Made' }, { id: 'posted', label: 'Posted' },
+  { id: 'saved', label: 'Idea' }, { id: 'scripted', label: 'Scripted' }, { id: 'made', label: 'Filmed' }, { id: 'posted', label: 'Posted' },
 ];
 
 /** Days shown in a month grid, starting on Monday, as YYYY-MM-DD strings. */

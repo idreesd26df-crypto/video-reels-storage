@@ -121,6 +121,17 @@ export function AssistModal({ kind, videoId, videoTitle, onClose }: { kind: Kind
 }
 
 /** Opens a clean print view of a brief (a new window with only the text, escaped). */
+/** Opens a finished HTML page (already escaped) in a new window and prints it. False when pop-ups are blocked. */
+export function printHtml(html: string): boolean {
+  const w = window.open('', '_blank', 'width=760,height=900');
+  if (!w) return false;
+  w.document.write(html);
+  w.document.close();
+  w.focus();
+  w.print();
+  return true;
+}
+
 export function printText(title: string, text: string) {
   const w = window.open('', '_blank', 'width=720,height=900');
   if (!w) return;

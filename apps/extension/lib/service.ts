@@ -1,4 +1,4 @@
-import { DEFAULT_AI_SETTINGS, SavePayloadSchema, TimeoutError, withTimeout, type AiSettings, type Breakdown, type ProfileSnapshot, type SavePayload } from '@vl/core';
+import { cleanProductUrl, DEFAULT_AI_SETTINGS, SavePayloadSchema, TimeoutError, withTimeout, type AiSettings, type Breakdown, type ProfileSnapshot, type SavePayload } from '@vl/core';
 import { extractVideoLinks, isShortLink, parseAccountLink, parseVideoLink } from '../../../supabase/functions/_shared/links';
 import { cleanQuery, likePattern, searchFilter, SEARCH_LIMIT, toHit, type SearchHit } from './search';
 import { mergeNotes, tagName, type QuickPatch } from './quick-tag';
@@ -9,7 +9,7 @@ import type { LibrarySource } from './built-in';
 import { loadConfig, saveConfig, validateConfig, type Config } from './config';
 import { counts, enqueue, flush, PermanentError, type QueueDB } from './queue';
 import type { KV } from './storage';
-import type { AccountStatus, AlertItem, Folder, KnownVideo, Library, LinkOutcome, Msg, Prefs, RecentItem, SaveOutcome, SaveRequest, State, Tag, TrackOutcome } from './messages';
+import type { AccountStatus, AlertItem, Folder, KnownVideo, Library, LinkOutcome, Msg, Prefs, ProductOutcome, ProductSaveRequest, RecentItem, SaveOutcome, SaveRequest, State, Tag, TrackOutcome } from './messages';
 
 const AI_KEY = 'vl-ai';
 const SNAP_KEY = 'vl-snapshots';
@@ -647,16 +647,54 @@ export class Service {
     }
   }
 
+  /**
+   * Saves a product the page shows (TikTok Shop link on a video, or a product page) in the default library, and links
+   * it to the video on the page: the video is saved first if it isn't in the library yet. The same link saved again is
+   * the same product (the database finds it), and nothing someone typed about it is overwritten.
+   */
+  async saveProduct(req: ProductSaveRequest): Promise<ProductOutcome> {
+    const name = req.product.name.replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!name) return { ok: false, error: 'This product has no name to save' };
+    const url = req.product.url ? cleanProductUrl(req.product.url) : null;
+    if (req.product.url && !url) return { ok: false, error: 'This product link is not a web link' };
+    const target = await this.saveTarget(req.library_id);
+    if ('error' in target) return { ok: false, error: target.error };
+    let video_id = req.video_id;
+    let note: string | undefined;
+    if (!video_id && req.read) {
+      const saved = await this.save({ read: req.read, library_id: target.library_id });
+      if (saved.ok && saved.status === 'saved') video_id = saved.videoId;
+      else note = saved.ok ? 'The video is waiting to send, so the product is saved without it for now' : `The video couldn't be saved (${saved.error}), so the product is saved on its own`;
+    }
+    try {
+      const sb = await this.sb();
+      const { data, error } = await withTimeout(sb.rpc('save_product', { p: {
+        library_id: target.library_id, name, url, video_id: video_id ?? null, price_text: req.product.price_text?.slice(0, 60) ?? null,
+        price: req.product.price != null && Number.isFinite(req.product.price) ? String(req.product.price) : null, currency: req.product.currency ?? null,
+      } }), TIMEOUTS.save, SLOW);
+      if (error) {
+        const missing = /save_product|PGRST202|function/i.test(error.message);
+        return { ok: false, error: missing ? 'The library needs the 0.8 database update before products can be saved from pages' : error.message };
+      }
+      const d = (data ?? {}) as { product_id?: string; created?: boolean; linked?: boolean };
+      if (!d.product_id) return { ok: false, error: 'The library did not answer' };
+      return { ok: true, productId: d.product_id, created: !!d.created, linked: !!d.linked, libraryName: target.lib?.name ?? 'your library', note };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
   async getPrefs(): Promise<Prefs> {
     try {
       const p = JSON.parse((await this.kv.get(PREFS_KEY)) ?? '{}') as Partial<Prefs>;
-      return { badge: isBadgeMode(p.badge) ? p.badge : 'both', quickPanel: p.quickPanel !== false, trackButton: p.trackButton !== false };
-    } catch { return { badge: 'both', quickPanel: true, trackButton: true }; }
+      return { badge: isBadgeMode(p.badge) ? p.badge : 'both', quickPanel: p.quickPanel !== false, trackButton: p.trackButton !== false, productButton: p.productButton !== false };
+    } catch { return { badge: 'both', quickPanel: true, trackButton: true, productButton: true }; }
   }
 
   async setPrefs(p: Partial<Prefs>): Promise<Prefs> {
     const cur = await this.getPrefs();
-    const next: Prefs = { badge: isBadgeMode(p.badge) ? p.badge as BadgeMode : cur.badge, quickPanel: p.quickPanel ?? cur.quickPanel, trackButton: p.trackButton ?? cur.trackButton };
+    const next: Prefs = { badge: isBadgeMode(p.badge) ? p.badge as BadgeMode : cur.badge, quickPanel: p.quickPanel ?? cur.quickPanel, trackButton: p.trackButton ?? cur.trackButton,
+      productButton: p.productButton ?? cur.productButton };
     await this.kv.set(PREFS_KEY, JSON.stringify(next));
     return next;
   }
@@ -695,6 +733,7 @@ export class Service {
       case 'track-account': return this.trackAccount(msg.url, msg.library_id);
       case 'get-prefs': return this.getPrefs();
       case 'set-prefs': return this.setPrefs(msg.prefs);
+      case 'save-product': return this.saveProduct(msg.request);
       default: throw new Error('Unknown message');
     }
   }

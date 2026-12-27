@@ -37,10 +37,10 @@ export function PipelinePage() {
   return (
     <div className="page page-wide">
       <header className="page-head">
-        <div><h1>Pipeline</h1><p className="muted">Ideas you plan to make, from saved idea to posted. {edit ? 'Drag a card to move it.' : ''}</p></div>
+        <div><h1>Pipeline</h1><p className="muted">Ideas you plan to make: idea, scripted, filmed, posted. {edit ? 'Drag a card to move it.' : ''}</p></div>
         <div className="row wrap">
           {!!items.data?.length && <button className="btn btn-ghost btn-sm" onClick={() => downloadCsv(`${lib.name}-pipeline-${localDate()}.csv`, pipelineCsv(items.data!, people.data ?? [], products.data ?? []))}><Download /> Export CSV</button>}
-          {edit && <button className="btn btn-primary" onClick={() => setOpen({ item: null })}><Plus /> New item</button>}
+          {edit && <button className="btn btn-primary" onClick={() => setOpen({ item: null })}><Plus /> New idea</button>}
         </div>
       </header>
       {!items.data && !items.error && <SkeletonRows rows={3} height={90} />}
@@ -85,6 +85,7 @@ function Card({ item, people, draggable, onOpen }: { item: PipelineItem; people:
     <article ref={setNodeRef} className={`kcard ${isDragging ? 'is-dragging' : ''}`} style={transform ? { transform: `translate(${transform.x}px, ${transform.y}px)` } : undefined}
       {...attributes} {...listeners} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); listeners?.onKeyDown?.(e); }}>
       <p className="kcard-title">{item.title}</p>
+      {item.angle && <p className="kcard-angle small">{item.angle}</p>}
       {item.hook && <p className="kcard-hook small">“{item.hook}”</p>}
       {(plan.total > 0 || item.script) && (
         <div className="row wrap kcard-tags">

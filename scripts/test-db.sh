@@ -14,4 +14,8 @@ cp "$ROOT"/supabase/tests/*.sql "$ROOT"/supabase/migrations/*.sql "$DIR"/ && chm
 MIGS=""; for m in "$ROOT"/supabase/migrations/*.sql; do MIGS="$MIGS -f $DIR/$(basename "$m")"; done
 run "psql -h $DIR -p 55433 -q -v ON_ERROR_STOP=1 -f $DIR/auth_stub.sql $MIGS"
 echo "MIGRATION OK"
+# The newest migration must be safe to run a second time (people re-run it when unsure)
+LAST=$(ls "$ROOT"/supabase/migrations/*.sql | tail -1)
+run "psql -h $DIR -p 55433 -q -v ON_ERROR_STOP=1 -f $DIR/$(basename "$LAST")"
+echo "NEWEST MIGRATION RUNS TWICE OK"
 run "psql -h $DIR -p 55433 -q -f $DIR/rls_test.sql" 2>&1

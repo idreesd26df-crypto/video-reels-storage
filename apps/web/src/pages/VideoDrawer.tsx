@@ -1,6 +1,6 @@
 import { VoiceNotes } from './Voice';
 import { useState } from 'react';
-import { ExternalLink, Sparkles, Trash2, Send, CalendarPlus, X, Plus, Flame, RefreshCw, Wand2, ClipboardList, Copy } from 'lucide-react';
+import { ExternalLink, Sparkles, Trash2, Send, CalendarPlus, X, Plus, Flame, RefreshCw, Wand2, ClipboardList, Copy, Lightbulb } from 'lucide-react';
 import type { Breakdown } from '@vl/core';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
@@ -9,7 +9,10 @@ import { accountLabel, bestStats, formatCount, outlier, timeAgo, VIDEO_SELECT, t
 import { canEdit, useSession } from '../lib/session';
 import { Avatar, Drawer, Empty, Notice, PlatformBadge, SkeletonRows, Spinner, Thumb, useToast } from '../ui/kit';
 import { refreshDetails, refreshMessage } from '../lib/assist';
-import { createIdea } from '../lib/pipeline';
+import { createIdea, loadPeople } from '../lib/pipeline';
+import { hookCandidate } from '../lib/hooks';
+import { ItemModal } from './ItemModal';
+import { PasteProduct } from './PasteProduct';
 import { go } from '../lib/router';
 import { AssistModal, copyText } from './Assist';
 
@@ -42,6 +45,8 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
   const [aiError, setAiError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [assist, setAssist] = useState<'script' | 'brief' | null>(null);
+  const [ideaOpen, setIdeaOpen] = useState(false);
+  const people = useLive(() => (ideaOpen ? loadPeople(lib.id) : Promise.resolve([])), [], lib.id, [ideaOpen]);
 
   const fail = (e: { message: string } | null | undefined) => { if (e) { toast(e.message, 'error'); return true; } return false; };
   const done = (msg: string) => { toast(msg); onChanged(); void video.reload(); };
@@ -147,7 +152,7 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
           <p className="faint small">{v.profiles?.display_name ? `Saved by ${v.profiles.display_name} · ` : ''}{timeAgo(v.created_at)}</p>
           <div className="row wrap">
             <a className="btn btn-secondary btn-sm" href={v.url} target="_blank" rel="noreferrer noopener"><ExternalLink /> Open original</a>
-            {edit && <button className="btn btn-secondary btn-sm" onClick={() => void addToPipeline()}><CalendarPlus /> Add to pipeline</button>}
+            {edit && <button className="btn btn-primary btn-sm" onClick={() => setIdeaOpen(true)} title="Plan your own version: angle, product, who makes it and when"><Lightbulb /> Save idea</button>}
             {edit && (v.platform === 'youtube' || v.platform === 'tiktok') && (
               <button className="btn btn-secondary btn-sm" onClick={refresh} disabled={refreshing} title="Get the title, thumbnail, creator and latest views again">
                 {refreshing ? <span className="spinner" /> : <RefreshCw />} Refresh details
@@ -235,6 +240,7 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
               <option value="">Link a product…</option>{unlinked.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           )}
+          {edit && <PasteProduct libraryId={lib.id} videoId={v.id} compact onSaved={() => { onChanged(); void video.reload(); void products.reload(); }} />}
         </div>
       </section>
 
@@ -269,6 +275,14 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
           <button className="btn btn-primary" disabled={!comment.trim()} aria-label="Post comment"><Send /></button>
         </form>
       </section>
+      {ideaOpen && (
+        <ItemModal item={null} libraryId={lib.id} people={people.data ?? []} canEdit={edit} heading="Save idea"
+          defaults={{ stage: 'saved', video_id: v.id, assignee_id: userId, product_id: linked[0]?.id ?? null,
+            title: `My version: ${(v.title ?? v.caption ?? 'saved video').replace(/\s+/g, ' ').slice(0, 100)}`,
+            hook: saved?.hook ?? hookCandidate(v)?.text ?? null }}
+          onClose={() => setIdeaOpen(false)}
+          onSaved={() => toast('Idea saved', 'info', { label: 'Week plan', run: () => go('week') })} />
+      )}
       {assist && <AssistModal kind={assist} videoId={v.id} videoTitle={(v.title ?? v.caption ?? 'saved video').slice(0, 80)} onClose={() => setAssist(null)} />}
     </Drawer>
   );

@@ -56,7 +56,21 @@ export type Msg =
   | { type: 'track-account'; url: string; library_id?: string }
   | { type: 'get-prefs' }
   | { type: 'set-prefs'; prefs: Partial<Prefs> }
-  | { type: 'open-web'; path: string };
+  | { type: 'open-web'; path: string }
+  | { type: 'save-product'; request: ProductSaveRequest };
+
+/** A product the page shows, to save in the default library (and link to the video on the page, saving it first if needed). */
+export interface ProductSaveRequest {
+  product: { name: string; url: string | null; price_text?: string | null; price?: number | null; currency?: string | null };
+  /** The video on the page, saved first when it isn't in the library yet. */
+  read?: ReadResult;
+  video_id?: string;
+  library_id?: string;
+}
+
+export type ProductOutcome =
+  | { ok: true; productId: string; created: boolean; linked: boolean; libraryName: string; note?: string }
+  | { ok: false; error: string };
 
 /** Settings kept on this computer only. */
 export interface Prefs {
@@ -66,6 +80,8 @@ export interface Prefs {
   quickPanel: boolean;
   /** The "Track" button on creator profiles. */
   trackButton: boolean;
+  /** "Save product" on TikTok videos and product pages that show a TikTok Shop product. */
+  productButton?: boolean;
 }
 
 /** A creator profile link and whether the default library tracks it. */

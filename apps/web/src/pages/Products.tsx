@@ -7,6 +7,7 @@ import { productBoard, sortBoard, type BoardSort, type ResearchProduct, type Res
 import { canEdit, useSession } from '../lib/session';
 import { go } from '../lib/router';
 import { Empty, Field, Modal, Notice, PlatformBadge, SkeletonRows, Thumb, useToast } from '../ui/kit';
+import { PasteProduct } from './PasteProduct';
 import { copyText } from './Assist';
 
 export { perSale } from '../lib/research';
@@ -24,8 +25,14 @@ export function ProductsPage() {
   const lib = library!;
   const edit = canEdit(lib);
   const toast = useToast();
-  const products = useLive(async () => must(sb().from('products').select('id, name, url, price, currency, commission_pct, shop_name, notes, winning_angle')
-    .eq('library_id', lib.id).order('name')) as Promise<ResearchProduct[]>, ['products'], lib.id);
+  const products = useLive(async () => {
+    const q = (cols: string) => sb().from('products').select(cols).eq('library_id', lib.id).order('name');
+    const first = await q('id, name, url, price, currency, price_text, commission_pct, shop_name, notes, winning_angle');
+    // Before the 0.8 database update there is no price_text column; the board still loads without it
+    if (first.error && /price_text/.test(first.error.message)) return must(q('id, name, url, price, currency, commission_pct, shop_name, notes, winning_angle')) as unknown as Promise<ResearchProduct[]>;
+    if (first.error) throw new Error(first.error.message);
+    return (first.data ?? []) as unknown as ResearchProduct[];
+  }, ['products'], lib.id);
   const links = useLive(async () => must(sb().from('video_products')
     .select('product_id, videos(id, title, caption, platform, format, account_id, url, thumbnail_url, archived_at, breakdowns(hook), video_tags(tags(kind, name)), video_stats(views, likes, comments, taken_at))')
     .eq('library_id', lib.id).order('taken_at', { referencedTable: 'videos.video_stats', ascending: false }).limit(3, { referencedTable: 'videos.video_stats' })) as Promise<LinkRow[]>,
@@ -80,6 +87,7 @@ export function ProductsPage() {
           {edit && <button className="btn btn-primary" onClick={() => setOpen('new')}><Plus /> Add product</button>}
         </div>
       </header>
+      {edit && <PasteProduct libraryId={lib.id} onSaved={() => void products.reload()} />}
       {(products.error || links.error) && <Notice>{products.error || links.error}</Notice>}
       {momentum.data === null && <Notice kind="info">Momentum shows once the v0.6 database update is in.</Notice>}
       {!board ? <SkeletonRows rows={4} height={120} /> : board.length === 0 ? (
@@ -93,7 +101,7 @@ export function ProductsPage() {
               <div className="row-between">
                 <div className="stack-xs" style={{ minWidth: 0 }}>
                   <h2 className="ellipsis">{r.product.name}</h2>
-                  <span className="faint small">{[r.product.shop_name, r.product.price != null ? money(r.product.price, r.product.currency) : null, r.product.commission_pct != null ? `${r.product.commission_pct}% commission` : null].filter(Boolean).join(' · ') || 'No price yet'}</span>
+                  <span className="faint small">{[r.product.shop_name, r.product.price != null ? (r.product.currency ? money(r.product.price, r.product.currency) : r.product.price_text ?? money(r.product.price, null)) : r.product.price_text ?? null, r.product.commission_pct != null ? `${r.product.commission_pct}% commission` : null].filter(Boolean).join(' · ') || 'No price yet'}</span>
                 </div>
                 <div className="row-xs">
                   {r.product.url && /^https?:\/\//i.test(r.product.url) && <a className="btn btn-ghost btn-icon btn-sm" href={r.product.url} target="_blank" rel="noreferrer noopener" aria-label={`Open ${r.product.name} page`}><ExternalLink /></a>}
@@ -183,3 +191,4 @@ function ProductForm({ product, libraryId, onClose, onSaved }: { product: Resear
     </Modal>
   );
 }
+

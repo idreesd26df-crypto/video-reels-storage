@@ -2,7 +2,7 @@ import { hookCandidate } from './hooks';
 
 export interface ResearchProduct {
   id: string; name: string; url: string | null; price: number | null; currency: string | null; commission_pct: number | null;
-  shop_name: string | null; notes: string | null; winning_angle?: string | null;
+  shop_name: string | null; notes: string | null; winning_angle?: string | null; price_text?: string | null;
 }
 export interface ResearchVideo {
   id: string; title: string | null; caption: string | null; platform: string; account_id: string | null; url: string;

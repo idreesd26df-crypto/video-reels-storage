@@ -9,16 +9,31 @@ export const POST_PLATFORMS: { id: PostPlatform; label: string }[] = [
 
 export interface PipelineItem {
   id: string; stage: Stage; title: string; due_date: string | null; assignee_id: string | null; version: number; video_id: string | null;
-  hook: string | null; notes: string | null; script: Record<string, unknown> | null; product_id: string | null;
+  hook: string | null; angle?: string | null; notes: string | null; script: Record<string, unknown> | null; product_id: string | null;
   platforms: PostPlatform[]; repurpose: Partial<Record<PostPlatform, boolean>>;
   videos: { thumbnail_url: string | null; platform: 'youtube' | 'tiktok' | 'instagram'; url?: string | null } | null;
 }
 export interface Person { user_id: string; display_name: string; role: 'owner' | 'editor' | 'viewer' }
 
-export const ITEM_SELECT = 'id, stage, title, due_date, assignee_id, version, video_id, hook, notes, script, product_id, platforms, repurpose, videos(thumbnail_url, platform, url)';
+export const ITEM_SELECT = 'id, stage, title, due_date, assignee_id, version, video_id, hook, angle, notes, script, product_id, platforms, repurpose, videos(thumbnail_url, platform, url)';
+/** Before the 0.8 database update there is no angle column; the board still loads without it. */
+const ITEM_SELECT_07 = ITEM_SELECT.replace(' angle,', '');
 
-export const loadItems = (lib: string) => must(sb().from('pipeline_items').select(ITEM_SELECT)
-  .eq('library_id', lib).order('due_date', { ascending: true, nullsFirst: false }).order('updated_at', { ascending: false })) as Promise<PipelineItem[]>;
+export async function loadItems(lib: string): Promise<PipelineItem[]> {
+  const q = (cols: string) => sb().from('pipeline_items').select(cols).eq('library_id', lib)
+    .order('due_date', { ascending: true, nullsFirst: false }).order('updated_at', { ascending: false });
+  const first = await q(ITEM_SELECT);
+  if (first.error && /angle/.test(first.error.message)) return must(q(ITEM_SELECT_07)) as unknown as Promise<PipelineItem[]>;
+  if (first.error) throw new Error(first.error.message);
+  return (first.data ?? []) as unknown as PipelineItem[];
+}
+
+/** The angle only goes into a write when there is one (or one is being cleared), so items still save before the 0.8 update. */
+export function withAngle(angle: string, before?: string | null): { angle?: string | null } {
+  const a = angle.trim().slice(0, 500);
+  if (a) return { angle: a };
+  return before ? { angle: null } : {};
+}
 export const loadPeople = (lib: string) => must(sb().rpc('library_people', { lib })) as Promise<Person[]>;
 
 export class ConflictError extends Error { constructor() { super('Someone else changed this item a moment ago. The board has been refreshed, so try again.'); } }
@@ -30,7 +45,7 @@ export async function moveItem(it: Pick<PipelineItem, 'id' | 'version'>, stage: 
   return typeof data === 'number' ? data : it.version + 1;
 }
 
-export type ItemValues = Partial<Pick<PipelineItem, 'title' | 'due_date' | 'assignee_id' | 'hook' | 'notes' | 'script' | 'product_id' | 'platforms' | 'repurpose'>>;
+export type ItemValues = Partial<Pick<PipelineItem, 'title' | 'due_date' | 'assignee_id' | 'hook' | 'angle' | 'notes' | 'script' | 'product_id' | 'platforms' | 'repurpose'>>;
 
 export async function editItem(it: Pick<PipelineItem, 'id' | 'version'>, values: ItemValues) {
   const { data, error } = await sb().from('pipeline_items').update({ ...values, version: it.version + 1, updated_at: new Date().toISOString() })
