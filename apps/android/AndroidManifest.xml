@@ -24,6 +24,8 @@
     <activity android:name=".ClipboardActivity" android:exported="true" android:label="@string/paste_label"
         android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:noHistory="true"
         android:taskAffinity="" />
+    <!-- Sends saves kept on the phone once the network is back -->
+    <service android:name=".RetryJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
     <service android:name=".SaveTileService" android:exported="true" android:label="@string/tile_label"
         android:icon="@drawable/ic_tile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
       <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>

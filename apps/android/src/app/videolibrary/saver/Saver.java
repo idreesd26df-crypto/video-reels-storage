@@ -9,9 +9,17 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import org.json.JSONObject;
 
-/** Sends one shared or copied link to the library's quick-save function with the personal save key. */
+/**
+ * Sends one shared or copied link to the library's quick-save function with the personal save key.
+ * Every request has time limits (connect 8 s, answer 15 s). A save that can't go now is kept on the phone and sent
+ * by itself when the connection is back (RetryJob), so nothing shared is lost.
+ */
 final class Saver {
   static final String PREFS = "saver";
+  static final int CONNECT_MS = 8000;
+  static final int READ_MS = 15000;
+  static final String QUEUED = "No connection right now. Saved on this phone; it sends by itself when you're back online.";
+  static final String SLOW = "The library is slow right now. Saved on this phone; it sends by itself in a moment.";
 
   static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
 
@@ -38,17 +46,57 @@ final class Saver {
     String address = address(p), key = p.getString("key", "");
     if (!validAddress(address) || !validKey(key)) return "Open Video Library Saver and paste your save key first.";
     if (text == null || text.trim().isEmpty()) return "Nothing to save. Copy or share a video link first.";
-    return post(address, key, text, via);
+    Outbox.Result r = send(address, key, text, via, CONNECT_MS, READ_MS);
+    if (r.retryLater()) {
+      outbox(c).add(text, via, System.currentTimeMillis());
+      RetryJob.schedule(c);
+      return r.status == 0 ? QUEUED : SLOW;
+    }
+    // The connection works: have Android send anything kept from earlier right away, without delaying this answer
+    if (r.sent() && outbox(c).size() > 0) RetryJob.schedule(c);
+    return r.message;
   }
 
-  /** The request itself, without the checks above (tests call it against a local server). */
+  static Outbox outbox(Context c) {
+    final SharedPreferences p = prefs(c);
+    return new Outbox(new Outbox.Store() {
+      public String read() { return p.getString("outbox", "[]"); }
+      public void write(String v) { p.edit().putString("outbox", v).apply(); }
+    });
+  }
+
+  /** Sends the saves kept on the phone. Runs on a background thread. */
+  static Outbox.Summary flushQueued(Context c) {
+    SharedPreferences p = prefs(c);
+    final String address = address(p), key = p.getString("key", "");
+    Outbox box = outbox(c);
+    if (!validAddress(address) || !validKey(key)) { Outbox.Summary s = new Outbox.Summary(); s.left = box.size(); return s; }
+    return box.flush(new Outbox.Sender() {
+      public Outbox.Result send(String text, String via) { return Saver.send(address, key, text, via, CONNECT_MS, READ_MS); }
+    });
+  }
+
+  static String summaryText(Outbox.Summary s) {
+    StringBuilder b = new StringBuilder();
+    if (s.sent > 0) b.append(s.sent).append(s.sent == 1 ? " save made offline went to the library." : " saves made offline went to the library.");
+    if (!s.refused.isEmpty()) b.append(b.length() > 0 ? " " : "").append(s.refused.size()).append(" couldn't be saved: ").append(s.refused.get(0));
+    return b.toString();
+  }
+
+  /** The request itself, without the checks above (tests call it against a local server). Returns the server's one-line answer. */
   static String post(String address, String key, String text, String via) {
+    Outbox.Result r = send(address, key, text, via, CONNECT_MS, READ_MS);
+    return r.status == 0 ? "No connection. Try again when you're online." : r.message;
+  }
+
+  /** One request with time limits. status 0 = no answer (offline or timed out). */
+  static Outbox.Result send(String address, String key, String text, String via, int connectMs, int readMs) {
     HttpURLConnection conn = null;
     try {
       String target = address.contains("?") ? address : address + "?format=text";
       conn = (HttpURLConnection) new URL(target).openConnection();
-      conn.setConnectTimeout(10000);
-      conn.setReadTimeout(20000);
+      conn.setConnectTimeout(connectMs);
+      conn.setReadTimeout(readMs);
       conn.setRequestMethod("POST");
       conn.setInstanceFollowRedirects(false);
       conn.setRequestProperty("Content-Type", "application/json");
@@ -65,9 +113,11 @@ final class Saver {
       String answer = in == null ? "" : read(in);
       if (answer.length() > 300) answer = answer.substring(0, 300);
       if (answer.trim().isEmpty()) answer = status < 400 ? "Saved" : "Saving failed (" + status + ")";
-      return answer;
+      return new Outbox.Result(status, answer.trim());
+    } catch (java.net.SocketTimeoutException e) {
+      return new Outbox.Result(0, "The library took too long to answer.");
     } catch (Exception e) {
-      return "No connection. Try again when you're online.";
+      return new Outbox.Result(0, "No connection.");
     } finally {
       if (conn != null) conn.disconnect();
     }

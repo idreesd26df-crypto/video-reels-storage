@@ -72,6 +72,25 @@ public class MainActivity extends Activity {
     setContentView(scroll);
   }
 
+  /** Opening the app also sends any saves kept on the phone. */
+  @Override protected void onResume() {
+    super.onResume();
+    if (!Saver.configured(this) || Saver.outbox(this).size() == 0) return;
+    final Activity self = this;
+    new Thread(new Runnable() {
+      public void run() {
+        final Outbox.Summary s = Saver.flushQueued(self);
+        runOnUiThread(new Runnable() {
+          public void run() {
+            String t = Saver.summaryText(s);
+            if (s.left > 0) t = (t.isEmpty() ? "" : t + " ") + s.left + " still waiting for a connection.";
+            if (!t.isEmpty()) Toast.makeText(self, t, Toast.LENGTH_LONG).show();
+          }
+        });
+      }
+    }).start();
+  }
+
   private EditText field(String hint, String value, boolean secret) {
     EditText e = new EditText(this);
     e.setHint(hint);
