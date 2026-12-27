@@ -54,7 +54,7 @@ describe('Service.save', () => {
   it('keeps the save in the queue when the network fails', async () => {
     const f = fakeClient({ rpc: async () => ({ data: null, error: { message: 'TypeError: Failed to fetch' } }) });
     const r = await new Service(kv, db, () => f.client).save({ read });
-    expect(r).toEqual({ ok: true, status: 'queued', libraryName: 'Test library' });
+    expect(r).toEqual({ ok: true, status: 'queued', libraryName: 'Test library', reason: "Couldn't reach the library" });
     expect(await counts(db)).toEqual({ pending: 1, failed: 0 });
   });
 

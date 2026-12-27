@@ -1,17 +1,25 @@
-import { DEFAULT_AI_SETTINGS, SavePayloadSchema, type AiSettings, type Breakdown, type ProfileSnapshot, type SavePayload } from '@vl/core';
+import { DEFAULT_AI_SETTINGS, SavePayloadSchema, TimeoutError, withTimeout, type AiSettings, type Breakdown, type ProfileSnapshot, type SavePayload } from '@vl/core';
+import { isShortLink, parseVideoLink } from '../../../supabase/functions/_shared/links';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { fetchBuiltInConfig, isBuiltInProject } from '@vl/core';
 import type { LibrarySource } from './built-in';
 import { loadConfig, saveConfig, validateConfig, type Config } from './config';
 import { counts, enqueue, flush, PermanentError, type QueueDB } from './queue';
 import type { KV } from './storage';
-import type { AlertItem, Folder, Library, Msg, SaveOutcome, SaveRequest, State, Tag } from './messages';
+import type { AlertItem, Folder, KnownVideo, Library, Msg, SaveOutcome, SaveRequest, State, Tag } from './messages';
 
 const AI_KEY = 'vl-ai';
 const SNAP_KEY = 'vl-snapshots';
 const SNAP_EVERY_MS = 6 * 3600 * 1000;
 const CONFIG_KEY = 'vl-config';
 export const UNREACHABLE = "Couldn't reach Video Library. Check your connection.";
+
+/** Time limits for every wait in a save, so the Save button never spins forever. */
+export const TIMEOUTS = { session: 4000, libraries: 4000, save: 12000, lookup: 4000, transcript: 8000 };
+const LIBS_FRESH_MS = 2 * 60_000;
+const LOOKUP_FRESH_MS = 10 * 60_000;
+/** Plain words for the waits that ran out. */
+const SLOW = 'The library took too long to answer';
 
 export type ClientFactory = (config: Config, kv: KV) => SupabaseClient;
 
@@ -23,6 +31,8 @@ export class Service {
   private client: SupabaseClient | null = null;
   private flushing: Promise<import('./queue').FlushResult> | null = null;
   private connecting: Promise<Config | null> | null = null;
+  private libsCache: { at: number; list: Library[] } | null = null;
+  private known = new Map<string, { at: number; value: KnownVideo | null }>();
   constructor(private kv: KV, private db: QueueDB, private makeClient: ClientFactory, private uuid = () => crypto.randomUUID(),
     private oauth?: OAuthWindow, private fetcher: typeof fetch = (...a) => fetch(...a),
     private source: LibrarySource | null = null) {}
@@ -132,15 +142,35 @@ export class Service {
     if (ex.error) throw new Error(ex.error.message);
   }
 
+  /** The signed-in member's id from the stored session (no network call), with a time limit. */
+  private async userId(): Promise<string> {
+    const sb = await this.sb();
+    const { data } = await withTimeout(sb.auth.getSession(), TIMEOUTS.session, 'Checking your sign-in took too long');
+    const id = data.session?.user?.id;
+    if (!id) {
+      // Older sessions may lack the user object; ask the server once
+      const { data: u } = await withTimeout(sb.auth.getUser(), TIMEOUTS.session, 'Checking your sign-in took too long');
+      if (!u.user) throw new Error('Sign in first');
+      return u.user.id;
+    }
+    return id;
+  }
+
   async libraries(): Promise<Library[]> {
     const sb = await this.sb();
-    const { data: u } = await sb.auth.getUser();
-    if (!u.user) throw new Error('Sign in first');
-    const { data, error } = await sb.from('library_members')
-      .select('role, libraries(id, name)').eq('user_id', u.user.id);
+    const uid = await this.userId();
+    const { data, error } = await withTimeout(sb.from('library_members').select('role, libraries(id, name)').eq('user_id', uid), TIMEOUTS.libraries, SLOW);
     if (error) throw new Error(error.message);
-    return (data ?? []).flatMap((r: any) => (r.libraries ? [{ id: r.libraries.id, name: r.libraries.name, role: r.role }] : []))
-      .sort((a, b) => a.name.localeCompare(b.name));
+    const list = (data ?? []).flatMap((r: any) => (r.libraries ? [{ id: r.libraries.id, name: r.libraries.name, role: r.role }] : []))
+      .sort((a: Library, b: Library) => a.name.localeCompare(b.name));
+    this.libsCache = { at: Date.now(), list };
+    return list;
+  }
+
+  /** Libraries for a save: the list from the last 2 minutes, else a quick fetch; null if it can't be had in time (the server still checks). */
+  private async librariesForSave(): Promise<Library[] | null> {
+    if (this.libsCache && Date.now() - this.libsCache.at < LIBS_FRESH_MS) return this.libsCache.list;
+    return this.libraries().catch(() => this.libsCache?.list ?? null);
   }
 
   async createLibrary(name: string): Promise<Library> {
@@ -170,12 +200,16 @@ export class Service {
     return { folders: (f.data ?? []) as Folder[], tags: (t.data ?? []) as Tag[] };
   }
 
-  /** Validates, queues, then tries to send at once. A save is never lost if the network is down. */
+  /**
+   * Validates, queues, then sends at once with a time limit. Answers as soon as the server has the row:
+   * captions and extra details follow separately (saveTranscript, and the server's enrich-video).
+   * A save is never lost: if it can't go now it stays queued and is retried every minute.
+   */
   async save(req: SaveRequest): Promise<SaveOutcome> {
     const config = await loadConfig(this.kv);
     const library_id = req.library_id ?? config?.defaultLibraryId;
     if (!library_id) return { ok: false, error: 'Pick a library in the extension first' };
-    const libs = await this.libraries().catch(() => null);
+    const libs = await this.librariesForSave();
     const lib = libs?.find((l) => l.id === library_id);
     if (libs && !lib) return { ok: false, error: 'That library is no longer yours to save into' };
     if (lib && lib.role === 'viewer') return { ok: false, error: 'You can view this library but not save to it' };
@@ -188,14 +222,12 @@ export class Service {
     if (!parsed.success) return { ok: false, error: `Couldn't read this video: ${parsed.error.issues[0]?.message ?? 'invalid'}` };
 
     await enqueue(this.db, parsed.data);
-    const r = await this.flush();
+    const r = await this.flush().catch((e: unknown) => ({ sent: [], failed: 0, waiting: 1, error: e instanceof Error ? e.message : String(e) }));
     const sent = r.sent.find((s) => s.client_id === parsed.data.client_id);
     const libraryName = lib?.name ?? 'your library';
     if (sent) {
-      if (req.transcript?.trim()) {
-        // Best effort: a missing transcript only means the AI breakdown uses the caption instead.
-        (await this.sb()).rpc('save_video_transcript', { v: sent.video_id, t: req.transcript.slice(0, 100000) }).then(() => undefined, () => undefined);
-      }
+      this.known.set(`${parsed.data.platform}:${parsed.data.platform_id}`, { at: Date.now(), value: { videoId: sent.video_id, libraryId: library_id, libraryName, savedBy: null, savedAt: new Date().toISOString(), mine: true } });
+      if (req.transcript?.trim()) void this.saveTranscript(sent.video_id, req.transcript);
       return { ok: true, status: 'saved', libraryName, videoId: sent.video_id, libraryId: library_id, canEdit: lib?.role !== 'viewer' };
     }
     const left = await this.db.queue.get(parsed.data.client_id);
@@ -203,7 +235,62 @@ export class Service {
       await this.db.queue.delete(parsed.data.client_id);
       return { ok: false, error: `The library refused this save: ${left.last_error ?? 'unknown reason'}` };
     }
-    return { ok: true, status: 'queued', libraryName };
+    return { ok: true, status: 'queued', libraryName, reason: left?.last_error ?? ('error' in r ? r.error : undefined) };
+  }
+
+  /** YouTube captions, sent after the save so they never slow it down. Best effort: without them the AI uses the caption. */
+  async saveTranscript(video_id: string, transcript: string): Promise<boolean> {
+    if (!transcript.trim()) return false;
+    try {
+      const sb = await this.sb();
+      const { error } = await withTimeout(sb.rpc('save_video_transcript', { v: video_id, t: transcript.slice(0, 100000) }), TIMEOUTS.transcript);
+      return !error;
+    } catch { return false; }
+  }
+
+  /** Saves a link without opening it (right-click menu): page links go through the queue, share links through quick-save. */
+  async saveUrl(url: string, library_id?: string): Promise<SaveOutcome> {
+    const v = parseVideoLink(url);
+    if (v) return this.save({ read: { platform: v.platform, platform_id: v.platform_id, format: v.format, url: v.url, unread_fields: ['title', 'caption', 'stats'] }, library_id });
+    if (!isShortLink(url)) return { ok: false, error: 'Not a YouTube, TikTok or Instagram video link' };
+    const config = await loadConfig(this.kv);
+    if (!config) return { ok: false, error: UNREACHABLE };
+    try {
+      const sb = await this.sb();
+      const { data } = await withTimeout(sb.auth.getSession(), TIMEOUTS.session, 'Checking your sign-in took too long');
+      if (!data.session) return { ok: false, error: 'Sign in first' };
+      const res = await this.fetcher(`${config.supabaseUrl}/functions/v1/quick-save`, {
+        method: 'POST', signal: AbortSignal.timeout(TIMEOUTS.save),
+        headers: { Authorization: `Bearer ${data.session.access_token}`, apikey: config.anonKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url, library_id: library_id ?? config.defaultLibraryId, saved_via: 'extension', client_id: this.uuid() }),
+      });
+      const j = (await withTimeout(res.json(), TIMEOUTS.save).catch(() => ({}))) as { error?: string; status?: string; video_id?: string; library_id?: string; library_name?: string };
+      if (!res.ok || !j.video_id) return { ok: false, error: j.error ?? `Saving failed (${res.status})` };
+      return { ok: true, status: 'saved', libraryName: j.library_name ?? 'your library', videoId: j.video_id, libraryId: j.library_id ?? '', canEdit: true, existed: j.status === 'exists' };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError') ? SLOW : "Couldn't reach the library" };
+    }
+  }
+
+  /** Is this video already in the default library, and who saved it? Cached for 10 minutes; null when not saved or unknown. */
+  async lookup(platform: string, platform_id: string): Promise<KnownVideo | null> {
+    const key = `${platform}:${platform_id}`;
+    const hit = this.known.get(key);
+    if (hit && Date.now() - hit.at < LOOKUP_FRESH_MS) return hit.value;
+    const config = await loadConfig(this.kv);
+    if (!config?.defaultLibraryId || !/^[A-Za-z0-9_-]{1,64}$/.test(platform_id)) return null;
+    try {
+      const sb = await this.sb();
+      const uid = await this.userId();
+      const { data, error } = await withTimeout(sb.from('videos').select('id, library_id, created_at, saved_by, profiles(display_name), libraries(name)')
+        .eq('library_id', config.defaultLibraryId).eq('platform', platform).eq('platform_id', platform_id).limit(1), TIMEOUTS.lookup);
+      if (error) return null;
+      const row = (data as any[] | null)?.[0];
+      const value: KnownVideo | null = row ? { videoId: row.id, libraryId: row.library_id, libraryName: row.libraries?.name ?? '', savedBy: row.profiles?.display_name ?? null, savedAt: row.created_at, mine: row.saved_by === uid } : null;
+      this.known.set(key, { at: Date.now(), value });
+      if (this.known.size > 500) this.known.delete(this.known.keys().next().value!);
+      return value;
+    } catch { return null; }
   }
 
   /** One flush at a time, so an alarm and a save never send the same item twice. */
@@ -216,11 +303,15 @@ export class Service {
   private async doFlush() {
     const sb = await this.sb();
     return flush(this.db, async (p: SavePayload) => {
-      const { data, error } = await sb.rpc('save_video', { p });
+      const call: any = sb.rpc('save_video', { p });
+      // Abort the request itself when it runs out of time (the queue keeps the save for the next try)
+      type Answer = { data: unknown; error: { code?: string; message: string } | null };
+      const { data, error } = await withTimeout<Answer>(typeof call.abortSignal === 'function' ? call.abortSignal(AbortSignal.timeout(TIMEOUTS.save)) : call, TIMEOUTS.save + 500, SLOW)
+        .catch((e: unknown) => { throw new Error(e instanceof TimeoutError ? SLOW : e instanceof Error ? e.message : String(e)); });
       if (error) {
         // Postgres and PostgREST codes mean the server refused it; anything else is treated as a network problem.
         if (error.code && /^(42|22|23|P0|PGRST)/.test(error.code)) throw new PermanentError(error.message);
-        throw new Error(error.message);
+        throw new Error(/abort|timeout/i.test(error.message) ? SLOW : /fetch|network/i.test(error.message) ? "Couldn't reach the library" : error.message);
       }
       // Fill details from official sources; a failure here doesn't undo the save.
       sb.functions.invoke('enrich-video', { body: { videoId: data } }).catch(() => undefined);
@@ -332,6 +423,9 @@ export class Service {
       case 'set-default-library': return this.setDefaultLibrary(msg.library_id);
       case 'library-extras': return this.libraryExtras(msg.library_id);
       case 'save': return this.save(msg.request);
+      case 'save-url': return this.saveUrl(msg.url, msg.library_id);
+      case 'save-transcript': return this.saveTranscript(msg.video_id, msg.transcript);
+      case 'lookup': return this.lookup(msg.platform, msg.platform_id);
       case 'alerts': return this.alerts();
       case 'mark-alerts-read': return this.markAlertsRead(msg.ids);
       case 'profile-snapshot': return this.profileSnapshot(msg.snapshot);

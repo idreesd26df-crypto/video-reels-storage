@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Bookmark, Bell, Settings, Sparkles, ExternalLink, CheckCircle2, AlertCircle, Flame, LogOut, Check } from 'lucide-react';
 import { providersFrom, runBreakdown, type AiSettings, type Breakdown, type ReadResult, type TagKind } from '@vl/core';
-import type { AlertItem, Folder, Library, SaveOutcome, State, Tag } from '../../lib/messages';
+import type { AlertItem, Folder, KnownVideo, Library, SaveOutcome, State, Tag } from '../../lib/messages';
+import { knownLabel } from '../../lib/menus';
 import { ask, readActiveTab, readTranscript } from './api';
 import { TagField } from './TagField';
 
@@ -136,9 +137,13 @@ function SaveTab({ state }: { state: State }) {
   const [result, setResult] = useState<SaveOutcome | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [known, setKnown] = useState<KnownVideo | null>(null);
 
   useEffect(() => {
-    void readActiveTab().then(setRead);
+    void readActiveTab().then((r) => {
+      setRead(r);
+      if (r) void ask<KnownVideo | null>({ type: 'lookup', platform: r.platform, platform_id: r.platform_id }).then(setKnown).catch(() => undefined);
+    });
     ask<Library[]>({ type: 'libraries' }).then((l) => {
       setLibs(l);
       if (!l.some((x) => x.id === libraryId) && l[0]) setLibraryId(l.find((x) => x.role !== 'viewer')?.id ?? l[0].id);
@@ -182,6 +187,7 @@ function SaveTab({ state }: { state: State }) {
           <div className="grow stack-sm" style={{ minWidth: 0 }}>
             <div className="row"><span className={`badge badge-${read.platform}`}>{platformLabel(read.platform, read.format === 'short')}</span>{read.author_handle && <span className="faint small ellipsis">@{read.author_handle.replace(/^@/, '')}</span>}</div>
             <p className="preview-title">{read.title ?? read.caption?.slice(0, 120) ?? read.platform_id}</p>
+            {known && <span className="badge badge-success"><Check size={12} /> {knownLabel(known)}{known.libraryName ? ` in ${known.libraryName}` : ''}</span>}
             {read.stats && <div className="stat-row"><span><strong>{fmt(read.stats.views)}</strong> views</span><span><strong>{fmt(read.stats.likes)}</strong> likes</span>{read.stats.comments != null && <span><strong>{fmt(read.stats.comments)}</strong> comments</span>}</div>}
           </div>
         </section>
@@ -190,10 +196,14 @@ function SaveTab({ state }: { state: State }) {
         <form className="stack" onSubmit={async (e) => {
           e.preventDefault(); setBusy(true); setResult(null);
           const tagList = (Object.keys(tags) as TagKind[]).flatMap((kind) => tags[kind].map((name) => ({ kind, name })));
-          const transcript = read.platform === 'youtube' ? await readTranscript() : undefined;
-          try { setResult(await ask<SaveOutcome>({ type: 'save', request: { read, library_id: libraryId, folder_id: folderId || undefined, notes, tags: tagList, transcript } })); }
-          catch (err) { setResult({ ok: false, error: (err as Error).message }); }
-          setBusy(false);
+          // Save first; captions follow in the background once the save is in
+          let out: SaveOutcome;
+          try { out = await ask<SaveOutcome>({ type: 'save', request: { read, library_id: libraryId, folder_id: folderId || undefined, notes, tags: tagList } }); }
+          catch (err) { out = { ok: false, error: (err as Error).message }; }
+          setResult(out); setBusy(false);
+          if (out.ok && out.status === 'saved' && read.platform === 'youtube') {
+            void readTranscript().then((t) => { if (t) void ask({ type: 'save-transcript', video_id: out.videoId, transcript: t }).catch(() => undefined); });
+          }
         }}>
           <div className={extras.folders.length ? 'sel-2' : ''}>
             <label className="field"><span className="label">Library</span>
@@ -215,7 +225,9 @@ function SaveTab({ state }: { state: State }) {
           <label className="field"><span className="label">Notes</span><textarea className="textarea" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={5000} placeholder="What to copy, which product fits" /></label>
           {lib?.role === 'viewer' && <Notice kind="warning">You can view {lib.name} but not save to it.</Notice>}
           <button className="btn btn-primary btn-lg" type="submit" disabled={busy || lib?.role === 'viewer'}>{busy ? <><span className="spinner" /> Saving…</> : <><Bookmark /> Save to {lib?.name ?? 'library'}</>}</button>
-          {result && (result.ok ? <Notice kind="info">Saved offline. It will send when you are back online.</Notice> : <Notice kind="error">{result.error}</Notice>)}
+          {result && (result.ok
+            ? <Notice kind="info">Saved offline. It sends by itself when the library can be reached{result.status === 'queued' && result.reason ? ` (${result.reason})` : ''}.</Notice>
+            : <Notice kind="error">Couldn't save: {result.error}. Press Save to try again.</Notice>)}
         </form>
       )}
     </>

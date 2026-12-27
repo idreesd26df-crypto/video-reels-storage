@@ -1,4 +1,4 @@
-import type { ReadResult } from '@vl/core';
+import { orFallback, type ReadResult } from '@vl/core';
 import type { Msg, Reply } from '../../lib/messages';
 
 export async function ask<T>(msg: Msg): Promise<T> {
@@ -15,7 +15,8 @@ async function activeTabId() {
 export async function readActiveTab(): Promise<ReadResult | null> {
   const id = await activeTabId();
   if (!id) return null;
-  const res = await chrome.tabs.sendMessage(id, { type: 'read-page' }).catch(() => null);
+  // A page that's still loading (or has no content script) must not keep the popup waiting
+  const res = await orFallback(chrome.tabs.sendMessage(id, { type: 'read-page' }), 1500, null);
   return res?.ok ? res.data : null;
 }
 
@@ -23,6 +24,6 @@ export async function readActiveTab(): Promise<ReadResult | null> {
 export async function readTranscript(): Promise<string | undefined> {
   const id = await activeTabId();
   if (!id) return undefined;
-  const res = await chrome.tabs.sendMessage(id, { type: 'read-transcript' }).catch(() => null);
+  const res = await orFallback(chrome.tabs.sendMessage(id, { type: 'read-transcript' }), 6000, null);
   return res?.ok && typeof res.data === 'string' ? res.data : undefined;
 }

@@ -4,7 +4,8 @@ import { chromeKV } from '../lib/storage';
 import { makeClient } from '../lib/supabase';
 import { SOURCE } from '../lib/built-in';
 import type { Msg, SaveOutcome } from '../lib/messages';
-import type { ReadResult } from '@vl/core';
+import { orFallback, type ReadResult } from '@vl/core';
+import { VIDEO_LINK_PATTERNS, VIDEO_SITES, outcomeText } from '../lib/menus';
 
 export default defineBackground(() => {
   const service = new Service(chromeKV, new QueueDB(), makeClient, undefined, {
@@ -17,6 +18,7 @@ export default defineBackground(() => {
   }, undefined, SOURCE);
 
   chrome.runtime.onMessage.addListener((msg: Msg, _sender, reply) => {
+    if (msg.type === 'open-video') { void openVideo(msg.video_id, msg.url).then(() => reply({ ok: true, data: null })); return true; }
     service.handle(msg)
       .then((data) => {
         reply({ ok: true, data });
@@ -58,35 +60,65 @@ export default defineBackground(() => {
     chrome.notifications.clear(id);
   });
 
-  async function quickSave(tabId: number) {
-    const res = (await chrome.tabs.sendMessage(tabId, { type: 'read-page' }).catch(() => null)) as
-      | { ok: true; data: ReadResult | null } | null;
+  /** Opens a saved video in the web app (or the original page when no web app address is set). */
+  async function openVideo(videoId: string, original?: string) {
+    const state = await service.state().catch(() => null);
+    const url = state?.webAppUrl ? `${state.webAppUrl.replace(/\/$/, '')}/#/video/${encodeURIComponent(videoId)}` : original;
+    if (url && /^https?:\/\//.test(url)) await chrome.tabs.create({ url });
+  }
+
+  const tell = (tabId: number, msg: unknown) => chrome.tabs.sendMessage(tabId, msg).catch(() => undefined);
+
+  /** Keyboard shortcut and right-click on a video page: save first with what the page shows within 1.5 s, captions afterwards. */
+  async function quickSave(tabId: number, pageUrl?: string) {
+    void tell(tabId, { type: 'show-busy' });
+    const res = (await orFallback(chrome.tabs.sendMessage(tabId, { type: 'read-page' }), 1500, null)) as { ok: true; data: ReadResult | null } | null;
     const read = res?.ok ? res.data : null;
-    const t = read?.platform === 'youtube'
-      ? ((await chrome.tabs.sendMessage(tabId, { type: 'read-transcript' }).catch(() => null)) as { ok: true; data: string | null } | null)?.data ?? undefined
-      : undefined;
-    const outcome: SaveOutcome = read ? await service.save({ read, transcript: t }) : { ok: false, error: 'No supported video on this page' };
-    chrome.tabs.sendMessage(tabId, { type: 'show-result', outcome }).catch(() => undefined);
+    let outcome: SaveOutcome;
+    if (read) outcome = await service.save({ read });
+    else if (pageUrl) outcome = await service.saveUrl(pageUrl); // no content script answer (page still loading): save the address
+    else outcome = { ok: false, error: 'No supported video on this page' };
+    void tell(tabId, { type: 'show-result', outcome });
+    if (outcome.ok && outcome.status === 'saved' && read?.platform === 'youtube') {
+      const t = (await orFallback(chrome.tabs.sendMessage(tabId, { type: 'read-transcript' }), 6000, null)) as { ok: true; data: string | null } | null;
+      if (t?.ok && t.data) void service.saveTranscript(outcome.videoId, t.data);
+    }
+    return outcome;
+  }
+
+  /** Right-click on a link: saves it without opening the video, and says how it went in a notification. */
+  async function saveLinkFromMenu(url: string) {
+    const outcome = await service.saveUrl(url);
+    chrome.notifications.create(`vl-saved-${Date.now()}`, {
+      type: 'basic', iconUrl: chrome.runtime.getURL('icon/128.png'),
+      title: outcome.ok ? (outcome.status === 'queued' ? 'Saved offline' : 'Saved to Video Library') : "Couldn't save the link",
+      message: outcomeText(outcome),
+    });
+  }
+
+  function makeMenus() {
+    chrome.contextMenus.removeAll(() => {
+      chrome.contextMenus.create({ id: 'vl-save', title: 'Save this video to Video Library', contexts: ['page', 'video'], documentUrlPatterns: VIDEO_SITES });
+      chrome.contextMenus.create({ id: 'vl-save-link', title: 'Save link to Video Library', contexts: ['link'], targetUrlPatterns: VIDEO_LINK_PATTERNS });
+    });
   }
 
   chrome.runtime.onInstalled.addListener(() => {
-    chrome.contextMenus.create({
-      id: 'vl-save', title: 'Save video to library', contexts: ['page', 'video', 'link'],
-      documentUrlPatterns: ['https://www.youtube.com/*', 'https://m.youtube.com/*', 'https://www.tiktok.com/*', 'https://www.instagram.com/*'],
-    });
+    makeMenus();
     chrome.alarms.create('vl-flush', { periodInMinutes: 1 });
     chrome.alarms.create('vl-alerts', { periodInMinutes: 30, delayInMinutes: 1 });
   });
-  chrome.runtime.onStartup.addListener(() => { void checkAlerts(false); });
+  chrome.runtime.onStartup.addListener(() => { void checkAlerts(false); service.flush().catch(() => undefined); });
 
   chrome.contextMenus.onClicked.addListener((info, tab) => {
-    if (info.menuItemId === 'vl-save' && tab?.id) void quickSave(tab.id);
+    if (info.menuItemId === 'vl-save-link' && info.linkUrl) void saveLinkFromMenu(info.linkUrl);
+    else if (info.menuItemId === 'vl-save' && tab?.id) void quickSave(tab.id, tab.url);
   });
 
   chrome.commands.onCommand.addListener(async (command) => {
     if (command !== 'quick-save') return;
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab?.id) void quickSave(tab.id);
+    if (tab?.id) void quickSave(tab.id, tab.url);
   });
 
   // Retry saves made while offline.

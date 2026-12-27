@@ -31,6 +31,10 @@ export type Msg =
   | { type: 'set-default-library'; library_id: string }
   | { type: 'library-extras'; library_id: string }
   | { type: 'save'; request: SaveRequest }
+  | { type: 'save-url'; url: string; library_id?: string }
+  | { type: 'save-transcript'; video_id: string; transcript: string }
+  | { type: 'lookup'; platform: string; platform_id: string }
+  | { type: 'open-video'; video_id: string; url?: string }
   | { type: 'read-page' }
   | { type: 'alerts' }
   | { type: 'mark-alerts-read'; ids: string[] }
@@ -52,8 +56,11 @@ export interface State {
 }
 
 export type SaveOutcome =
-  | { ok: true; status: 'saved'; libraryName: string; videoId: string; libraryId: string; canEdit: boolean }
-  | { ok: true; status: 'queued'; libraryName: string }
+  | { ok: true; status: 'saved'; libraryName: string; videoId: string; libraryId: string; canEdit: boolean; existed?: boolean }
+  | { ok: true; status: 'queued'; libraryName: string; reason?: string }
   | { ok: false; error: string };
 
 export type Reply<T> = { ok: true; data: T } | { ok: false; error: string };
+
+/** A video already in the default library: shown on the page's Save button as "Saved by …". */
+export interface KnownVideo { videoId: string; libraryId: string; libraryName: string; savedBy: string | null; savedAt: string; mine: boolean }
