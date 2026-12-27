@@ -87,37 +87,64 @@ function parseVideoLink(link) {
   }
   return null;
 }
-async function resolveShortLink(link, f = fetch) {
-  let current = link;
-  for (let hop = 0; hop < 5; hop++) {
-    if (!allowedHost(current)) return null;
-    if (!isShortLink(current)) return current;
-    const res = await f(current, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(6e3) }).catch(() => null);
-    if (!res) return null;
-    const next = res.headers.get("location");
-    try {
-      await res.body?.cancel();
-    } catch {
+var SHORT_LINK_BUDGET_MS = 5e3;
+async function resolveShortLink(link, f = fetch, budgetMs = SHORT_LINK_BUDGET_MS) {
+  const deadline = Date.now() + budgetMs;
+  const walk = async () => {
+    let current = link;
+    for (let hop = 0; hop < 5; hop++) {
+      if (!allowedHost(current)) return null;
+      if (!isShortLink(current)) return current;
+      const left = deadline - Date.now();
+      if (left <= 0) return null;
+      const res = await f(current, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(left) }).catch(() => null);
+      if (!res) return null;
+      const next = res.headers.get("location");
+      try {
+        await res.body?.cancel();
+      } catch {
+      }
+      if (!next || res.status < 300 || res.status >= 400) return null;
+      current = new URL(next, current).toString();
     }
-    if (!next || res.status < 300 || res.status >= 400) return null;
-    current = new URL(next, current).toString();
+    return null;
+  };
+  let timer;
+  const cap = new Promise((r) => {
+    timer = setTimeout(() => r(null), Math.max(0, budgetMs));
+  });
+  try {
+    return await Promise.race([walk(), cap]);
+  } finally {
+    clearTimeout(timer);
   }
-  return null;
+}
+async function readSharedLinkDetailed(input, f = fetch, budgetMs = SHORT_LINK_BUDGET_MS) {
+  const str = (v) => typeof v === "string" ? v.slice(0, 2e3) : "";
+  const found = findLink(str(input.url)) ?? findLink(str(input.text)) ?? findLink(str(input.title));
+  if (!found) return { ok: false, reason: "no_link" };
+  if (isShortLink(found)) {
+    const real = await resolveShortLink(found, f, budgetMs);
+    if (!real) return { ok: false, reason: "short_unresolved", found };
+    const link2 = parseVideoLink(real);
+    return link2 ? { ok: true, link: link2 } : { ok: false, reason: "not_video", found };
+  }
+  const link = parseVideoLink(found);
+  return link ? { ok: true, link } : { ok: false, reason: "not_video", found };
 }
 async function readSharedLink(input, f = fetch) {
-  const str = (v) => typeof v === "string" ? v.slice(0, 2e3) : "";
-  const link = findLink(str(input.url)) ?? findLink(str(input.text)) ?? findLink(str(input.title));
-  if (!link) return null;
-  const real = isShortLink(link) ? await resolveShortLink(link, f) : link;
-  return parseVideoLink(real);
+  const r = await readSharedLinkDetailed(input, f);
+  return r.ok ? r.link : null;
 }
 
 // _shared/rest.ts
 var Rest = class {
-  constructor(base, apikey, auth) {
+  /** timeoutMs: optional limit per request; a request that takes longer fails with code 'timeout'. */
+  constructor(base, apikey, auth, timeoutMs) {
     this.base = base;
     this.apikey = apikey;
     this.auth = auth;
+    this.timeoutMs = timeoutMs;
   }
   async call(method, path, body, prefer) {
     const res = await fetch(`${this.base}/rest/v1/${path}`, {
@@ -128,7 +155,13 @@ var Rest = class {
         "Content-Type": "application/json",
         ...prefer ? { Prefer: prefer } : {}
       },
-      body: body === void 0 ? void 0 : JSON.stringify(body)
+      body: body === void 0 ? void 0 : JSON.stringify(body),
+      ...this.timeoutMs ? { signal: AbortSignal.timeout(this.timeoutMs) } : {}
+    }).catch((e) => {
+      const timedOut = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+      const err = new Error(timedOut ? "The database took too long to answer" : "Could not reach the database");
+      err.code = timedOut ? "timeout" : "network";
+      throw err;
     });
     const text = await res.text();
     const data = text ? JSON.parse(text) : null;

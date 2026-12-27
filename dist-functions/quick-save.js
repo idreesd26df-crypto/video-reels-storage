@@ -87,37 +87,67 @@ function parseVideoLink(link) {
   }
   return null;
 }
-async function resolveShortLink(link, f = fetch) {
-  let current = link;
-  for (let hop = 0; hop < 5; hop++) {
-    if (!allowedHost(current)) return null;
-    if (!isShortLink(current)) return current;
-    const res = await f(current, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(6e3) }).catch(() => null);
-    if (!res) return null;
-    const next = res.headers.get("location");
-    try {
-      await res.body?.cancel();
-    } catch {
+var SHORT_LINK_BUDGET_MS = 5e3;
+async function resolveShortLink(link, f = fetch, budgetMs = SHORT_LINK_BUDGET_MS) {
+  const deadline = Date.now() + budgetMs;
+  const walk = async () => {
+    let current = link;
+    for (let hop = 0; hop < 5; hop++) {
+      if (!allowedHost(current)) return null;
+      if (!isShortLink(current)) return current;
+      const left = deadline - Date.now();
+      if (left <= 0) return null;
+      const res = await f(current, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(left) }).catch(() => null);
+      if (!res) return null;
+      const next = res.headers.get("location");
+      try {
+        await res.body?.cancel();
+      } catch {
+      }
+      if (!next || res.status < 300 || res.status >= 400) return null;
+      current = new URL(next, current).toString();
     }
-    if (!next || res.status < 300 || res.status >= 400) return null;
-    current = new URL(next, current).toString();
+    return null;
+  };
+  let timer;
+  const cap = new Promise((r) => {
+    timer = setTimeout(() => r(null), Math.max(0, budgetMs));
+  });
+  try {
+    return await Promise.race([walk(), cap]);
+  } finally {
+    clearTimeout(timer);
   }
-  return null;
 }
-async function readSharedLink(input, f = fetch) {
+async function readSharedLinkDetailed(input, f = fetch, budgetMs = SHORT_LINK_BUDGET_MS) {
   const str = (v) => typeof v === "string" ? v.slice(0, 2e3) : "";
-  const link = findLink(str(input.url)) ?? findLink(str(input.text)) ?? findLink(str(input.title));
-  if (!link) return null;
-  const real = isShortLink(link) ? await resolveShortLink(link, f) : link;
-  return parseVideoLink(real);
+  const found = findLink(str(input.url)) ?? findLink(str(input.text)) ?? findLink(str(input.title));
+  if (!found) return { ok: false, reason: "no_link" };
+  if (isShortLink(found)) {
+    const real = await resolveShortLink(found, f, budgetMs);
+    if (!real) return { ok: false, reason: "short_unresolved", found };
+    const link2 = parseVideoLink(real);
+    return link2 ? { ok: true, link: link2 } : { ok: false, reason: "not_video", found };
+  }
+  const link = parseVideoLink(found);
+  return link ? { ok: true, link } : { ok: false, reason: "not_video", found };
+}
+function readLinkError(r) {
+  if (r.reason === "short_unresolved") {
+    const site = r.found && /instagram/i.test(r.found) ? "Instagram" : "TikTok";
+    return `${site} didn't open this share link in time. Press Retry, or open the video and copy its full link.`;
+  }
+  return "No TikTok, Instagram or YouTube video link found in what was shared";
 }
 
 // _shared/rest.ts
 var Rest = class {
-  constructor(base, apikey, auth) {
+  /** timeoutMs: optional limit per request; a request that takes longer fails with code 'timeout'. */
+  constructor(base, apikey, auth, timeoutMs) {
     this.base = base;
     this.apikey = apikey;
     this.auth = auth;
+    this.timeoutMs = timeoutMs;
   }
   async call(method, path, body, prefer) {
     const res = await fetch(`${this.base}/rest/v1/${path}`, {
@@ -128,7 +158,13 @@ var Rest = class {
         "Content-Type": "application/json",
         ...prefer ? { Prefer: prefer } : {}
       },
-      body: body === void 0 ? void 0 : JSON.stringify(body)
+      body: body === void 0 ? void 0 : JSON.stringify(body),
+      ...this.timeoutMs ? { signal: AbortSignal.timeout(this.timeoutMs) } : {}
+    }).catch((e) => {
+      const timedOut = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+      const err = new Error(timedOut ? "The database took too long to answer" : "Could not reach the database");
+      err.code = timedOut ? "timeout" : "network";
+      throw err;
     });
     const text = await res.text();
     const data = text ? JSON.parse(text) : null;
@@ -427,7 +463,8 @@ var cors = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-save-key",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS"
 };
-var VIA = /* @__PURE__ */ new Set(["share", "shortcut", "app", "android", "web", "import"]);
+var VIA = /* @__PURE__ */ new Set(["share", "shortcut", "app", "android", "web", "import", "extension"]);
+var DB_TIMEOUT_MS = 1e4;
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function reply(body, status, asText) {
   if (asText) return new Response(String(body.message ?? body.error ?? ""), { status, headers: { ...cors, "Content-Type": "text/plain; charset=utf-8" } });
@@ -455,7 +492,8 @@ Deno.serve(async (req) => {
   if (!body || typeof body !== "object") return reply({ error: 'Send JSON with a "url" or "text" field' }, 400, asText);
   const base = Deno.env.get("SUPABASE_URL");
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  const service = new Rest(base, serviceKey, `Bearer ${serviceKey}`);
+  const service = new Rest(base, serviceKey, `Bearer ${serviceKey}`, DB_TIMEOUT_MS);
+  const background = new Rest(base, serviceKey, `Bearer ${serviceKey}`);
   const saveKey = req.headers.get("x-save-key");
   const auth = req.headers.get("Authorization");
   let uid = null;
@@ -465,48 +503,61 @@ Deno.serve(async (req) => {
     } catch (e) {
       const code = e.code;
       if (code === "VL429") return reply({ error: "Too many saves this hour with this key. Try again later." }, 429, asText);
+      if (code === "timeout" || code === "network") return reply({ error: "The library is slow to answer right now. Try again in a moment.", retry: true }, 503, asText);
       return reply({ error: "This save key is not valid. Make a new one in Settings." }, 401, asText);
     }
   } else if (!auth) {
     return reply({ error: "Sign in, or send your save key in the x-save-key header" }, 401, asText);
   }
-  const anonRest = auth ? new Rest(base, Deno.env.get("SUPABASE_ANON_KEY"), auth) : null;
+  const anonRest = auth ? new Rest(base, Deno.env.get("SUPABASE_ANON_KEY"), auth, DB_TIMEOUT_MS) : null;
   const save = (p2) => uid ? service.rpc("save_link_core", { uid, p: p2 }) : anonRest.rpc("save_link", { p: p2 });
   if (Array.isArray(body.links)) {
     if (body.links.length > 50) return reply({ error: "Send at most 50 links at a time" }, 400, asText);
     const counts = { saved: 0, existing: 0, skipped: 0 };
     const fresh = [];
     const lib = typeof body.library_id === "string" && UUID.test(body.library_id) ? body.library_id : null;
-    for (const raw of body.links) {
-      const l = typeof raw === "string" ? await readSharedLink({ url: raw }) : null;
-      if (!l) {
-        counts.skipped++;
-        continue;
+    let refused = null;
+    const queue = [...body.links];
+    async function worker() {
+      while (queue.length && !refused) {
+        const raw = queue.shift();
+        const r = typeof raw === "string" ? await readSharedLinkDetailed({ url: raw }) : null;
+        if (!r?.ok) {
+          counts.skipped++;
+          continue;
+        }
+        const l = r.link;
+        try {
+          const s2 = await save({ platform: l.platform, platform_id: l.platform_id, format: l.format, url: l.url, library_id: lib, saved_via: "import", inbox: true });
+          if (s2.status === "saved") {
+            counts.saved++;
+            fresh.push(s2.video_id);
+          } else counts.existing++;
+        } catch (e) {
+          const code = e.code ?? "";
+          if (code === "VL401" || code === "VL403") refused = { message: e.message, code };
+          else counts.skipped++;
+        }
       }
-      try {
-        const r = await save({ platform: l.platform, platform_id: l.platform_id, format: l.format, url: l.url, library_id: lib, saved_via: "import", inbox: true });
-        if (r.status === "saved") {
-          counts.saved++;
-          fresh.push(r.video_id);
-        } else counts.existing++;
-      } catch (e) {
-        const code = e.code;
-        if (code === "VL401" || code === "VL403") return reply({ error: e.message, ...counts }, code === "VL401" ? 401 : 403, asText);
-        counts.skipped++;
-      }
+    }
+    await Promise.all(Array.from({ length: 6 }, worker));
+    if (refused) {
+      const r = refused;
+      return reply({ error: r.message, ...counts }, r.code === "VL401" ? 401 : 403, asText);
     }
     const work = (async () => {
       for (const id of fresh) {
-        const [video] = await service.select("videos", `id=eq.${id}&select=*`);
-        if (video) await enrichVideo(service, video);
+        const [video] = await background.select("videos", `id=eq.${id}&select=*`);
+        if (video) await enrichVideo(background, video);
       }
     })().catch(() => void 0);
     if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(work);
     else await work;
     return reply({ ...counts, message: `${counts.saved} new, ${counts.existing} already saved, ${counts.skipped} skipped` }, 200, asText);
   }
-  const link = await readSharedLink({ url: body.url, text: body.text, title: body.title });
-  if (!link) return reply({ error: "No TikTok, Instagram or YouTube video link found in what was shared" }, 400, asText);
+  const read = await readSharedLinkDetailed({ url: body.url, text: body.text, title: body.title });
+  if (!read.ok) return reply({ error: readLinkError(read), reason: read.reason, retry: read.reason === "short_unresolved" }, read.reason === "short_unresolved" ? 422 : 400, asText);
+  const link = read.link;
   const tags = Array.isArray(body.tags) ? body.tags.slice(0, 20).filter((t) => t && typeof t.name === "string" && typeof t.kind === "string") : [];
   const p = {
     platform: link.platform,
@@ -526,16 +577,17 @@ Deno.serve(async (req) => {
     saved = await save(p);
   } catch (e) {
     const err = e;
+    if (err.code === "timeout" || err.code === "network") return reply({ error: "The library is slow to answer right now. Try again in a moment.", retry: true }, 503, asText);
     const status = err.code === "VL401" ? 401 : err.code === "VL403" ? 403 : err.code === "VL400" ? 400 : 500;
-    return reply({ error: status === 500 ? "Saving failed; try again" : err.message }, status, asText);
+    return reply({ error: status === 500 ? "Saving failed; try again" : err.message, ...status === 500 ? { retry: true } : {} }, status, asText);
   }
   const name = saved.library_name ?? "your library";
   const message = saved.status === "exists" ? `Already in ${name}${saved.saved_by_name ? `, saved by ${saved.saved_by_name}${when(saved.saved_at)}` : ""}` : `Saved to the Inbox in ${name}`;
   if (saved.status === "saved") {
     const work = (async () => {
-      const [video] = await service.select("videos", `id=eq.${saved.video_id}&select=*`);
-      if (video) await enrichVideo(service, video);
-      await notifyFriends(service, saved.video_id);
+      const [video] = await background.select("videos", `id=eq.${saved.video_id}&select=*`);
+      if (video) await enrichVideo(background, video);
+      await notifyFriends(background, saved.video_id);
     })().catch(() => void 0);
     if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(work);
     else await work;
