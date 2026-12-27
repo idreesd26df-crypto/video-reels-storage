@@ -1,14 +1,14 @@
 {
   "name": "video-library",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.4.2",
   "workspaces": [
     "packages/*",
     "apps/*",
     "workers/*"
   ],
   "scripts": {
-    "test": "npm run test -w packages/core && npm run test -w apps/extension && npm run test -w apps/web && npm run test -w workers/cron",
+    "test": "npm run test -w packages/core && npm run test -w apps/extension && npm run test -w apps/web && npm run test -w workers/cron && npm run test -w workers/config",
     "test:db": "node scripts/integration-test.mjs",
     "build": "npm run build -w apps/extension && npm run build -w apps/web"
   },

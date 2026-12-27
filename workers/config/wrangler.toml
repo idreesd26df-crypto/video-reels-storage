@@ -1,0 +1,9 @@
+name = "video-library-config"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# Serves the library's public connection (project URL + public anon key) at /config,
+# so the web app, extension and Android app connect without anyone pasting it.
+# Set both in the Cloudflare dashboard (Settings > Variables) or with:
+#   npx wrangler secret put SUPABASE_URL   (https://<project-ref>.supabase.co)
+#   npx wrangler secret put ANON_KEY       (the public anon / publishable key, never the service role key)
