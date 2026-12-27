@@ -1,6 +1,6 @@
 // The same link reader the server uses, so the save screen can say what it found before saving.
 import { findLink, parseVideoLink, isShortLink } from '../../../../supabase/functions/_shared/links';
-export { linksFromExport, parseVideoLink } from '../../../../supabase/functions/_shared/links';
+export { extractVideoLinks, linksFromExport, parseVideoLink } from '../../../../supabase/functions/_shared/links';
 
 export function linkPreview(text: string): string | null {
   const link = findLink(text);

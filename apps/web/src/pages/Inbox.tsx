@@ -163,7 +163,7 @@ function SwipeCard({ v, left, editable, onRight, onLeft, onUp, onTag, libraryId 
   );
 }
 
-function FolderPicker({ folders, libraryId, onPick }: { folders: Folder[]; libraryId: string; onPick: (f: Folder) => void }) {
+export function FolderPicker({ folders, libraryId, onPick }: { folders: Folder[]; libraryId: string; onPick: (f: Folder) => void }) {
   const toast = useToast();
   const [name, setName] = useState('');
   const last = localStorage.getItem('vl-last-folder');
@@ -184,7 +184,7 @@ function FolderPicker({ folders, libraryId, onPick }: { folders: Folder[]; libra
   );
 }
 
-function BulkTag({ videos, tags, libraryId, onDone }: { videos: VideoRow[]; tags: Tag[]; libraryId: string; onDone: () => void }) {
+export function BulkTag({ videos, tags, libraryId, onDone }: { videos: VideoRow[]; tags: Tag[]; libraryId: string; onDone: () => void }) {
   const toast = useToast();
   const [picked, setPicked] = useState<string[]>([]);
   const [name, setName] = useState(''); const [kind, setKind] = useState('hook');

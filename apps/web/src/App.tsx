@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { Bell, CalendarDays, Clapperboard, KanbanSquare, LogOut, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu } from 'lucide-react';
+import { Bell, CalendarDays, Clapperboard, KanbanSquare, LogOut, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu, Trophy, AlertCircle } from 'lucide-react';
 import { connectBuiltIn, googleEnabled, loadWebConfig, refreshBuiltIn, rememberInvite, sb, takeRememberedInvite } from './lib/client';
 import { go, useRoute } from './lib/router';
 import { SessionProvider, useSession } from './lib/session';
@@ -20,7 +20,9 @@ import { StudyPage } from './pages/Study';
 import { ActivityPage } from './pages/Activity';
 import { ImportPage } from './pages/Import';
 import { PhoneSetupPage } from './pages/PhoneSetup';
-import { flushQueue, queued } from './lib/phone';
+import { startOutbox, useOutbox } from './lib/use-outbox';
+import { outboxCounts } from './lib/outbox';
+import { DigestPage } from './pages/Digest';
 
 export function App() {
   return <ToastProvider><Root /></ToastProvider>;
@@ -134,8 +136,10 @@ function Auth() {
 }
 
 const NAV = [
+  { path: 'save', label: 'Save a video', icon: PlusCircle },
   { path: 'inbox', label: 'Inbox', icon: Inbox },
   { path: 'library', label: 'Library', icon: Clapperboard },
+  { path: 'digest', label: 'This week', icon: Trophy },
   { path: 'accounts', label: 'Competitors', icon: Radar },
   { path: 'alerts', label: 'Alerts', icon: Bell },
   { path: 'pipeline', label: 'Pipeline', icon: KanbanSquare },
@@ -157,14 +161,8 @@ function Shell() {
   // A video shared to the app before sign-in, and saves made with no connection
   const [shared] = useState(() => { const t = sessionStorage.getItem('vl-shared'); sessionStorage.removeItem('vl-shared'); return t ?? undefined; });
   useEffect(() => { if (shared) go('save'); }, []);
-  useEffect(() => {
-    const flush = () => { if (queued().length) void flushQueue().then((r) => { if (r.sent) toast(`${r.sent} save${r.sent > 1 ? 's' : ''} made offline went to the library`); r.failed.forEach((f) => toast(f, 'error')); }); };
-    flush();
-    window.addEventListener('online', flush);
-    const vis = () => { if (document.visibilityState === 'visible') flush(); };
-    document.addEventListener('visibilitychange', vis);
-    return () => { window.removeEventListener('online', flush); document.removeEventListener('visibilitychange', vis); };
-  }, []);
+  // The outbox sends saves in the background: now, when the connection is back and when the app comes to the front
+  useEffect(() => startOutbox(), []);
 
   // An invite link opened before a Google sign-in
   useEffect(() => { const code = takeRememberedInvite(); if (code && route[0] !== 'invite') go(`invite/${code}`); }, []);
@@ -201,6 +199,7 @@ function Shell() {
               <a href={`#/${path}`} className={page === path ? 'active' : ''} aria-current={page === path ? 'page' : undefined}>
                 <Icon aria-hidden /> <span className="grow">{label}</span>
                 {path === 'alerts' && unread > 0 && <span className="count" aria-label={`${unread} unread`}>{unread}</span>}
+                {path === 'save' && <OutboxBadge />}
               </a>
             </li>
           ))}
@@ -215,6 +214,7 @@ function Shell() {
         {page === 'settings' && route[1] === 'new' ? <SettingsPage creating /> : !library ? <Spinner /> : (
           page === 'save' ? <SavePage key={library.id} shared={shared} autoPaste={route[1] === 'paste'} /> :
           page === 'inbox' ? <InboxPage key={library.id} /> :
+          page === 'digest' ? <DigestPage key={library.id} /> :
           page === 'activity' ? <ActivityPage key={library.id} /> :
           page === 'import' ? <ImportPage key={library.id} /> :
           page === 'phone-setup' ? <PhoneSetupPage /> :
@@ -233,12 +233,20 @@ function Shell() {
       <nav className="tabbar" aria-label="Phone">
         <a href="#/inbox" className={page === 'inbox' ? 'active' : ''}><Inbox aria-hidden /><span>Inbox</span></a>
         <a href="#/library" className={page === 'library' || page === 'video' ? 'active' : ''}><Clapperboard aria-hidden /><span>Library</span></a>
-        <a href="#/save" className={`tab-save ${page === 'save' ? 'active' : ''}`} aria-label="Save a video"><PlusCircle aria-hidden /><span>Save</span></a>
+        <a href="#/save" className={`tab-save ${page === 'save' ? 'active' : ''}`} aria-label="Save a video"><PlusCircle aria-hidden /><span>Save</span><OutboxBadge /></a>
         <a href="#/alerts" className={page === 'alerts' ? 'active' : ''}><Bell aria-hidden /><span>Alerts</span>{unread > 0 && <span className="count">{unread}</span>}</a>
         <a href="#/more" className={page === 'more' || (!['inbox', 'library', 'video', 'save', 'alerts'].includes(page)) ? 'active' : ''}><Menu aria-hidden /><span>More</span></a>
       </nav>
     </div>
   );
+}
+
+/** Saves still going out (spinner and count) or failed (red), next to Save. */
+function OutboxBadge() {
+  const { pending, failed } = outboxCounts(useOutbox().items);
+  if (failed) return <span className="count count-danger" title={`${failed} save${failed > 1 ? 's' : ''} failed; open Save to retry`} aria-label={`${failed} failed`}><AlertCircle aria-hidden /> {failed}</span>;
+  if (pending) return <span className="count count-busy" title={`${pending} sending`} aria-label={`${pending} sending`}>{pending}</span>;
+  return null;
 }
 
 function MorePage() {
@@ -247,7 +255,7 @@ function MorePage() {
     <div className="page page-narrow">
       <header className="page-head"><div><h1>More</h1><p className="muted">{displayName} · {email}</p></div></header>
       <ul className="more-list card">
-        {NAV.filter((n) => !['inbox', 'library', 'alerts'].includes(n.path)).map(({ path, label, icon: Icon }) => (
+        {NAV.filter((n) => !['save', 'inbox', 'library', 'alerts'].includes(n.path)).map(({ path, label, icon: Icon }) => (
           <li key={path}><a href={`#/${path}`}><Icon aria-hidden /> {label}</a></li>
         ))}
         <li><a href="#/study"><Clapperboard aria-hidden /> Study mode</a></li>

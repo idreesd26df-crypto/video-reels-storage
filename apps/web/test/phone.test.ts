@@ -11,7 +11,7 @@ vi.mock('../src/lib/client', () => ({
   sb: () => ({ auth: { getSession: async () => ({ data: { session: { access_token: 'made-up-token' } } }) } }),
 }));
 
-const { enqueue, flushQueue, queued, saveLink, takeShared, embedUrl, OfflineError } = await import('../src/lib/phone');
+const { saveLink, takeShared, embedUrl, OfflineError, TransientError, RefusedError, AuthError, takeLegacyQueue, storedAccessToken } = await import('../src/lib/phone');
 const { linkPreview } = await import('../src/lib/links');
 const { readZipTexts } = await import('../src/lib/unzip');
 const { playlistId } = await import('../src/pages/PhoneSettings');
@@ -27,24 +27,39 @@ describe('saving from the phone', () => {
     expect(url).toBe('http://127.0.0.1:54321/functions/v1/quick-save');
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer made-up-token');
   });
-  it('keeps saves made with no connection and sends them later, once each', async () => {
-    enqueue({ text: 'https://youtu.be/abcdefghijk', client_id: 'a' });
-    enqueue({ text: 'https://youtu.be/abcdefghijk', client_id: 'a' });
-    enqueue({ text: 'https://youtu.be/bbbbbbbbbbb', client_id: 'b' });
-    expect(queued()).toHaveLength(2);
-    const down = vi.fn(async () => { throw new TypeError('network'); });
-    expect(await flushQueue(down as unknown as typeof fetch)).toEqual({ sent: 0, failed: [] });
-    expect(queued()).toHaveLength(2);
-    const up = vi.fn(async () => new Response('{"status":"saved"}', { status: 200 }));
-    expect(await flushQueue(up as unknown as typeof fetch)).toEqual({ sent: 2, failed: [] });
-    expect(queued()).toHaveLength(0);
+  it('hands over saves queued by older versions once', () => {
+    store.set('vl-offline-saves', JSON.stringify([{ text: 'https://youtu.be/abcdefghijk', client_id: 'a' }]));
+    expect(takeLegacyQueue()).toHaveLength(1);
+    expect(takeLegacyQueue()).toHaveLength(0);
   });
-  it('drops a queued save the server refuses for good, and says why', async () => {
-    enqueue({ text: 'not a video', client_id: 'x' });
-    const refuse = vi.fn(async () => new Response('{"error":"No TikTok, Instagram or YouTube video link found"}', { status: 400 }));
-    const r = await flushQueue(refuse as unknown as typeof fetch);
-    expect(r.failed[0]).toMatch(/No TikTok/);
-    expect(queued()).toHaveLength(0);
+  it('sorts server answers into retry-later and refused-for-good', async () => {
+    const answer = (status: number, body: object) => vi.fn(async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+    await expect(saveLink({ text: 'x', client_id: 'r' }, answer(400, { error: 'No TikTok, Instagram or YouTube video link found' }))).rejects.toBeInstanceOf(RefusedError);
+    await expect(saveLink({ text: 'x', client_id: 'r' }, answer(422, { error: 'TikTok didn\'t open this share link in time.' }))).rejects.toThrow(/in time/);
+    await expect(saveLink({ text: 'x', client_id: 'r' }, answer(503, { error: 'slow' }))).rejects.toBeInstanceOf(TransientError);
+    await expect(saveLink({ text: 'x', client_id: 'r' }, answer(429, {}))).rejects.toBeInstanceOf(TransientError);
+    await expect(saveLink({ text: 'x', client_id: 'r' }, answer(401, { error: 'login required' }))).rejects.toBeInstanceOf(AuthError);
+    // A 200 with a cut-off body is not a save yet
+    await expect(saveLink({ text: 'x', client_id: 'r' }, answer(200, {}))).rejects.toBeInstanceOf(TransientError);
+  });
+  it('gives up on a request that hangs, so the save can be retried', async () => {
+    const hang = vi.fn((_u: string, init: RequestInit) => new Promise<Response>((_, reject) => init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))));
+    const t0 = Date.now();
+    await expect(saveLink({ text: 'x', client_id: 'h' }, hang as unknown as typeof fetch, 50)).rejects.toThrow(/too long/);
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+  it('a network failure counts as offline', async () => {
+    const down = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
+    await expect(saveLink({ text: 'x', client_id: 'n' }, down as unknown as typeof fetch)).rejects.toBeInstanceOf(OfflineError);
+  });
+  it('reads the stored login directly when it is still good', () => {
+    const now = Date.parse('2026-12-27T10:00:00Z');
+    store.set('sb-127-auth-token', JSON.stringify({ access_token: 'made-up-stored', expires_at: now / 1000 + 600 }));
+    expect(storedAccessToken(now)).toBe('made-up-stored');
+    store.set('sb-127-auth-token', JSON.stringify({ access_token: 'made-up-stored', expires_at: now / 1000 + 10 }));
+    expect(storedAccessToken(now)).toBeNull();
+    store.set('sb-127-auth-token', 'junk');
+    expect(storedAccessToken(now)).toBeNull();
   });
   it('treats a phone with no signal as offline', async () => {
     vi.stubGlobal('navigator', { onLine: false, userAgent: 'test' });

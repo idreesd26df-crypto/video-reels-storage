@@ -1,5 +1,6 @@
 // Phone features: saving a link (now or later when offline), what a Share or a home screen shortcut handed us,
 // the copied link, push alerts and installing the app.
+import { withTimeout } from '@vl/core';
 import { loadWebConfig, sb } from './client';
 
 export interface SaveRequest {
@@ -14,54 +15,98 @@ export function functionsUrl(name: string): string {
   return `${c.supabaseUrl}/functions/v1/${name}`;
 }
 
-async function authHeaders(): Promise<Record<string, string>> {
-  const c = loadWebConfig()!;
-  const { data } = await sb().auth.getSession();
-  if (!data.session) throw new Error('Sign in first');
-  return { Authorization: `Bearer ${data.session.access_token}`, apikey: c.anonKey, 'Content-Type': 'application/json' };
+/** How long each step of a save may take before it counts as "try again later". */
+export const TIMEOUTS = { session: 4000, save: 12000, import: 45000 };
+
+/** A save that couldn't go out now (no connection, too slow, server busy). It stays in the outbox and is retried. */
+export class TransientError extends Error {}
+/** No connection at all. */
+export class OfflineError extends TransientError {}
+/** The login was refused or missing; retried a few times (the login may just be renewing), then shown. */
+export class AuthError extends Error {}
+/** The server refused this save for a reason retrying won't fix (not a video, no permission). */
+export class RefusedError extends Error { constructor(message: string, public status: number) { super(message); } }
+
+/** The login supabase-js keeps in this browser, read directly when getSession() is stuck (another tab holds its lock). */
+export function storedAccessToken(now = Date.now()): string | null {
+  const c = loadWebConfig();
+  if (!c) return null;
+  try {
+    const ref = new URL(c.supabaseUrl).hostname.split('.')[0];
+    const j = JSON.parse(localStorage.getItem(`sb-${ref}-auth-token`) ?? 'null');
+    const s = j?.access_token ? j : j?.currentSession;
+    if (!s?.access_token || typeof s.access_token !== 'string') return null;
+    // Only a login that is still good for at least 30 seconds
+    return typeof s.expires_at === 'number' && s.expires_at * 1000 > now + 30_000 ? s.access_token : null;
+  } catch { return null; }
 }
 
-/** Saves now. Throws OfflineError when the phone has no connection, so the caller can queue it. */
-export class OfflineError extends Error {}
-export async function saveLink(req: SaveRequest, f: typeof fetch = fetch): Promise<SaveResult> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new OfflineError('offline');
-  let res: Response;
-  try { res = await f(functionsUrl('quick-save'), { method: 'POST', headers: await authHeaders(), body: JSON.stringify(req) }); }
-  catch { throw new OfflineError('offline'); }
-  const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(j.error ?? `Saving failed (${res.status})`);
+async function accessToken(timeoutMs = TIMEOUTS.session): Promise<string> {
+  try {
+    const { data, error } = await withTimeout(sb().auth.getSession(), timeoutMs, 'session check timed out');
+    if (data.session) return data.session.access_token;
+    // The login couldn't be renewed (usually no connection): try again later rather than asking to sign in
+    if (error) throw new TransientError('Couldn\'t renew your sign-in; trying again');
+  } catch (e) {
+    if (e instanceof TransientError) throw e;
+    const t = storedAccessToken();
+    if (t) return t;
+    throw new TransientError('Checking your sign-in took too long');
+  }
+  throw new AuthError('Sign in again to send this save');
+}
+
+async function authHeaders(): Promise<Record<string, string>> {
+  const c = loadWebConfig();
+  if (!c) throw new TransientError('Not connected to the library yet');
+  return { Authorization: `Bearer ${await accessToken()}`, apikey: c.anonKey, 'Content-Type': 'application/json' };
+}
+
+/** POST to a function with a hard time limit on the whole exchange, body included. */
+async function postJson(name: string, body: unknown, f: typeof fetch, timeoutMs: number): Promise<{ res: Response; j: any }> {
+  const headers = await authHeaders();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    let res: Response;
+    try { res = await f(functionsUrl(name), { method: 'POST', headers, body: JSON.stringify(body), signal: ctrl.signal }); }
+    catch { throw ctrl.signal.aborted ? new TransientError('The library took too long to answer') : new OfflineError('Couldn\'t reach the library'); }
+    let j: any = null;
+    try { j = await res.json(); } catch { if (ctrl.signal.aborted) throw new TransientError('The library took too long to answer'); }
+    return { res, j: j ?? {} };
+  } finally { clearTimeout(timer); }
+}
+
+/** Turns a refused answer into the right kind of error. */
+function failure(res: Response, j: { error?: string }, what: string): Error {
+  if (res.status === 401) return new AuthError(j.error ?? 'Sign in again to send this save');
+  if (res.status >= 500 || res.status === 429 || res.status === 408) return new TransientError(j.error ?? `The library had a problem (${res.status}); trying again`);
+  return new RefusedError(j.error ?? `${what} failed (${res.status})`, res.status);
+}
+
+/**
+ * Saves now, with a time limit on every step (sign-in check 4 s, request 12 s).
+ * Throws TransientError (incl. OfflineError) when it should be retried later, AuthError or RefusedError otherwise.
+ */
+export async function saveLink(req: SaveRequest, f: typeof fetch = fetch, timeoutMs = TIMEOUTS.save): Promise<SaveResult> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new OfflineError('No connection');
+  const { res, j } = await postJson('quick-save', req, f, timeoutMs);
+  if (!res.ok) throw failure(res, j, 'Saving');
+  if (j.status !== 'saved' && j.status !== 'exists') throw new TransientError('The library\'s answer was cut off; checking again');
   return j as SaveResult;
 }
 
-export async function importLinks(links: string[], libraryId: string): Promise<{ saved: number; existing: number; skipped: number }> {
-  const res = await fetch(functionsUrl('quick-save'), { method: 'POST', headers: await authHeaders(), body: JSON.stringify({ links, library_id: libraryId }) });
-  const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(j.error ?? `Import failed (${res.status})`);
+export async function importLinks(links: string[], libraryId: string, f: typeof fetch = fetch): Promise<{ saved: number; existing: number; skipped: number }> {
+  const { res, j } = await postJson('quick-save', { links, library_id: libraryId }, f, TIMEOUTS.import);
+  if (!res.ok) throw failure(res, j, 'Import');
   return j;
 }
 
-/* ---------- Offline queue: saves wait in this browser and go out when the phone is back online ---------- */
+/* ---------- Saves kept by older versions (moved into the outbox on start) ---------- */
 const QUEUE = 'vl-offline-saves';
-export function queued(): SaveRequest[] { try { return JSON.parse(localStorage.getItem(QUEUE) ?? '[]'); } catch { return []; } }
-export function enqueue(req: SaveRequest) { const q = queued().filter((r) => r.client_id !== req.client_id); q.push(req); localStorage.setItem(QUEUE, JSON.stringify(q.slice(-200))); }
-/** Sends every waiting save. Keeps the ones that still can't go; drops ones the server refused for good. */
-let flushing: Promise<{ sent: number; failed: string[] }> | null = null;
-export function flushQueue(f: typeof fetch = fetch): Promise<{ sent: number; failed: string[] }> {
-  // The browser's own "online" event and the app opening can both ask at once; send each save only once
-  if (flushing) return flushing.then(() => ({ sent: 0, failed: [] }));
-  flushing = doFlush(f).finally(() => { flushing = null; });
-  return flushing;
-}
-async function doFlush(f: typeof fetch): Promise<{ sent: number; failed: string[] }> {
-  const q = queued(); let sent = 0; const keep: SaveRequest[] = []; const failed: string[] = [];
-  for (const r of q) {
-    try { await saveLink(r, f); sent++; }
-    catch (e) { if (e instanceof OfflineError) keep.push(r); else failed.push((e as Error).message); }
-  }
-  // Keep saves queued while this ran, too
-  const added = queued().filter((r) => !q.some((o) => o.client_id === r.client_id));
-  localStorage.setItem(QUEUE, JSON.stringify([...keep, ...added]));
-  return { sent, failed };
+export function takeLegacyQueue(): SaveRequest[] {
+  try { const q = JSON.parse(localStorage.getItem(QUEUE) ?? '[]'); localStorage.removeItem(QUEUE); return Array.isArray(q) ? q : []; }
+  catch { localStorage.removeItem(QUEUE); return []; }
 }
 
 /* ---------- What a Share handed us (Android share target sends ?share_title=&share_text=&share_url=) ---------- */
@@ -97,7 +142,8 @@ function keyBytes(b64: string) {
 const b64u = (buf: ArrayBuffer | null) => (buf ? btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : '');
 
 export async function serverConfig(): Promise<{ vapidPublicKey: string | null; telegramBot: string | null }> {
-  const res = await fetch(functionsUrl('quick-save'));
+  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 8000);
+  const res = await fetch(functionsUrl('quick-save'), { signal: ctrl.signal }).finally(() => clearTimeout(timer));
   return res.ok ? res.json() : { vapidPublicKey: null, telegramBot: null };
 }
 

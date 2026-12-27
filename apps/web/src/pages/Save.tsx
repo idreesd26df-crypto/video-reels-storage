@@ -1,20 +1,37 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ClipboardPaste, Inbox, Sparkles, Check, ChevronDown, WifiOff, Mic } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ClipboardPaste, Inbox, Sparkles, Check, ChevronDown, WifiOff, Mic, AlertCircle, Clock, RotateCcw, X, ExternalLink, Info } from 'lucide-react';
+import { orFallback } from '@vl/core';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { canEdit, useSession } from '../lib/session';
-import { enqueue, lastChoice, OfflineError, readClipboard, rememberChoice, saveLink, type SaveResult } from '../lib/phone';
+import { isStandalone, lastChoice, readClipboard, rememberChoice } from '../lib/phone';
+import { isDone, type OutboxItem } from '../lib/outbox';
+import { useOutbox } from '../lib/use-outbox';
 import { go } from '../lib/router';
 import { Field, Notice, useToast } from '../ui/kit';
-import { linkPreview } from '../lib/links';
+import { extractVideoLinks, linkPreview } from '../lib/links';
 import { VoiceRecorder } from './Voice';
 
 type Tag = { kind: 'hook' | 'format' | 'product' | 'custom'; name: string };
+const AUTO_PASTED = 'vl-autopasted';
 
-/** The phone's save screen: paste or share a link, one tap to the Inbox, or add details first. */
+/** What the box holds: the links it will save and a short label for them. */
+export function describeBox(text: string): { links: string[]; truncated: boolean; label: string | null } {
+  const { links, truncated } = extractVideoLinks(text);
+  if (links.length > 1) return { links, truncated, label: `${links.length} video links${truncated ? ' (first 50)' : ''}` };
+  if (links.length === 1) return { links, truncated, label: linkPreview(links[0]!) };
+  // A bare link the multi-link reader skipped (e.g. an odd host) still gets the server's verdict
+  const one = linkPreview(text);
+  return { links: one ? [text.trim()] : [], truncated: false, label: one };
+}
+
+/**
+ * The save screen. Save is instant: the link goes into the outbox, the box clears, and the next link can be pasted
+ * at once; the outbox sends in the background and the list below shows how each save went.
+ */
 export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: boolean }) {
   const { libraries, library: current } = useSession();
-  const toast = useToast();
+  const { items, box } = useOutbox();
   const writable = (libraries ?? []).filter(canEdit);
   const last = lastChoice();
   const [text, setText] = useState(shared ?? '');
@@ -23,14 +40,15 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
   const [tags, setTags] = useState<Tag[]>(last.library_id === libId ? (last.tags as Tag[] | undefined) ?? [] : []);
   const [notes, setNotes] = useState('');
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<SaveResult | null>(null);
+  const [flash, setFlash] = useState('');
   const [error, setError] = useState('');
   const [newTag, setNewTag] = useState(''); const [newKind, setNewKind] = useState<Tag['kind']>('hook');
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  const flashTimer = useRef<number | undefined>(undefined);
 
   const folders = useLive(async () => (libId ? must(sb().from('folders').select('id, name').eq('library_id', libId).order('name')) : []) as Promise<{ id: string; name: string }[]>, [], libId, [libId]);
   const known = useLive(async () => (libId ? must(sb().from('tags').select('kind, name').eq('library_id', libId).in('kind', ['hook', 'format', 'product']).order('name').limit(300)) : []) as Promise<Tag[]>, [], libId, [libId]);
-  const preview = useMemo(() => linkPreview(text), [text]);
+  const found = useMemo(() => describeBox(text), [text]);
 
   async function paste() {
     setError('');
@@ -39,40 +57,67 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
   }
   // A home screen shortcut ("Paste link") opens this screen; the paste still needs a tap on iPhone
   useEffect(() => { if (autoPaste && !/iPhone|iPad/.test(navigator.userAgent)) void paste().catch(() => {}); }, []);
+  useEffect(() => () => clearTimeout(flashTimer.current), []);
+
+  /** On focus, fills the empty box with a copied video link, only where the browser already allows reading the clipboard. Never waits long. */
+  async function autoFill() {
+    if (boxRef.current?.value.trim() || !navigator.clipboard?.readText || !navigator.permissions?.query) return;
+    try {
+      const perm = await orFallback(navigator.permissions.query({ name: 'clipboard-read' as PermissionName }), 300, null);
+      if (perm?.state !== 'granted') return;
+      const t = await orFallback(navigator.clipboard.readText(), 500, '');
+      const links = extractVideoLinks(t).links;
+      if (!links.length) return;
+      const sig = links.join(' ');
+      // Not the same copied link twice, and not one that's already in the list below
+      if (sessionStorage.getItem(AUTO_PASTED) === sig || links.every((l) => items.some((i) => i.link === l))) return;
+      sessionStorage.setItem(AUTO_PASTED, sig);
+      setText((cur) => (cur.trim() ? cur : t.slice(0, 20000)));
+    } catch { /* not allowed here: the Paste button still works */ }
+  }
 
   const toggle = (t: Tag) => setTags((cur) => (cur.some((c) => c.kind === t.kind && c.name === t.name) ? cur.filter((c) => !(c.kind === t.kind && c.name === t.name)) : [...cur, t]));
 
-  async function save(quick: boolean) {
-    setError(''); setResult(null);
-    if (!preview) return setError('Paste a TikTok, Instagram or YouTube video link first.');
+  function save() {
+    setError('');
+    if (!found.links.length) return setError('Paste a TikTok, Instagram or YouTube video link first.');
     if (!libId) return setError('You can only view your libraries. Ask the owner to make you an editor.');
-    const req = {
-      text, library_id: libId, client_id: crypto.randomUUID(), saved_via: shared && text.includes(shared.slice(0, 40)) ? 'share' : 'app',
-      ...(quick ? {} : { folder_id: folder || null, notes: notes.trim() || undefined, tags }),
-    };
+    const via = isStandalone() ? 'app' : 'web';
+    const details = open ? { folder_id: folder || null, notes: notes.trim() || undefined, tags } : {};
+    box.add(found.links.map((link) => ({
+      link,
+      req: { text: link, library_id: libId, saved_via: shared && shared.includes(link) ? 'share' : via, ...details },
+    })));
     rememberChoice({ library_id: libId, folder_id: folder || undefined, tags });
-    setBusy(true);
-    try {
-      const r = await saveLink(req);
-      setResult(r); setText(''); setNotes('');
-    } catch (e) {
-      if (e instanceof OfflineError) { enqueue(req); toast('No connection. Saved on this phone; it goes to the library when you\'re back online.'); setText(''); }
-      else setError((e as Error).message);
-    } finally { setBusy(false); }
+    setText(''); setNotes('');
+    setFlash(found.links.length > 1 ? `${found.links.length} saved` : 'Saved');
+    clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlash(''), 1400);
+    boxRef.current?.focus();
   }
 
   if (!writable.length) return <div className="page page-narrow"><Notice kind="info">You can only view the libraries you're in, so saving is off. Ask an owner to make you an editor.</Notice></div>;
 
+  const many = found.links.length > 1;
   return (
     <div className="page page-narrow save-page">
-      <header className="page-head"><div><h1>Save a video</h1><p className="muted">Share a video to this app, or copy its link and paste it here.</p></div></header>
+      <header className="page-head"><div><h1>Save a video</h1><p className="muted">Paste one link or many. Saving is instant; paste the next one right away.</p></div></header>
       <div className="card stack">
         <Field label="Video link">
-          <textarea className="textarea" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="https://www.tiktok.com/@…/video/…" aria-label="Video link" />
+          <textarea ref={boxRef} className="textarea" rows={2} value={text} autoFocus={!shared && !('ontouchstart' in window)}
+            onChange={(e) => setText(e.target.value)} onFocus={() => void autoFill()}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+              // Enter saves; Shift+Enter makes a new line; Ctrl/Cmd+Enter always saves
+              if (!e.shiftKey || e.ctrlKey || e.metaKey) { e.preventDefault(); save(); }
+            }}
+            placeholder="Paste a link, or several (one per line)" aria-label="Video link" />
         </Field>
         <div className="row wrap">
           <button className="btn btn-secondary" onClick={paste}><ClipboardPaste /> Paste copied link</button>
-          {preview && <span className="badge badge-neutral" aria-live="polite">{preview}</span>}
+          {found.label && <span className="badge badge-neutral" aria-live="polite">{found.label}</span>}
+          <span className="grow" />
+          <span className="faint small hide-phone"><kbd>Enter</kbd> saves · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span>
         </div>
         {writable.length > 1 && (
           <Field label="Library">
@@ -81,20 +126,10 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
             </select>
           </Field>
         )}
-        <button className="btn btn-primary btn-lg btn-block" disabled={busy || !preview} onClick={() => save(!open)}>
-          {busy ? <span className="spinner" /> : open ? <Check /> : <Inbox />} {open ? 'Save with details' : 'Save to Inbox'}
+        <button className={`btn btn-primary btn-lg btn-block ${flash ? 'btn-flash' : ''}`} disabled={!flash && !found.links.length} onClick={() => { if (found.links.length) save(); }} aria-live="polite">
+          {flash ? <><Check /> {flash}</> : <>{open ? <Check /> : <Inbox />} {many ? `Save ${found.links.length} videos` : open ? 'Save with details' : 'Save to Inbox'}</>}
         </button>
         {error && <Notice>{error}</Notice>}
-        {result && (
-          <div className="stack">
-            <Notice kind={result.status === 'saved' ? 'success' : 'info'}>{result.message}</Notice>
-            <div className="row wrap">
-              <button className="btn btn-secondary btn-sm" onClick={() => go(`video/${result.video_id}`)}>Open it</button>
-              {result.status === 'saved' && <SuggestTags videoId={result.video_id} libraryId={result.library_id} />}
-              {result.status === 'saved' && <VoiceRecorder libraryId={result.library_id} videoId={result.video_id} compact />}
-            </div>
-          </div>
-        )}
         <button className="link-btn row" onClick={() => setOpen(!open)} aria-expanded={open}><ChevronDown style={{ transform: open ? 'rotate(180deg)' : undefined }} /> {open ? 'Hide details' : 'Add folder, tags and a note'}</button>
         {open && (
           <div className="stack">
@@ -125,9 +160,59 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
           </div>
         )}
       </div>
-      <p className="faint small row"><WifiOff /> Saves made with no connection wait on this phone and go out when you're back online.</p>
-      <p className="faint small row"><Mic /> Tip: hold the mic after saving to record why it works.</p>
+      <RecentSaves items={items} onRetry={(id) => box.retry(id)} onRemove={(id) => box.remove(id)} onClear={() => box.clearDone()} />
+      <p className="faint small row"><WifiOff /> Saves made with no connection wait in this browser and go out by themselves when you're back online.</p>
+      <p className="faint small row"><Mic /> Tip: after a save, record a voice note on why it works.</p>
     </div>
+  );
+}
+
+/** One line of the outbox list: what it says about the save. */
+export function outboxLine(i: OutboxItem): { tone: 'busy' | 'ok' | 'info' | 'wait' | 'err'; text: string } {
+  switch (i.status) {
+    case 'sending': return { tone: 'busy', text: 'Sending…' };
+    case 'waiting': return { tone: 'wait', text: `Will retry by itself${i.error ? ` · ${i.error}` : ''}` };
+    case 'saved': return { tone: 'ok', text: i.result?.message ?? 'Saved' };
+    case 'exists': return { tone: 'info', text: i.result?.message ?? 'Already in the library' };
+    default: return { tone: 'err', text: i.error ?? 'Saving failed' };
+  }
+}
+
+/** The outbox, newest first: sending, saved, already in the library, or failed with Retry. */
+export function RecentSaves({ items, onRetry, onRemove, onClear }: { items: OutboxItem[]; onRetry: (id: string) => void; onRemove: (id: string) => void; onClear: () => void }) {
+  const list = useMemo(() => [...items].sort((a, b) => b.createdAt - a.createdAt).slice(0, 30), [items]);
+  const newestSaved = list.find((i) => i.status === 'saved');
+  if (!list.length) return null;
+  const icon = { busy: <span className="spinner" aria-hidden />, ok: <Check aria-hidden />, info: <Info aria-hidden />, wait: <Clock aria-hidden />, err: <AlertCircle aria-hidden /> };
+  return (
+    <section className="card stack-sm recent-saves" aria-label="Recent saves">
+      <div className="row-between"><h2>Recent saves</h2>{list.some(isDone) && <button className="btn btn-ghost btn-sm" onClick={onClear}>Clear finished</button>}</div>
+      <ul className="outbox-list" aria-live="polite">
+        {list.map((i) => {
+          const line = outboxLine(i);
+          return (
+            <li key={i.id} className={`outbox-item tone-${line.tone}`}>
+              <span className="outbox-icon">{icon[line.tone]}</span>
+              <div className="grow stack-xs" style={{ minWidth: 0 }}>
+                <span className="ellipsis small outbox-link" title={i.link}>{linkPreview(i.link) ?? 'Link'} · {i.link.replace(/^https?:\/\/(www\.)?/, '')}</span>
+                <span className="small outbox-text">{line.text}</span>
+                {i.id === newestSaved?.id && i.result && (
+                  <div className="row wrap" style={{ marginTop: 4 }}>
+                    <SuggestTags videoId={i.result.video_id} libraryId={i.result.library_id} />
+                    <VoiceRecorder libraryId={i.result.library_id} videoId={i.result.video_id} compact />
+                  </div>
+                )}
+              </div>
+              <div className="row-xs outbox-actions">
+                {i.result && <button className="btn btn-ghost btn-sm" onClick={() => go(`video/${i.result!.video_id}`)}><ExternalLink /> Open</button>}
+                {(i.status === 'failed' || i.status === 'waiting') && <button className="btn btn-secondary btn-sm" onClick={() => onRetry(i.id)}><RotateCcw /> {i.status === 'waiting' ? 'Retry now' : 'Retry'}</button>}
+                {i.status !== 'sending' && <button className="btn btn-ghost btn-sm btn-icon" onClick={() => onRemove(i.id)} aria-label={i.status === 'waiting' ? 'Cancel this save' : 'Remove from this list'} title={i.status === 'waiting' ? 'Cancel this save' : 'Remove from this list'}><X /></button>}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 

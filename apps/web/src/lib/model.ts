@@ -28,11 +28,22 @@ export interface VideoRow {
   /** One alert per video at most, so the API returns an object or null (older shapes: an array). */
   alerts: { ratio: number } | { ratio: number }[] | null;
   video_products: { products: { id: string; name: string } | null }[];
+  /** Library page only (LIBRARY_SELECT): the AI breakdown's hook, if one was kept. */
+  breakdowns?: { hook: string | null } | { hook: string | null }[] | null;
 }
 
 export const VIDEO_SELECT = 'id, platform, platform_id, format, source, url, title, caption, notes, thumbnail_url, published_at, created_at, folder_id, account_id, in_inbox, archived_at, saved_via, ' +
   'accounts(handle, display_name), profiles(display_name), video_stats(views, likes, comments, taken_at), ' +
   'video_tags(added_by, tags(id, kind, name)), alerts(ratio), video_products(products(id, name))';
+
+/** The Library page also reads each video's kept AI hook, for search and Copy hook. */
+export const LIBRARY_SELECT = `${VIDEO_SELECT}, breakdowns(hook)`;
+
+export function hookOf(v: Pick<VideoRow, 'breakdowns'>): string | null {
+  const b = v.breakdowns;
+  const one = Array.isArray(b) ? b[0] : b;
+  return one?.hook?.trim() || null;
+}
 
 export interface Filters {
   search: string;
@@ -43,10 +54,31 @@ export interface Filters {
   product: string;
   includeTracked: boolean;
   showArchived?: boolean;
+  /** Display name of the member who saved it. */
+  savedBy?: string;
+  /** Only saves from the last N days ('' = any time). */
+  since?: '' | '1' | '7' | '30' | '90';
   sort: 'newest' | 'views' | 'likes' | 'outlier';
 }
 
-export const emptyFilters: Filters = { search: '', platform: '', format: '', tag: '', folder: '', product: '', includeTracked: false, sort: 'newest' };
+export const emptyFilters: Filters = { search: '', platform: '', format: '', tag: '', folder: '', product: '', includeTracked: false, savedBy: '', since: '', sort: 'newest' };
+
+/** Everything search looks at for one video, lower-cased. */
+const searchCache = new WeakMap<VideoRow, string>();
+export function searchText(v: VideoRow): string {
+  const hit = searchCache.get(v);
+  if (hit != null) return hit;
+  const text = [v.title, v.caption, v.notes, hookOf(v), v.accounts?.handle, v.accounts?.display_name, v.profiles?.display_name, v.url,
+    ...v.video_tags.map((t) => t.tags?.name), ...v.video_products.map((p) => p.products?.name)].filter(Boolean).join(' ').toLowerCase();
+  searchCache.set(v, text);
+  return text;
+}
+
+/** Every word of the query must appear somewhere ("pov blender" finds a POV hook about a blender). */
+export function matchesSearch(hay: string, query: string): boolean {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return words.every((w) => hay.includes(w.replace(/^[#@]/, '')));
+}
 
 /** Latest known value of each count, even if the newest reading left it empty. */
 export function bestStats(v: Pick<VideoRow, 'video_stats'>) {
@@ -62,9 +94,12 @@ export function outlier(v: Pick<VideoRow, 'alerts'>): number | null {
 
 export function tagKey(t: { kind: TagKind; name: string }) { return `${t.kind}:${t.name}`; }
 
-export function applyFilters(rows: VideoRow[], f: Filters): VideoRow[] {
+export function applyFilters(rows: VideoRow[], f: Filters, now = Date.now()): VideoRow[] {
   const q = f.search.trim().toLowerCase();
+  const after = f.since ? now - Number(f.since) * 86400_000 : null;
   const out = rows.filter((v) => {
+    if (f.savedBy && v.profiles?.display_name !== f.savedBy) return false;
+    if (after != null && Date.parse(v.created_at) < after) return false;
     if (!f.includeTracked && v.source === 'tracked') return false;
     if (!f.showArchived && v.archived_at) return false;
     if (f.platform && v.platform !== f.platform) return false;
@@ -72,11 +107,7 @@ export function applyFilters(rows: VideoRow[], f: Filters): VideoRow[] {
     if (f.folder && v.folder_id !== f.folder) return false;
     if (f.product && !v.video_products.some((p) => p.products?.id === f.product)) return false;
     if (f.tag && !v.video_tags.some((vt) => vt.tags && tagKey(vt.tags) === f.tag)) return false;
-    if (q) {
-      const hay = [v.title, v.caption, v.notes, v.accounts?.handle, v.accounts?.display_name,
-        ...v.video_tags.map((t) => t.tags?.name), ...v.video_products.map((p) => p.products?.name)].filter(Boolean).join(' ').toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
+    if (q && !matchesSearch(searchText(v), q)) return false;
     return true;
   });
   const val = (v: VideoRow, k: 'views' | 'likes') => bestStats(v)[k] ?? -1;
@@ -159,4 +190,40 @@ export function accountLabel(a: { platform: Platform; handle: string; display_na
   if (a.display_name) return a.display_name;
   if (a.platform === 'youtube') return a.handle.startsWith('@') ? a.handle : a.handle.startsWith('user:') ? a.handle.slice(5) : 'YouTube channel';
   return `@${a.handle}`;
+}
+
+/** Moves the keyboard cursor in a list (j/k): stays inside the list; from "nothing picked" j picks the first. */
+export function moveCursor(current: number, delta: number, length: number): number {
+  if (length <= 0) return -1;
+  if (current < 0) return delta > 0 ? 0 : length - 1;
+  return Math.min(length - 1, Math.max(0, current + delta));
+}
+
+export interface Digest {
+  from: string; to: string; saved: number;
+  topOutliers: VideoRow[]; mostViewed: VideoRow[];
+  savers: { name: string; count: number }[]; tags: { name: string; count: number }[];
+  platforms: Record<string, number>;
+}
+
+/** The week in one look: what the team saved in the last `days` days, the biggest outliers and most viewed, who saved most. */
+export function weeklyDigest(rows: VideoRow[], now = Date.now(), days = 7): Digest {
+  const from = now - days * 86400_000;
+  const week = rows.filter((v) => v.source === 'saved' && !v.archived_at && Date.parse(v.created_at) >= from);
+  const count = (keys: string[]) => {
+    const m = new Map<string, number>();
+    keys.forEach((k) => m.set(k, (m.get(k) ?? 0) + 1));
+    return [...m.entries()].map(([name, n]) => ({ name, count: n })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  };
+  const views = (v: VideoRow) => bestStats(v).views ?? -1;
+  const platforms: Record<string, number> = {};
+  week.forEach((v) => { platforms[v.platform] = (platforms[v.platform] ?? 0) + 1; });
+  return {
+    from: new Date(from).toISOString(), to: new Date(now).toISOString(), saved: week.length,
+    topOutliers: week.filter((v) => outlier(v) != null).sort((a, b) => (outlier(b) ?? 0) - (outlier(a) ?? 0) || views(b) - views(a)).slice(0, 10),
+    mostViewed: week.filter((v) => views(v) >= 0).sort((a, b) => views(b) - views(a)).slice(0, 10),
+    savers: count(week.map((v) => v.profiles?.display_name ?? 'Someone')).slice(0, 10),
+    tags: count(week.flatMap((v) => v.video_tags.flatMap((t) => (t.tags ? [`${t.tags.kind}: ${t.tags.name}`] : [])))).slice(0, 12),
+    platforms,
+  };
 }
