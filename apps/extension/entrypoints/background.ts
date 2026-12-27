@@ -6,6 +6,8 @@ import { SOURCE } from '../lib/built-in';
 import type { Msg, SaveOutcome } from '../lib/messages';
 import { orFallback, type ReadResult } from '@vl/core';
 import { VIDEO_LINK_PATTERNS, VIDEO_SITES, outcomeText } from '../lib/menus';
+import { readTabOf } from '../lib/detect';
+import { chromeTabs, injectIntoOpenTabs } from '../lib/inject';
 
 export default defineBackground(() => {
   const service = new Service(chromeKV, new QueueDB(), makeClient, undefined, {
@@ -67,18 +69,27 @@ export default defineBackground(() => {
     if (url && /^https?:\/\//.test(url)) await chrome.tabs.create({ url });
   }
 
-  const tell = (tabId: number, msg: unknown) => chrome.tabs.sendMessage(tabId, msg).catch(() => undefined);
+  /** True when the tab's page script got the message. */
+  const tell = (tabId: number, msg: unknown) => orFallback(chrome.tabs.sendMessage(tabId, msg).then((r) => (r as { ok?: boolean } | undefined)?.ok === true), 3000, false);
 
-  /** Keyboard shortcut and right-click on a video page: save first with what the page shows within 1.5 s, captions afterwards. */
+  /**
+   * Keyboard shortcut and right-click on a video page: save first with what the page shows, captions afterwards.
+   * A tab whose page script is missing (opened before the extension was reloaded) gets it put in again; if the page
+   * still can't show the result, a notification does.
+   */
   async function quickSave(tabId: number, pageUrl?: string) {
-    void tell(tabId, { type: 'show-busy' });
-    const res = (await orFallback(chrome.tabs.sendMessage(tabId, { type: 'read-page' }), 1500, null)) as { ok: true; data: ReadResult | null } | null;
-    const read = res?.ok ? res.data : null;
     let outcome: SaveOutcome;
-    if (read) outcome = await service.save({ read });
-    else if (pageUrl) outcome = await service.saveUrl(pageUrl); // no content script answer (page still loading): save the address
-    else outcome = { ok: false, error: 'No supported video on this page' };
-    void tell(tabId, { type: 'show-result', outcome });
+    let read: ReadResult | null = null;
+    void tell(tabId, { type: 'show-busy' });
+    try {
+      const found = await readTabOf(chromeTabs, { id: tabId, url: pageUrl });
+      read = found.read;
+      outcome = read ? await service.save({ read }) : { ok: false, error: 'No supported video on this page' };
+    } catch (e) {
+      outcome = { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+    const shown = await tell(tabId, { type: 'show-result', outcome });
+    if (!shown) notifyOutcome(outcome);
     if (outcome.ok && outcome.status === 'saved' && read?.platform === 'youtube') {
       const t = (await orFallback(chrome.tabs.sendMessage(tabId, { type: 'read-transcript' }), 6000, null)) as { ok: true; data: string | null } | null;
       if (t?.ok && t.data) void service.saveTranscript(outcome.videoId, t.data);
@@ -88,10 +99,13 @@ export default defineBackground(() => {
 
   /** Right-click on a link: saves it without opening the video, and says how it went in a notification. */
   async function saveLinkFromMenu(url: string) {
-    const outcome = await service.saveUrl(url);
+    notifyOutcome(await service.saveUrl(url));
+  }
+
+  function notifyOutcome(outcome: SaveOutcome) {
     chrome.notifications.create(`vl-saved-${Date.now()}`, {
       type: 'basic', iconUrl: chrome.runtime.getURL('icon/128.png'),
-      title: outcome.ok ? (outcome.status === 'queued' ? 'Saved offline' : 'Saved to Video Library') : "Couldn't save the link",
+      title: outcome.ok ? (outcome.status === 'queued' ? 'Saved offline' : 'Saved to Video Library') : "Couldn't save",
       message: outcomeText(outcome),
     });
   }
@@ -103,8 +117,10 @@ export default defineBackground(() => {
     });
   }
 
-  chrome.runtime.onInstalled.addListener(() => {
+  chrome.runtime.onInstalled.addListener((details) => {
     makeMenus();
+    // Tabs open before this install or update have no page script (or one cut off from the old version): put the new one in
+    if (details.reason === 'install' || details.reason === 'update') void injectIntoOpenTabs().catch(() => 0);
     chrome.alarms.create('vl-flush', { periodInMinutes: 1 });
     chrome.alarms.create('vl-alerts', { periodInMinutes: 30, delayInMinutes: 1 });
   });

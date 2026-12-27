@@ -32,6 +32,9 @@ export type Msg =
   | { type: 'library-extras'; library_id: string }
   | { type: 'save'; request: SaveRequest }
   | { type: 'save-url'; url: string; library_id?: string }
+  | { type: 'save-urls'; text: string; library_id?: string }
+  | { type: 'recent' }
+  | { type: 'dismiss-queued'; client_id: string }
   | { type: 'save-transcript'; video_id: string; transcript: string }
   | { type: 'lookup'; platform: string; platform_id: string }
   | { type: 'open-video'; video_id: string; url?: string }
@@ -64,3 +67,21 @@ export type Reply<T> = { ok: true; data: T } | { ok: false; error: string };
 
 /** A video already in the default library: shown on the page's Save button as "Saved by …". */
 export interface KnownVideo { videoId: string; libraryId: string; libraryName: string; savedBy: string | null; savedAt: string; mine: boolean }
+
+/** One pasted link and what became of it. */
+export interface LinkOutcome { url: string; outcome: SaveOutcome }
+
+/** A recent save in the popup: waiting in this browser's outbox, refused, or in the library. */
+export interface RecentItem {
+  key: string;
+  platform: 'youtube' | 'tiktok' | 'instagram';
+  url: string;
+  title: string | null;
+  status: 'saved' | 'waiting' | 'failed';
+  /** Why it's waiting or was refused. */
+  detail?: string;
+  /** Set once it's in the library (opens its page in the web app). */
+  videoId?: string;
+  libraryName?: string;
+  at: string;
+}

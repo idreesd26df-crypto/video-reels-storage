@@ -45,3 +45,11 @@ body { min-height: 200px; }
 .row-xs { display: inline-flex; align-items: center; gap: 2px; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
+.ritem { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); }
+.rglyph { width: 28px; height: 28px; flex: none; border-radius: var(--r-sm); display: grid; place-items: center; color: #fff; font-size: 13px; background: var(--surface-2); }
+.rglyph.youtube { background: linear-gradient(135deg, #e0262d, #8f1218); }
+.rglyph.tiktok { background: linear-gradient(135deg, #25f4ee, #111 45%, #fe2c55); }
+.rglyph.instagram { background: linear-gradient(135deg, #feda75, #d62976 50%, #4f5bd5); }
+.select-sm { height: 28px; font-size: 12px; max-width: 150px; padding-top: 0; padding-bottom: 0; }
+.plain-list { margin: 4px 0 0; padding-left: 16px; }
+.plain-list li { max-width: 280px; }

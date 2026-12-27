@@ -1,14 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Bookmark, Bell, Settings, Sparkles, ExternalLink, CheckCircle2, AlertCircle, Flame, LogOut, Check } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Bookmark, Bell, Settings, Sparkles, ExternalLink, CheckCircle2, AlertCircle, Flame, LogOut, Check, Library as LibraryIcon, Link2, Clock, X } from 'lucide-react';
 import { providersFrom, runBreakdown, type AiSettings, type Breakdown, type ReadResult, type TagKind } from '@vl/core';
-import type { AlertItem, Folder, KnownVideo, Library, SaveOutcome, State, Tag } from '../../lib/messages';
+import type { AlertItem, Folder, KnownVideo, Library, LinkOutcome, RecentItem, SaveOutcome, State, Tag } from '../../lib/messages';
 import { knownLabel } from '../../lib/menus';
+import { extractVideoLinks, type TabRead } from '../../lib/detect';
+import { SOURCE } from '../../lib/built-in';
+import { ago, pasteSummary } from '../../lib/popup-text';
 import { ask, readActiveTab, readTranscript } from './api';
 import { TagField } from './TagField';
 
 const fmt = (n: number | undefined) => n == null ? '—' : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K` : String(n);
 const platformLabel = (p: string, short?: boolean) => (p === 'youtube' ? (short ? 'Shorts' : 'YouTube') : p === 'tiktok' ? 'TikTok' : 'Reels');
 const glyph = (p: string) => (p === 'youtube' ? '▶' : p === 'tiktok' ? '♪' : '◎');
+/** The web app's address: the one set in Settings, else the one built in. */
+const webBase = (state: State) => (state.webAppUrl ?? SOURCE.webAppUrl)?.replace(/\/$/, '');
+const videoLink = (state: State, id: string) => { const b = webBase(state); return b ? `${b}/#/video/${encodeURIComponent(id)}` : null; };
 
 /** Thumbnail with a branded fallback when there is none or it fails to load. */
 function Thumb({ src, platform }: { src: string | null | undefined; platform: string }) {
@@ -126,7 +132,8 @@ function Main({ state, onChange }: { state: State; onChange: () => void }) {
 const KINDS: { kind: TagKind; label: string }[] = [{ kind: 'hook', label: 'Hook' }, { kind: 'format', label: 'Format' }, { kind: 'product', label: 'Product' }];
 
 function SaveTab({ state }: { state: State }) {
-  const [read, setRead] = useState<ReadResult | null | undefined>(undefined);
+  const [tabRead, setTabRead] = useState<TabRead | undefined>(undefined);
+  const read: ReadResult | null | undefined = tabRead === undefined ? undefined : tabRead.read;
   const [libs, setLibs] = useState<Library[] | null>(null);
   const [libraryId, setLibraryId] = useState(state.defaultLibraryId ?? '');
   const [extras, setExtras] = useState<{ folders: Folder[]; tags: Tag[] }>({ folders: [], tags: [] });
@@ -140,8 +147,9 @@ function SaveTab({ state }: { state: State }) {
   const [known, setKnown] = useState<KnownVideo | null>(null);
 
   useEffect(() => {
-    void readActiveTab().then((r) => {
-      setRead(r);
+    void readActiveTab().then((t) => {
+      setTabRead(t);
+      const r = t.read;
       if (r) void ask<KnownVideo | null>({ type: 'lookup', platform: r.platform, platform_id: r.platform_id }).then(setKnown).catch(() => undefined);
     });
     ask<Library[]>({ type: 'libraries' }).then((l) => {
@@ -174,13 +182,7 @@ function SaveTab({ state }: { state: State }) {
     <>
       {state.queue.pending > 0 && <Notice kind="info">{state.queue.pending} saved offline, waiting to send.</Notice>}
       {read === undefined && <div className="preview"><div className="preview-thumb skeleton" /><div className="grow stack-sm"><div className="skeleton" style={{ height: 14 }} /><div className="skeleton" style={{ height: 12, width: '60%' }} /></div></div>}
-      {read === null && (
-        <div className="empty" style={{ padding: '24px 12px' }}>
-          <div className="empty-icon"><Bookmark /></div>
-          <h3>No video on this page</h3>
-          <p className="small">Open a YouTube video, a Short, a TikTok or a Reel, then open this again or press Alt+Shift+S.</p>
-        </div>
-      )}
+      {read === null && <Anywhere state={state} libs={libs} libraryId={libraryId} setLibraryId={setLibraryId} />}
       {read && (
         <section className="preview" aria-label="Video on this page">
           <Thumb src={read.thumbnail_url} platform={read.platform} />
@@ -188,6 +190,7 @@ function SaveTab({ state }: { state: State }) {
             <div className="row"><span className={`badge badge-${read.platform}`}>{platformLabel(read.platform, read.format === 'short')}</span>{read.author_handle && <span className="faint small ellipsis">@{read.author_handle.replace(/^@/, '')}</span>}</div>
             <p className="preview-title">{read.title ?? read.caption?.slice(0, 120) ?? read.platform_id}</p>
             {known && <span className="badge badge-success"><Check size={12} /> {knownLabel(known)}{known.libraryName ? ` in ${known.libraryName}` : ''}</span>}
+            {tabRead?.via === 'url' && <span className="faint small">Title and views fill in after saving.</span>}
             {read.stats && <div className="stat-row"><span><strong>{fmt(read.stats.views)}</strong> views</span><span><strong>{fmt(read.stats.likes)}</strong> likes</span>{read.stats.comments != null && <span><strong>{fmt(read.stats.comments)}</strong> comments</span>}</div>}
           </div>
         </section>
@@ -202,7 +205,7 @@ function SaveTab({ state }: { state: State }) {
           catch (err) { out = { ok: false, error: (err as Error).message }; }
           setResult(out); setBusy(false);
           if (out.ok && out.status === 'saved' && read.platform === 'youtube') {
-            void readTranscript().then((t) => { if (t) void ask({ type: 'save-transcript', video_id: out.videoId, transcript: t }).catch(() => undefined); });
+            if (tabRead?.via === 'page') void readTranscript(tabRead.tabId).then((t) => { if (t) void ask({ type: 'save-transcript', video_id: out.videoId, transcript: t }).catch(() => undefined); });
           }
         }}>
           <div className={extras.folders.length ? 'sel-2' : ''}>
@@ -234,12 +237,118 @@ function SaveTab({ state }: { state: State }) {
   );
 }
 
+/** The Save tab on a page with no video: paste links, recent saves, and the way to the library. */
+function Anywhere({ state, libs, libraryId, setLibraryId }: { state: State; libs: Library[]; libraryId: string; setLibraryId: (id: string) => void }) {
+  const [round, setRound] = useState(0);
+  const base = webBase(state);
+  const lib = libs.find((l) => l.id === libraryId);
+  return (
+    <>
+      <PasteBox libs={libs} lib={lib} libraryId={libraryId} setLibraryId={setLibraryId} onSaved={() => setRound((n) => n + 1)} />
+      <Recent state={state} round={round} />
+      {base && <a className="btn btn-secondary" href={`${base}/`} target="_blank" rel="noreferrer"><LibraryIcon /> Open library</a>}
+      <p className="faint small" style={{ textAlign: 'center' }}>On a YouTube video, Short, TikTok or Reel, this tab saves it with tags and notes. Alt+Shift+S saves at once.</p>
+    </>
+  );
+}
+
+
+function PasteBox({ libs, lib, libraryId, setLibraryId, onSaved }: { libs: Library[]; lib: Library | undefined; libraryId: string; setLibraryId: (id: string) => void; onSaved: () => void }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [results, setResults] = useState<LinkOutcome[] | null>(null);
+  const [error, setError] = useState('');
+  const found = useMemo(() => extractVideoLinks(text, 50), [text]);
+  const n = found.links.length;
+  const viewer = lib?.role === 'viewer';
+  async function submit(e: { preventDefault(): void }) {
+    e.preventDefault();
+    if (!n || busy) return;
+    setBusy(true); setError(''); setResults(null);
+    try {
+      const r = await ask<LinkOutcome[]>({ type: 'save-urls', text, library_id: libraryId || undefined });
+      setResults(r);
+      if (r.every((x) => x.outcome.ok)) setText('');
+      else setText(r.filter((x) => !x.outcome.ok).map((x) => x.url).join('\n')); // keep only the ones to try again
+      onSaved();
+    } catch (err) { setError((err as Error).message); }
+    setBusy(false);
+  }
+  const sum = results ? pasteSummary(results) : null;
+  return (
+    <form className="card card-pad stack-sm" onSubmit={submit} aria-label="Save video links">
+      <div className="row-between"><strong className="row"><Link2 size={16} /> Paste video links</strong>
+        {libs.length > 1 && (
+          <select className="select select-sm" aria-label="Library" value={libraryId} onChange={(e) => setLibraryId(e.target.value)}>
+            {libs.map((l) => <option key={l.id} value={l.id}>{l.name}{l.role === 'viewer' ? ' (view only)' : ''}</option>)}
+          </select>
+        )}
+      </div>
+      <textarea className="textarea" rows={3} value={text} autoFocus onChange={(e) => { setText(e.target.value); setResults(null); }}
+        placeholder="YouTube, TikTok or Instagram links. One or many, any order." aria-label="Video links"
+        onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit(e); }} />
+      <div className="row-between">
+        <span className="faint small">{n ? `${n} video link${n === 1 ? '' : 's'}${found.truncated ? ' (first 50)' : ''}` : text.trim() ? 'No video links found' : 'Ctrl+Enter saves'}</span>
+        <button className="btn btn-primary btn-sm" type="submit" disabled={busy || !n || viewer}>
+          {busy ? <><span className="spinner" /> Saving…</> : <><Bookmark /> {n > 1 ? `Save ${n}` : 'Save'}{lib ? ` to ${lib.name.length > 16 ? `${lib.name.slice(0, 15)}…` : lib.name}` : ''}</>}
+        </button>
+      </div>
+      {viewer && <Notice kind="warning">You can view {lib?.name} but not save to it.</Notice>}
+      {error && <Notice kind="error">{error}</Notice>}
+      {sum && (sum.saved + sum.already) > 0 && <Notice kind="success">{[sum.saved && `${sum.saved} saved`, sum.already && `${sum.already} already there`].filter(Boolean).join(' · ')}{sum.libraryName ? ` in ${sum.libraryName}` : ''}.</Notice>}
+      {sum && sum.queued > 0 && <Notice kind="info">{sum.queued} saved offline. {sum.queued === 1 ? 'It sends' : 'They send'} by itself when the library can be reached.</Notice>}
+      {sum && sum.failed.length > 0 && (
+        <Notice kind="error">
+          {sum.failed.length === 1 ? `Couldn't save: ${sum.failed[0]!.outcome.ok ? '' : sum.failed[0]!.outcome.error}` : `${sum.failed.length} couldn't be saved (left in the box to try again):`}
+          {sum.failed.length > 1 && <ul className="plain-list">{sum.failed.slice(0, 4).map((f) => <li key={f.url} className="ellipsis">{f.outcome.ok ? '' : f.outcome.error}</li>)}</ul>}
+        </Notice>
+      )}
+      {sum && results?.length === 0 && <Notice kind="error">No YouTube, TikTok or Instagram video links in that text.</Notice>}
+    </form>
+  );
+}
+
+function Recent({ state, round }: { state: State; round: number }) {
+  const [items, setItems] = useState<RecentItem[] | null>(null);
+  const load = useCallback(() => ask<RecentItem[]>({ type: 'recent' }).then(setItems).catch(() => setItems([])), []);
+  useEffect(() => { void load(); }, [load, round]);
+  if (items === null) return <div className="stack-xs"><span className="label">Recent saves</span><div className="skeleton" style={{ height: 44 }} /></div>;
+  if (items.length === 0) return null;
+  return (
+    <section className="stack-xs" aria-label="Recent saves">
+      <span className="label">Recent saves</span>
+      <ul className="alist">
+        {items.map((it) => {
+          const href = it.videoId ? videoLink(state, it.videoId) ?? it.url : it.url;
+          return (
+            <li key={it.key} className="ritem">
+              <span className={`rglyph ${it.platform}`} aria-hidden>{glyph(it.platform)}</span>
+              <div className="grow stack-xs" style={{ minWidth: 0 }}>
+                <span className="small ellipsis" style={{ fontWeight: 600 }} title={it.title ?? it.url}>{it.title ?? it.url.replace(/^https:\/\/(www\.)?/, '')}</span>
+                <span className="row-xs faint small">
+                  {it.status === 'saved' && <><Check size={12} color="var(--success)" /> {it.libraryName ? `Saved in ${it.libraryName}` : 'Saved'}</>}
+                  {it.status === 'waiting' && <><Clock size={12} color="var(--warning)" /> Waiting to send</>}
+                  {it.status === 'failed' && <span style={{ color: 'var(--danger)' }} className="ellipsis" title={it.detail}>Refused{it.detail ? `: ${it.detail}` : ''}</span>}
+                  <span>· {ago(it.at)}</span>
+                </span>
+              </div>
+              {it.status === 'failed'
+                ? <button type="button" className="btn btn-ghost btn-sm" aria-label="Remove from the outbox" title="Remove" onClick={async () => { await ask({ type: 'dismiss-queued', client_id: it.key }).catch(() => undefined); void load(); }}><X /></button>
+                : /^https?:\/\//.test(href) && <a className="btn btn-ghost btn-sm" href={href} target="_blank" rel="noreferrer" title={it.videoId ? 'Open in the library' : 'Open the video'}><ExternalLink /> Open</a>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function Saved({ result, state, onAnother }: { result: Extract<SaveOutcome, { status: 'saved' }>; state: State; onAnother: () => void }) {
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<{ breakdown: Breakdown; provider: string } | null>(null);
   const [error, setError] = useState('');
   const [kept, setKept] = useState(false);
-  const webLink = state.webAppUrl ? `${state.webAppUrl.replace(/\/$/, '')}/#/video/${result.videoId}` : null;
+  const webLink = videoLink(state, result.videoId);
 
   async function run() {
     setBusy(true); setError('');

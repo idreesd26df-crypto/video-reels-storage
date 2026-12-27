@@ -1,12 +1,12 @@
 import { DEFAULT_AI_SETTINGS, SavePayloadSchema, TimeoutError, withTimeout, type AiSettings, type Breakdown, type ProfileSnapshot, type SavePayload } from '@vl/core';
-import { isShortLink, parseVideoLink } from '../../../supabase/functions/_shared/links';
+import { extractVideoLinks, isShortLink, parseVideoLink } from '../../../supabase/functions/_shared/links';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { fetchBuiltInConfig, isBuiltInProject } from '@vl/core';
 import type { LibrarySource } from './built-in';
 import { loadConfig, saveConfig, validateConfig, type Config } from './config';
 import { counts, enqueue, flush, PermanentError, type QueueDB } from './queue';
 import type { KV } from './storage';
-import type { AlertItem, Folder, KnownVideo, Library, Msg, SaveOutcome, SaveRequest, State, Tag } from './messages';
+import type { AlertItem, Folder, KnownVideo, Library, LinkOutcome, Msg, RecentItem, SaveOutcome, SaveRequest, State, Tag } from './messages';
 
 const AI_KEY = 'vl-ai';
 const SNAP_KEY = 'vl-snapshots';
@@ -15,7 +15,11 @@ const CONFIG_KEY = 'vl-config';
 export const UNREACHABLE = "Couldn't reach Video Library. Check your connection.";
 
 /** Time limits for every wait in a save, so the Save button never spins forever. */
-export const TIMEOUTS = { session: 4000, libraries: 4000, save: 12000, lookup: 4000, transcript: 8000 };
+export const TIMEOUTS = { session: 4000, libraries: 4000, save: 12000, lookup: 4000, transcript: 8000, recent: 5000 };
+/** Most links one paste saves (the same limit as the web app's paste box). */
+export const MAX_PASTE = 50;
+/** Saves shown under "Recent" in the popup. */
+export const RECENT_COUNT = 8;
 const LIBS_FRESH_MS = 2 * 60_000;
 const LOOKUP_FRESH_MS = 10 * 60_000;
 /** Plain words for the waits that ran out. */
@@ -206,36 +210,121 @@ export class Service {
    * A save is never lost: if it can't go now it stays queued and is retried every minute.
    */
   async save(req: SaveRequest): Promise<SaveOutcome> {
+    const target = await this.saveTarget(req.library_id);
+    if ('error' in target) return { ok: false, error: target.error };
+    const payload = this.payloadFor(req, target.library_id);
+    if ('error' in payload) return { ok: false, error: payload.error };
+    await enqueue(this.db, payload);
+    const r = await this.sendNow();
+    const outcome = await this.outcomeOf(payload, target, r);
+    if (outcome.ok && outcome.status === 'saved' && req.transcript?.trim()) void this.saveTranscript(outcome.videoId, req.transcript);
+    return outcome;
+  }
+
+  /** The library a save goes to, checked against the member's libraries when they can be had in time (the server still checks). */
+  private async saveTarget(wanted?: string): Promise<{ library_id: string; lib: Library | undefined } | { error: string }> {
     const config = await loadConfig(this.kv);
-    const library_id = req.library_id ?? config?.defaultLibraryId;
-    if (!library_id) return { ok: false, error: 'Pick a library in the extension first' };
+    const library_id = wanted ?? config?.defaultLibraryId;
+    if (!library_id) return { error: 'Pick a library in the extension first' };
     const libs = await this.librariesForSave();
     const lib = libs?.find((l) => l.id === library_id);
-    if (libs && !lib) return { ok: false, error: 'That library is no longer yours to save into' };
-    if (lib && lib.role === 'viewer') return { ok: false, error: 'You can view this library but not save to it' };
+    if (libs && !lib) return { error: 'That library is no longer yours to save into' };
+    if (lib && lib.role === 'viewer') return { error: 'You can view this library but not save to it' };
+    return { library_id, lib };
+  }
 
+  private payloadFor(req: SaveRequest, library_id: string): SavePayload | { error: string } {
     const parsed = SavePayloadSchema.safeParse({
       ...req.read, client_id: this.uuid(), library_id,
       folder_id: req.folder_id || undefined, notes: req.notes?.trim() || undefined,
       tags: req.tags?.length ? req.tags : undefined,
     });
-    if (!parsed.success) return { ok: false, error: `Couldn't read this video: ${parsed.error.issues[0]?.message ?? 'invalid'}` };
+    return parsed.success ? parsed.data : { error: `Couldn't read this video: ${parsed.error.issues[0]?.message ?? 'invalid'}` };
+  }
 
-    await enqueue(this.db, parsed.data);
-    const r = await this.flush().catch((e: unknown) => ({ sent: [], failed: 0, waiting: 1, error: e instanceof Error ? e.message : String(e) }));
-    const sent = r.sent.find((s) => s.client_id === parsed.data.client_id);
-    const libraryName = lib?.name ?? 'your library';
+  private sendNow() {
+    return this.flush().catch((e: unknown) => ({ sent: [] as { client_id: string; video_id: string }[], failed: 0, waiting: 1, error: e instanceof Error ? e.message : String(e) }));
+  }
+
+  /** What became of one queued save after a send: saved, refused by the server, or still waiting (sent later). */
+  private async outcomeOf(payload: SavePayload, target: { library_id: string; lib: Library | undefined }, r: Awaited<ReturnType<Service['sendNow']>>): Promise<SaveOutcome> {
+    const sent = r.sent.find((s) => s.client_id === payload.client_id);
+    const libraryName = target.lib?.name ?? 'your library';
     if (sent) {
-      this.known.set(`${parsed.data.platform}:${parsed.data.platform_id}`, { at: Date.now(), value: { videoId: sent.video_id, libraryId: library_id, libraryName, savedBy: null, savedAt: new Date().toISOString(), mine: true } });
-      if (req.transcript?.trim()) void this.saveTranscript(sent.video_id, req.transcript);
-      return { ok: true, status: 'saved', libraryName, videoId: sent.video_id, libraryId: library_id, canEdit: lib?.role !== 'viewer' };
+      this.known.set(`${payload.platform}:${payload.platform_id}`, { at: Date.now(), value: { videoId: sent.video_id, libraryId: target.library_id, libraryName, savedBy: null, savedAt: new Date().toISOString(), mine: true } });
+      return { ok: true, status: 'saved', libraryName, videoId: sent.video_id, libraryId: target.library_id, canEdit: target.lib?.role !== 'viewer' };
     }
-    const left = await this.db.queue.get(parsed.data.client_id);
+    const left = await this.db.queue.get(payload.client_id);
     if (left?.status === 'failed') {
-      await this.db.queue.delete(parsed.data.client_id);
+      await this.db.queue.delete(payload.client_id);
       return { ok: false, error: `The library refused this save: ${left.last_error ?? 'unknown reason'}` };
     }
     return { ok: true, status: 'queued', libraryName, reason: left?.last_error ?? ('error' in r ? r.error : undefined) };
+  }
+
+  /**
+   * Saves pasted links (several at once): video page links all go into the outbox and are sent in one go;
+   * share links (vm.tiktok.com, instagram.com/share) go through quick-save, which opens them on the server.
+   */
+  async saveUrls(text: string | string[], library_id?: string): Promise<LinkOutcome[]> {
+    const { links } = extractVideoLinks(Array.isArray(text) ? text.join('\n') : text, MAX_PASTE);
+    if (!links.length) return [];
+    const target = await this.saveTarget(library_id);
+    if ('error' in target) return links.map((url) => ({ url, outcome: { ok: false, error: target.error } }));
+    const direct: { url: string; payload: SavePayload }[] = [];
+    const out = new Map<string, SaveOutcome>();
+    for (const url of links) {
+      const v = parseVideoLink(url);
+      if (!v) continue; // a share link: below
+      const payload = this.payloadFor({ read: { platform: v.platform, platform_id: v.platform_id, format: v.format, url: v.url, unread_fields: ['title', 'caption', 'stats'] } }, target.library_id);
+      if ('error' in payload) out.set(url, { ok: false, error: payload.error });
+      else direct.push({ url, payload });
+    }
+    if (direct.length) {
+      const now = Date.now(); // kept in paste order (the outbox sends oldest first)
+      await this.db.queue.bulkPut(direct.map(({ payload }, i) => ({ client_id: payload.client_id, payload, created_at: now + i, attempts: 0, status: 'pending' as const })));
+      const r = await this.sendNow();
+      for (const d of direct) out.set(d.url, await this.outcomeOf(d.payload, target, r));
+    }
+    // Share links: a few at a time, each with its own time limit
+    const shortLinks = links.filter((u) => !parseVideoLink(u));
+    for (let i = 0; i < shortLinks.length; i += 3) {
+      const batch = shortLinks.slice(i, i + 3);
+      const res = await Promise.all(batch.map((u) => this.saveUrl(u, target.library_id)));
+      batch.forEach((u, j) => out.set(u, res[j]!));
+    }
+    return links.map((url) => ({ url, outcome: out.get(url) ?? { ok: false, error: 'Not a YouTube, TikTok or Instagram video link' } }));
+  }
+
+  /**
+   * The member's latest saves for the popup: ones still waiting in this browser's outbox first, then the newest from the
+   * library (any of their libraries). Never throws: offline, it shows only the outbox.
+   */
+  async recent(limit = RECENT_COUNT): Promise<RecentItem[]> {
+    const queued = await this.db.queue.orderBy('created_at').reverse().limit(limit).toArray();
+    const items: RecentItem[] = queued.map((q) => ({
+      key: q.client_id, platform: q.payload.platform, url: q.payload.url, title: q.payload.title ?? q.payload.caption?.slice(0, 120) ?? null,
+      status: q.status === 'failed' ? 'failed' : 'waiting', detail: q.last_error, at: new Date(q.created_at).toISOString(),
+    }));
+    if (items.length < limit) {
+      try {
+        const sb = await this.sb();
+        const uid = await this.userId();
+        const { data, error } = await withTimeout(sb.from('videos').select('id, platform, url, title, caption, created_at, libraries(name)')
+          .eq('saved_by', uid).order('created_at', { ascending: false }).limit(limit - items.length), TIMEOUTS.recent);
+        if (!error) for (const v of (data ?? []) as any[]) items.push({
+          key: v.id, videoId: v.id, platform: v.platform, url: v.url, title: v.title ?? v.caption?.slice(0, 120) ?? null,
+          status: 'saved', libraryName: v.libraries?.name ?? undefined, at: v.created_at,
+        });
+      } catch { /* offline or signed out: the outbox alone */ }
+    }
+    return items.slice(0, limit);
+  }
+
+  /** Drops a save the library refused, from this browser's outbox. */
+  async dismissQueued(client_id: string): Promise<void> {
+    const item = await this.db.queue.get(client_id);
+    if (item?.status === 'failed') await this.db.queue.delete(client_id);
   }
 
   /** YouTube captions, sent after the save so they never slow it down. Best effort: without them the AI uses the caption. */
@@ -424,6 +513,9 @@ export class Service {
       case 'library-extras': return this.libraryExtras(msg.library_id);
       case 'save': return this.save(msg.request);
       case 'save-url': return this.saveUrl(msg.url, msg.library_id);
+      case 'save-urls': return this.saveUrls(msg.text, msg.library_id);
+      case 'recent': return this.recent();
+      case 'dismiss-queued': return this.dismissQueued(msg.client_id);
       case 'save-transcript': return this.saveTranscript(msg.video_id, msg.transcript);
       case 'lookup': return this.lookup(msg.platform, msg.platform_id);
       case 'alerts': return this.alerts();
