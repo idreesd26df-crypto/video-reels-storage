@@ -7,10 +7,6 @@ var Rest = class {
     this.auth = auth;
     this.timeoutMs = timeoutMs;
   }
-  base;
-  apikey;
-  auth;
-  timeoutMs;
   async call(method, path, body, prefer) {
     const res = await fetch(`${this.base}/rest/v1/${path}`, {
       method,
@@ -71,11 +67,11 @@ function tidyHashtags(raw) {
   return t.replace(/\s+/g, " ").trim();
 }
 function cutText(raw, max) {
-  const s2 = raw.replace(/\s+/g, " ").trim();
-  if (s2.length <= max) return s2;
+  const s3 = raw.replace(/\s+/g, " ").trim();
+  if (s3.length <= max) return s3;
   const room = Math.max(1, max - 1);
-  let cut = s2.slice(0, room);
-  const nextIsSpace = s2.charAt(room) === " ";
+  let cut = s3.slice(0, room);
+  const nextIsSpace = s3.charAt(room) === " ";
   if (!nextIsSpace) {
     const space = cut.lastIndexOf(" ");
     if (space > 0) cut = cut.slice(0, space);
@@ -160,15 +156,11 @@ function parseYouTubeVideos(body) {
     return id && v ? [{ ...v, id }] : [];
   });
 }
-function parseSubscriberCount(body) {
-  const item = obj(body).items?.[0];
-  return n(obj(obj(item).statistics).subscriberCount);
-}
 var YT_VIDEO_PARTS = { part: "snippet,statistics,contentDetails,player", maxHeight: "1280" };
-function formatFromSignals(s2) {
-  if (s2.url && /youtube\.com\/shorts\//i.test(s2.url)) return { format: "short", sure: true };
-  if (s2.duration_seconds != null && s2.duration_seconds > 180) return { format: "long", sure: true };
-  if (s2.width && s2.height) return { format: s2.height >= s2.width ? "short" : "long", sure: true };
+function formatFromSignals(s3) {
+  if (s3.url && /youtube\.com\/shorts\//i.test(s3.url)) return { format: "short", sure: true };
+  if (s3.duration_seconds != null && s3.duration_seconds > 180) return { format: "long", sure: true };
+  if (s3.width && s3.height) return { format: s3.height >= s3.width ? "short" : "long", sure: true };
   return { format: "long", sure: false };
 }
 function youtubeUrl(id, format) {
@@ -364,12 +356,12 @@ async function tiktokOembed(video, f = fetch) {
 // supabase/functions/_shared/webpush.ts
 var enc = new TextEncoder();
 function b64u(bytes) {
-  let s2 = "";
-  for (const b of bytes) s2 += String.fromCharCode(b);
-  return btoa(s2).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  let s3 = "";
+  for (const b of bytes) s3 += String.fromCharCode(b);
+  return btoa(s3).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-function fromB64u(s2) {
-  const pad = s2.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s2.length + 3) % 4);
+function fromB64u(s3) {
+  const pad = s3.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s3.length + 3) % 4);
   const bin = atob(pad);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
@@ -466,12 +458,207 @@ async function pushToUsers(service, userIds, message, onlyFriendSaves = false) {
     `user_id=in.(${userIds.join(",")})${onlyFriendSaves ? "&friend_saves=eq.true" : ""}&select=id,endpoint,p256dh,auth`
   );
   let sent = 0;
-  for (const s2 of subs) {
-    const r = await sendPush(s2, message, keys).catch(() => "failed");
+  for (const s3 of subs) {
+    const r = await sendPush(s3, message, keys).catch(() => "failed");
     if (r === "ok") sent++;
-    if (r === "gone") await service.call("DELETE", `push_subscriptions?id=eq.${s2.id}`).catch(() => void 0);
+    if (r === "gone") await service.call("DELETE", `push_subscriptions?id=eq.${s3.id}`).catch(() => void 0);
   }
   return sent;
+}
+
+// supabase/functions/_shared/creator.ts
+var obj2 = (v) => v && typeof v === "object" ? v : {};
+var s2 = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
+var apiCount = (v) => typeof v === "string" && /^\d{1,18}$/.test(v) ? Number(v) : typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
+var YT_SCAN_MAX = 200;
+var YT_FULL_SCAN_EVERY_MS = 7 * 864e5;
+function parseChannelStats(body) {
+  const item = obj2(obj2(body).items?.[0]);
+  const id = s2(item.id);
+  if (!id || !/^UC[A-Za-z0-9_-]{22}$/.test(id)) return null;
+  const st = obj2(item.statistics);
+  const hidden = st.hiddenSubscriberCount === true;
+  return {
+    id,
+    ...s2(obj2(item.snippet).title) ? { title: s2(obj2(item.snippet).title) } : {},
+    subscribers: hidden ? null : apiCount(st.subscriberCount),
+    video_count: apiCount(st.videoCount),
+    total_views: apiCount(st.viewCount),
+    hidden_subscribers: hidden
+  };
+}
+function parsePlaylistPage(body) {
+  const items = obj2(body).items;
+  const ids = (Array.isArray(items) ? items : []).map((i) => s2(obj2(obj2(i).contentDetails).videoId)).filter((x) => !!x && /^[A-Za-z0-9_-]{6,20}$/.test(x));
+  const next = s2(obj2(body).nextPageToken);
+  return { ids, ...next && /^[A-Za-z0-9_-]{1,100}$/.test(next) ? { next } : {} };
+}
+function uploadsToRead(lastFullScan, postLimit, now = Date.now()) {
+  const last = lastFullScan ? Date.parse(lastFullScan) : NaN;
+  if (!Number.isFinite(last) || now - last >= YT_FULL_SCAN_EVERY_MS) return { count: YT_SCAN_MAX, full: true };
+  return { count: Math.min(Math.max(postLimit, 5), 50), full: false };
+}
+function chunks(list, size = 50) {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+function accountStatsPatch(source, st, at = (/* @__PURE__ */ new Date()).toISOString()) {
+  const patch = { stats_source: source, stats_checked_at: at };
+  if (source === "youtube_api") {
+    patch.followers = st.followers ?? null;
+    patch.video_count = st.video_count ?? null;
+    patch.total_views = st.total_views ?? null;
+  } else {
+    if (st.followers != null) patch.followers = st.followers;
+    if (st.video_count != null) patch.video_count = st.video_count;
+  }
+  return patch;
+}
+function parseIgCounts(body) {
+  const bd = obj2(obj2(body).business_discovery);
+  return { followers: apiCount(bd.followers_count), media_count: apiCount(bd.media_count) };
+}
+function isMissingSchema(e) {
+  const code = e?.code ?? "";
+  const msg = e instanceof Error ? e.message : String(e ?? "");
+  return code === "PGRST202" || code === "PGRST204" || code === "42703" || code === "42883" || /could not find the (function|column)|does not exist/i.test(msg);
+}
+
+// supabase/functions/_shared/creator-run.ts
+async function readYouTubeChannel(yt, channelId, count) {
+  let units = 1;
+  const stats = parseChannelStats(await yt("channels", { part: "statistics,snippet", id: channelId }));
+  const playlist = uploadsPlaylistId(channelId);
+  const ids = [];
+  let next;
+  while (playlist && ids.length < count) {
+    const page = parsePlaylistPage(await yt("playlistItems", { part: "contentDetails", playlistId: playlist, maxResults: String(Math.min(50, count - ids.length)), ...next ? { pageToken: next } : {} }));
+    units++;
+    for (const id of page.ids) if (!ids.includes(id)) ids.push(id);
+    if (!page.next || page.ids.length === 0) break;
+    next = page.next;
+  }
+  const videos = [];
+  for (const batch of chunks(ids.slice(0, count))) {
+    videos.push(...parseYouTubeVideos(await yt("videos", { ...YT_VIDEO_PARTS, id: batch.join(",") })));
+    units++;
+  }
+  return { stats, videos, units };
+}
+async function storeTotals(db, a, source, t, extra = {}) {
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  try {
+    await db.update("accounts", `id=eq.${a.id}`, { ...accountStatsPatch(source, t, now), ...extra });
+  } catch (e) {
+    if (!isMissingSchema(e)) throw e;
+  }
+  const row = { library_id: a.library_id, account_id: a.id, followers: t.followers ?? null, source: "api" };
+  try {
+    await db.insert("account_snapshots", { ...row, video_count: t.video_count ?? null, total_views: t.total_views ?? null, detail_source: source });
+  } catch (e) {
+    if (!isMissingSchema(e)) throw e;
+    if (t.followers != null) await db.insert("account_snapshots", row);
+  }
+}
+async function storeTrackedVideos(db, items) {
+  if (!items.length) return 0;
+  const withCounts = items.filter((i) => Object.values(i.stats).some((v) => v != null)).length;
+  try {
+    await db.rpc("upsert_tracked_videos", { items });
+    return withCounts;
+  } catch (e) {
+    if (!isMissingSchema(e)) throw e;
+  }
+  let n2 = 0;
+  for (const it of [...items].sort((x, y) => (x.published_at ?? "").localeCompare(y.published_at ?? ""))) {
+    const { stats, caption, ...p } = it;
+    const videoId = await db.rpc("upsert_tracked_video", { p });
+    if (caption && videoId) await db.update("videos", `id=eq.${videoId}&caption=is.null`, { caption: caption.slice(0, 5e3) }).catch(() => void 0);
+    if (videoId && Object.values(stats).some((v) => v != null)) {
+      await db.insert("video_stats", { library_id: it.library_id, video_id: videoId, views: stats.views ?? null, likes: stats.likes ?? null, comments: stats.comments ?? null, source: "api" });
+      n2++;
+    }
+  }
+  return n2;
+}
+async function storeYouTubeChannel(db, accs, read, full) {
+  let posts = 0;
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  for (const a of accs) {
+    if (read.stats) {
+      await storeTotals(
+        db,
+        a,
+        "youtube_api",
+        { followers: read.stats.subscribers, video_count: read.stats.video_count, total_views: read.stats.total_views },
+        full ? { uploads_scanned_at: now } : {}
+      );
+    }
+    posts += await storeTrackedVideos(db, read.videos.map((v) => {
+      const format = formatFromSignals(v).format;
+      return {
+        library_id: a.library_id,
+        account_id: a.id,
+        platform: "youtube",
+        platform_id: v.id,
+        format,
+        url: youtubeUrl(v.id, format),
+        title: v.title ?? null,
+        published_at: v.published_at ?? null,
+        thumbnail_url: v.thumbnail_url ?? null,
+        caption: v.caption ?? null,
+        stats: { views: v.stats.views ?? null, likes: v.stats.likes ?? null, comments: v.stats.comments ?? null }
+      };
+    }));
+  }
+  return posts;
+}
+async function storeInstagram(db, accs, p, counts) {
+  let posts = 0;
+  for (const a of accs) {
+    if (p.name) await db.update("accounts", `id=eq.${a.id}`, { display_name: p.name }).catch(() => void 0);
+    await storeTotals(db, a, "instagram_api", { followers: counts.followers ?? p.followers ?? null, video_count: counts.media_count });
+    posts += await storeTrackedVideos(db, p.posts.map((post) => ({
+      library_id: a.library_id,
+      account_id: a.id,
+      platform: "instagram",
+      platform_id: post.platform_id,
+      format: "short",
+      url: post.url,
+      title: null,
+      published_at: post.published_at ?? null,
+      thumbnail_url: post.thumbnail_url ?? null,
+      caption: post.caption ?? null,
+      // Instagram gives views for Reels only; a missing number stays unknown
+      stats: { views: post.views ?? null, likes: post.likes ?? null, comments: post.comments ?? null }
+    })));
+  }
+  return posts;
+}
+async function refreshOldYouTubeCounts(db, yt, limit = 500, now = Date.now()) {
+  const before = new Date(now - 25 * 864e5).toISOString();
+  let rows = [];
+  try {
+    rows = await db.select("videos", `platform=eq.youtube&counts_source=eq.youtube_api&counts_checked_at=lt.${before}&archived_at=is.null&select=id,library_id,platform_id&order=counts_checked_at.asc&limit=${limit}`);
+  } catch (e) {
+    if (isMissingSchema(e)) return 0;
+    throw e;
+  }
+  let n2 = 0;
+  for (const batch of chunks(rows.filter((r) => /^[A-Za-z0-9_-]{6,20}$/.test(r.platform_id)))) {
+    const found = parseYouTubeVideos(await yt("videos", { part: "statistics", id: [...new Set(batch.map((b) => b.platform_id))].join(",") }));
+    const byId = new Map(found.map((f) => [f.id, f]));
+    const readings = batch.flatMap((b) => {
+      const f = byId.get(b.platform_id);
+      return f ? [{ library_id: b.library_id, video_id: b.id, views: f.stats.views ?? null, likes: f.stats.likes ?? null, comments: f.stats.comments ?? null, source: "api" }] : [];
+    });
+    if (readings.length) {
+      await db.insert("video_stats", readings);
+      n2 += readings.length;
+    }
+  }
+  return n2;
 }
 
 // supabase/functions/track-accounts/index.ts
@@ -499,7 +686,7 @@ Deno.serve(async (req) => {
     if (!r.ok) throw new Error(`YouTube ${path} answered ${r.status}`);
     return r.json();
   };
-  const report = { channels: 0, instagram: 0, posts: 0, imported: 0, detailsFilled: 0, formatsFixed: 0, errors: [], alertsSent: 0, pushesSent: 0 };
+  const report = { channels: 0, youtubeUnits: 0, refreshed: 0, expired: null, instagram: 0, posts: 0, imported: 0, detailsFilled: 0, formatsFixed: 0, errors: [], alertsSent: 0, pushesSent: 0 };
   const now = () => (/* @__PURE__ */ new Date()).toISOString();
   const status = (ids, error) => ids.length ? db.update("accounts", `id=in.(${ids.join(",")})`, { last_checked_at: now(), last_error: error?.slice(0, 300) ?? null }).catch(() => void 0) : void 0;
   if (ytKey) {
@@ -521,40 +708,18 @@ Deno.serve(async (req) => {
         report.errors.push(`${a.handle}: ${e.message}`);
       }
     }
-    const accounts = await db.select("accounts", "tracked=eq.true&platform=eq.youtube&select=id,library_id,platform_account_id,post_limit");
+    const accounts = await db.select("accounts", "tracked=eq.true&platform=eq.youtube&select=id,library_id,platform_account_id,post_limit,uploads_scanned_at").catch(() => db.select("accounts", "tracked=eq.true&platform=eq.youtube&select=id,library_id,platform_account_id,post_limit"));
     const byChannel = /* @__PURE__ */ new Map();
     for (const a of accounts) if (a.platform_account_id) byChannel.set(a.platform_account_id, [...byChannel.get(a.platform_account_id) ?? [], a]);
     for (const [channelId, accs] of byChannel) {
       try {
-        const playlist = uploadsPlaylistId(channelId);
-        if (!playlist) continue;
-        const limit = Math.max(...accs.map((a) => a.post_limit ?? 20));
-        const ids = parsePlaylistVideoIds(await yt("playlistItems", { part: "contentDetails", playlistId: playlist, maxResults: String(Math.min(limit, 50)) }));
-        const videos = ids.length ? parseYouTubeVideos(await yt("videos", { ...YT_VIDEO_PARTS, id: ids.join(",") })) : [];
-        const subs = parseSubscriberCount(await yt("channels", { part: "statistics", id: channelId }));
+        const oldest = accs.map((a) => a.uploads_scanned_at ?? null).sort()[0] ?? null;
+        const plan = uploadsToRead(accs.some((a) => !a.uploads_scanned_at) ? null : oldest, Math.max(...accs.map((a) => a.post_limit ?? 20)));
+        const read = await readYouTubeChannel(yt, channelId, plan.count);
         report.channels++;
-        await status(accs.map((a) => a.id), null);
-        for (const a of accs) {
-          if (subs !== void 0) await db.insert("account_snapshots", { library_id: a.library_id, account_id: a.id, followers: subs, source: "api" });
-          for (const v of [...videos].sort((x, y) => (x.published_at ?? "").localeCompare(y.published_at ?? ""))) {
-            const format = formatFromSignals(v).format;
-            const videoId = await db.rpc("upsert_tracked_video", { p: {
-              library_id: a.library_id,
-              account_id: a.id,
-              platform: "youtube",
-              platform_id: v.id,
-              format,
-              url: youtubeUrl(v.id, format),
-              title: v.title ?? null,
-              published_at: v.published_at ?? null,
-              thumbnail_url: v.thumbnail_url ?? null
-            } });
-            if (videoId && Object.keys(v.stats).length) {
-              await db.insert("video_stats", { library_id: a.library_id, video_id: videoId, ...v.stats, source: "api" });
-              report.posts++;
-            }
-          }
-        }
+        report.youtubeUnits += read.units;
+        await status(accs.map((a) => a.id), read.stats ? null : "YouTube has no channel with this ID");
+        report.posts += await storeYouTubeChannel(db, accs, read, plan.full);
       } catch (e) {
         report.errors.push(`${channelId}: ${e.message}`);
         await status(accs.map((a) => a.id), e.message);
@@ -618,28 +783,7 @@ Deno.serve(async (req) => {
         }
         report.instagram++;
         await status(ids, null);
-        for (const a of accs) {
-          if (p.name) await db.update("accounts", `id=eq.${a.id}`, { display_name: p.name });
-          if (p.followers !== void 0) await db.insert("account_snapshots", { library_id: a.library_id, account_id: a.id, followers: p.followers, source: "api" });
-          for (const post of [...p.posts].sort((x, y) => (x.published_at ?? "").localeCompare(y.published_at ?? ""))) {
-            const videoId = await db.rpc("upsert_tracked_video", { p: {
-              library_id: a.library_id,
-              account_id: a.id,
-              platform: "instagram",
-              platform_id: post.platform_id,
-              format: "short",
-              url: post.url,
-              title: null,
-              published_at: post.published_at ?? null,
-              thumbnail_url: post.thumbnail_url ?? null
-            } });
-            if (post.caption) await db.update("videos", `id=eq.${videoId}&caption=is.null`, { caption: post.caption });
-            if (videoId && (post.views !== void 0 || post.likes !== void 0)) {
-              await db.insert("video_stats", { library_id: a.library_id, video_id: videoId, views: post.views ?? null, likes: post.likes ?? null, comments: post.comments ?? null, source: "api" });
-              report.posts++;
-            }
-          }
-        }
+        report.posts += await storeInstagram(db, accs, p, parseIgCounts(body));
       } catch (e) {
         report.errors.push(`@${name}: ${e.message}`);
         await status(ids, e.message);
@@ -662,6 +806,14 @@ Deno.serve(async (req) => {
       report.errors.push(`format check: ${e.message}`);
     }
   }
+  if (ytKey) {
+    try {
+      report.refreshed = await refreshOldYouTubeCounts(db, yt, 500);
+    } catch (e) {
+      report.errors.push(`YouTube refresh: ${e.message}`);
+    }
+  }
+  report.expired = await db.rpc("expire_old_youtube_stats", {}).catch(() => null);
   const missing = await db.select("videos", missingDetailsQuery(Date.now(), 25)).catch(() => []);
   const todo = missing.filter((v) => v.platform !== "youtube" || ytKey);
   for (let i = 0; i < todo.length && Date.now() - started < 6e4; i += 5) {

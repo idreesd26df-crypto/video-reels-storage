@@ -15,11 +15,11 @@ function tidyHashtags(raw) {
   return t.replace(/\s+/g, " ").trim();
 }
 function cutText(raw, max) {
-  const s2 = raw.replace(/\s+/g, " ").trim();
-  if (s2.length <= max) return s2;
+  const s3 = raw.replace(/\s+/g, " ").trim();
+  if (s3.length <= max) return s3;
   const room = Math.max(1, max - 1);
-  let cut = s2.slice(0, room);
-  const nextIsSpace = s2.charAt(room) === " ";
+  let cut = s3.slice(0, room);
+  const nextIsSpace = s3.charAt(room) === " ";
   if (!nextIsSpace) {
     const space = cut.lastIndexOf(" ");
     if (space > 0) cut = cut.slice(0, space);
@@ -87,11 +87,23 @@ function parseTikTokOembed(body) {
   if (th) out.thumbnail_url = th;
   return out;
 }
+function uploadsPlaylistId(channelId) {
+  return /^UC[A-Za-z0-9_-]{22}$/.test(channelId) ? `UU${channelId.slice(2)}` : null;
+}
+function parseYouTubeVideos(body) {
+  const items = obj(body).items;
+  if (!Array.isArray(items)) return [];
+  return items.flatMap((item) => {
+    const id = s(obj(item).id);
+    const v = parseYouTubeVideo({ items: [item] });
+    return id && v ? [{ ...v, id }] : [];
+  });
+}
 var YT_VIDEO_PARTS = { part: "snippet,statistics,contentDetails,player", maxHeight: "1280" };
-function formatFromSignals(s2) {
-  if (s2.url && /youtube\.com\/shorts\//i.test(s2.url)) return { format: "short", sure: true };
-  if (s2.duration_seconds != null && s2.duration_seconds > 180) return { format: "long", sure: true };
-  if (s2.width && s2.height) return { format: s2.height >= s2.width ? "short" : "long", sure: true };
+function formatFromSignals(s3) {
+  if (s3.url && /youtube\.com\/shorts\//i.test(s3.url)) return { format: "short", sure: true };
+  if (s3.duration_seconds != null && s3.duration_seconds > 180) return { format: "long", sure: true };
+  if (s3.width && s3.height) return { format: s3.height >= s3.width ? "short" : "long", sure: true };
   return { format: "long", sure: false };
 }
 function youtubeUrl(id, format) {
@@ -155,6 +167,177 @@ function igErrorMessage(body, status) {
   if (code === 110 || /business_discovery|Cannot find User|does not exist/i.test(msg)) return "Not found as a Business or Creator account; only those can be tracked";
   if (code === 4 || code === 17 || code === 32 || code === 613) return "Instagram rate limit reached; it will try again tomorrow";
   return msg.slice(0, 200);
+}
+
+// supabase/functions/_shared/creator.ts
+var obj2 = (v) => v && typeof v === "object" ? v : {};
+var s2 = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
+var apiCount = (v) => typeof v === "string" && /^\d{1,18}$/.test(v) ? Number(v) : typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
+var YT_SCAN_MAX = 200;
+var YT_FULL_SCAN_EVERY_MS = 7 * 864e5;
+function parseChannelStats(body) {
+  const item = obj2(obj2(body).items?.[0]);
+  const id = s2(item.id);
+  if (!id || !/^UC[A-Za-z0-9_-]{22}$/.test(id)) return null;
+  const st = obj2(item.statistics);
+  const hidden = st.hiddenSubscriberCount === true;
+  return {
+    id,
+    ...s2(obj2(item.snippet).title) ? { title: s2(obj2(item.snippet).title) } : {},
+    subscribers: hidden ? null : apiCount(st.subscriberCount),
+    video_count: apiCount(st.videoCount),
+    total_views: apiCount(st.viewCount),
+    hidden_subscribers: hidden
+  };
+}
+function parsePlaylistPage(body) {
+  const items = obj2(body).items;
+  const ids = (Array.isArray(items) ? items : []).map((i) => s2(obj2(obj2(i).contentDetails).videoId)).filter((x) => !!x && /^[A-Za-z0-9_-]{6,20}$/.test(x));
+  const next = s2(obj2(body).nextPageToken);
+  return { ids, ...next && /^[A-Za-z0-9_-]{1,100}$/.test(next) ? { next } : {} };
+}
+function uploadsToRead(lastFullScan, postLimit, now = Date.now()) {
+  const last = lastFullScan ? Date.parse(lastFullScan) : NaN;
+  if (!Number.isFinite(last) || now - last >= YT_FULL_SCAN_EVERY_MS) return { count: YT_SCAN_MAX, full: true };
+  return { count: Math.min(Math.max(postLimit, 5), 50), full: false };
+}
+function chunks(list, size = 50) {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+function accountStatsPatch(source, st, at = (/* @__PURE__ */ new Date()).toISOString()) {
+  const patch = { stats_source: source, stats_checked_at: at };
+  if (source === "youtube_api") {
+    patch.followers = st.followers ?? null;
+    patch.video_count = st.video_count ?? null;
+    patch.total_views = st.total_views ?? null;
+  } else {
+    if (st.followers != null) patch.followers = st.followers;
+    if (st.video_count != null) patch.video_count = st.video_count;
+  }
+  return patch;
+}
+function parseIgCounts(body) {
+  const bd = obj2(obj2(body).business_discovery);
+  return { followers: apiCount(bd.followers_count), media_count: apiCount(bd.media_count) };
+}
+function isMissingSchema(e) {
+  const code = e?.code ?? "";
+  const msg = e instanceof Error ? e.message : String(e ?? "");
+  return code === "PGRST202" || code === "PGRST204" || code === "42703" || code === "42883" || /could not find the (function|column)|does not exist/i.test(msg);
+}
+
+// supabase/functions/_shared/creator-run.ts
+async function readYouTubeChannel(yt, channelId, count) {
+  let units = 1;
+  const stats = parseChannelStats(await yt("channels", { part: "statistics,snippet", id: channelId }));
+  const playlist = uploadsPlaylistId(channelId);
+  const ids = [];
+  let next;
+  while (playlist && ids.length < count) {
+    const page = parsePlaylistPage(await yt("playlistItems", { part: "contentDetails", playlistId: playlist, maxResults: String(Math.min(50, count - ids.length)), ...next ? { pageToken: next } : {} }));
+    units++;
+    for (const id of page.ids) if (!ids.includes(id)) ids.push(id);
+    if (!page.next || page.ids.length === 0) break;
+    next = page.next;
+  }
+  const videos = [];
+  for (const batch of chunks(ids.slice(0, count))) {
+    videos.push(...parseYouTubeVideos(await yt("videos", { ...YT_VIDEO_PARTS, id: batch.join(",") })));
+    units++;
+  }
+  return { stats, videos, units };
+}
+async function storeTotals(db, a, source, t, extra = {}) {
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  try {
+    await db.update("accounts", `id=eq.${a.id}`, { ...accountStatsPatch(source, t, now), ...extra });
+  } catch (e) {
+    if (!isMissingSchema(e)) throw e;
+  }
+  const row = { library_id: a.library_id, account_id: a.id, followers: t.followers ?? null, source: "api" };
+  try {
+    await db.insert("account_snapshots", { ...row, video_count: t.video_count ?? null, total_views: t.total_views ?? null, detail_source: source });
+  } catch (e) {
+    if (!isMissingSchema(e)) throw e;
+    if (t.followers != null) await db.insert("account_snapshots", row);
+  }
+}
+async function storeTrackedVideos(db, items) {
+  if (!items.length) return 0;
+  const withCounts = items.filter((i) => Object.values(i.stats).some((v) => v != null)).length;
+  try {
+    await db.rpc("upsert_tracked_videos", { items });
+    return withCounts;
+  } catch (e) {
+    if (!isMissingSchema(e)) throw e;
+  }
+  let n2 = 0;
+  for (const it of [...items].sort((x, y) => (x.published_at ?? "").localeCompare(y.published_at ?? ""))) {
+    const { stats, caption, ...p } = it;
+    const videoId = await db.rpc("upsert_tracked_video", { p });
+    if (caption && videoId) await db.update("videos", `id=eq.${videoId}&caption=is.null`, { caption: caption.slice(0, 5e3) }).catch(() => void 0);
+    if (videoId && Object.values(stats).some((v) => v != null)) {
+      await db.insert("video_stats", { library_id: it.library_id, video_id: videoId, views: stats.views ?? null, likes: stats.likes ?? null, comments: stats.comments ?? null, source: "api" });
+      n2++;
+    }
+  }
+  return n2;
+}
+async function storeYouTubeChannel(db, accs, read, full) {
+  let posts = 0;
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  for (const a of accs) {
+    if (read.stats) {
+      await storeTotals(
+        db,
+        a,
+        "youtube_api",
+        { followers: read.stats.subscribers, video_count: read.stats.video_count, total_views: read.stats.total_views },
+        full ? { uploads_scanned_at: now } : {}
+      );
+    }
+    posts += await storeTrackedVideos(db, read.videos.map((v) => {
+      const format = formatFromSignals(v).format;
+      return {
+        library_id: a.library_id,
+        account_id: a.id,
+        platform: "youtube",
+        platform_id: v.id,
+        format,
+        url: youtubeUrl(v.id, format),
+        title: v.title ?? null,
+        published_at: v.published_at ?? null,
+        thumbnail_url: v.thumbnail_url ?? null,
+        caption: v.caption ?? null,
+        stats: { views: v.stats.views ?? null, likes: v.stats.likes ?? null, comments: v.stats.comments ?? null }
+      };
+    }));
+  }
+  return posts;
+}
+async function storeInstagram(db, accs, p, counts) {
+  let posts = 0;
+  for (const a of accs) {
+    if (p.name) await db.update("accounts", `id=eq.${a.id}`, { display_name: p.name }).catch(() => void 0);
+    await storeTotals(db, a, "instagram_api", { followers: counts.followers ?? p.followers ?? null, video_count: counts.media_count });
+    posts += await storeTrackedVideos(db, p.posts.map((post) => ({
+      library_id: a.library_id,
+      account_id: a.id,
+      platform: "instagram",
+      platform_id: post.platform_id,
+      format: "short",
+      url: post.url,
+      title: null,
+      published_at: post.published_at ?? null,
+      thumbnail_url: post.thumbnail_url ?? null,
+      caption: post.caption ?? null,
+      // Instagram gives views for Reels only; a missing number stays unknown
+      stats: { views: post.views ?? null, likes: post.likes ?? null, comments: post.comments ?? null }
+    })));
+  }
+  return posts;
 }
 
 // supabase/functions/_shared/enrich-run.ts
@@ -269,12 +452,12 @@ async function tiktokOembed(video, f = fetch) {
 // supabase/functions/_shared/webpush.ts
 var enc = new TextEncoder();
 function b64u(bytes) {
-  let s2 = "";
-  for (const b of bytes) s2 += String.fromCharCode(b);
-  return btoa(s2).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  let s3 = "";
+  for (const b of bytes) s3 += String.fromCharCode(b);
+  return btoa(s3).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-function fromB64u(s2) {
-  const pad = s2.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s2.length + 3) % 4);
+function fromB64u(s3) {
+  const pad = s3.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s3.length + 3) % 4);
   const bin = atob(pad);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
@@ -371,10 +554,10 @@ async function pushToUsers(service, userIds, message, onlyFriendSaves = false) {
     `user_id=in.(${userIds.join(",")})${onlyFriendSaves ? "&friend_saves=eq.true" : ""}&select=id,endpoint,p256dh,auth`
   );
   let sent = 0;
-  for (const s2 of subs) {
-    const r = await sendPush(s2, message, keys).catch(() => "failed");
+  for (const s3 of subs) {
+    const r = await sendPush(s3, message, keys).catch(() => "failed");
     if (r === "ok") sent++;
-    if (r === "gone") await service.call("DELETE", `push_subscriptions?id=eq.${s2.id}`).catch(() => void 0);
+    if (r === "gone") await service.call("DELETE", `push_subscriptions?id=eq.${s3.id}`).catch(() => void 0);
   }
   return sent;
 }
@@ -407,10 +590,6 @@ var Rest = class {
     this.auth = auth;
     this.timeoutMs = timeoutMs;
   }
-  base;
-  apikey;
-  auth;
-  timeoutMs;
   async call(method, path, body, prefer) {
     const res = await fetch(`${this.base}/rest/v1/${path}`, {
       method,
@@ -498,10 +677,24 @@ Deno.serve(async (req) => {
   }
   return json(result);
 });
+function serviceRest() {
+  const k = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  return k ? new Rest(Deno.env.get("SUPABASE_URL"), k, `Bearer ${k}`) : null;
+}
+function ytFetch(key) {
+  return async (path, params) => {
+    const u = new URL(`${Deno.env.get("YOUTUBE_API_BASE") ?? "https://www.googleapis.com/youtube/v3"}/${path}`);
+    for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+    u.searchParams.set("key", key);
+    const r = await fetch(u, { signal: AbortSignal.timeout(8e3) });
+    if (!r.ok) throw new Error(`YouTube ${path} answered ${r.status}`);
+    return r.json();
+  };
+}
 async function checkAccount(db, accountId) {
   let acc;
   try {
-    [acc] = await db.select("accounts", `id=eq.${accountId}&select=id,library_id,platform,handle,post_limit`);
+    [acc] = await db.select("accounts", `id=eq.${accountId}&select=id,library_id,platform,handle,post_limit,last_checked_at`);
   } catch (e) {
     return { ok: false, note: e.message };
   }
@@ -524,6 +717,20 @@ async function checkAccount(db, accountId) {
     }
     const id = await db.rpc("resolve_youtube_account", { acc: acc.id, channel_id: ch.id, title: ch.title ?? null });
     await db.update("accounts", `id=eq.${id}`, { last_checked_at: now, last_error: null });
+    const service = serviceRest();
+    const writable = await db.rpc("can_write", { lib: acc.library_id }).catch(() => null);
+    if (service && writable === true) {
+      try {
+        const [row] = await service.select("accounts", `id=eq.${id}&select=id,library_id,post_limit,uploads_scanned_at`);
+        const recent = acc.last_checked_at && Date.now() - Date.parse(acc.last_checked_at) < 10 * 6e4 && row?.uploads_scanned_at;
+        const plan = recent ? { count: 0, full: false } : uploadsToRead(row?.uploads_scanned_at, row?.post_limit ?? 20);
+        const read = await readYouTubeChannel(ytFetch(key), ch.id, plan.count);
+        const videos = row ? await storeYouTubeChannel(service, [row], read, plan.full) : 0;
+        return { ok: true, accountId: id, videos };
+      } catch (e) {
+        if (!/upload|uploads_scanned_at|does not exist/i.test(e.message)) return { ok: true, accountId: id, note: e.message.slice(0, 160) };
+      }
+    }
     if (ch.subscribers !== void 0) await db.insert("account_snapshots", { library_id: acc.library_id, account_id: id, followers: ch.subscribers, source: "api" });
     return { ok: true, accountId: id };
   }
@@ -531,7 +738,7 @@ async function checkAccount(db, accountId) {
     const igUser = Deno.env.get("IG_USER_ID");
     const token = Deno.env.get("IG_ACCESS_TOKEN");
     if (!igUser || !token) return { ok: false, note: "Instagram tracking is not set up (README step 7)" };
-    const url = igDiscoveryUrl(Deno.env.get("IG_GRAPH_BASE") ?? "https://graph.facebook.com/v27.0", igUser, acc.handle, 1, "id");
+    const url = igDiscoveryUrl(Deno.env.get("IG_GRAPH_BASE") ?? "https://graph.facebook.com/v27.0", igUser, acc.handle, acc.post_limit ?? 20, IG_MEDIA_FIELDS);
     if (!url) return { ok: false, note: "not an Instagram username" };
     const res = await fetch(`${url}&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(8e3) }).catch(() => null);
     const body = res ? await res.json().catch(() => ({})) : {};
@@ -542,6 +749,12 @@ async function checkAccount(db, accountId) {
       return { ok: false, note: msg };
     }
     await db.update("accounts", `id=eq.${acc.id}`, { display_name: p.name ?? null, last_checked_at: now, last_error: null });
+    const service = serviceRest();
+    const writable = await db.rpc("can_write", { lib: acc.library_id }).catch(() => null);
+    if (service && writable === true) {
+      const videos = await storeInstagram(service, [{ id: acc.id, library_id: acc.library_id }], p, parseIgCounts(body)).catch(() => null);
+      if (videos !== null) return { ok: true, accountId: acc.id, videos };
+    }
     if (p.followers !== void 0) await db.insert("account_snapshots", { library_id: acc.library_id, account_id: acc.id, followers: p.followers, source: "api" });
     return { ok: true, accountId: acc.id };
   }
