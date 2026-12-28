@@ -20,6 +20,7 @@ import android.widget.Toast;
 
 /** Settings screen: the save key from the web app (Settings, Save keys), and the last saves made on this phone. */
 public class MainActivity extends Activity {
+  static final String LIBRARY_URL = "https://reels-video-library.pages.dev/";
   private LinearLayout recentBox;
   private int pad;
   private TextView accountLine;
@@ -41,6 +42,15 @@ public class MainActivity extends Activity {
         + "In the web app open Settings, Save keys, tap Make a key, then paste the key here.");
     intro.setTextSize(16);
     box.addView(intro);
+    Button library = new Button(this);
+    library.setText("Open your library");
+    library.setOnClickListener(new View.OnClickListener() {
+      public void onClick(View v) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(LIBRARY_URL))); }
+        catch (Exception e) { Toast.makeText(MainActivity.this, "No browser found on this phone", Toast.LENGTH_SHORT).show(); }
+      }
+    });
+    box.addView(library);
 
     // The save address comes from the library built into this app; only the save key is pasted
     final EditText key = field("Save key (vlk_…)", prefs.getString("key", ""), true);

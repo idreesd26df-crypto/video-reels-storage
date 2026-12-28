@@ -10,6 +10,7 @@
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
 .grid-3 { display: grid; grid-template-columns: 1.2fr .8fr 1fr; gap: var(--s3); }
 .select-sm { height: 30px; font-size: 13px; }
+.select { overflow: hidden; text-overflow: ellipsis; } /* Safari let a long choice widen the whole page */
 code { font-family: var(--mono); font-size: 12px; }
 
 /* Sign-in screens */
@@ -629,3 +630,23 @@ html:has(.overlay) { overflow: hidden; scrollbar-gutter: stable; }
 /* 0.11.0: the creators to download from */
 .job-list { max-height: 220px; overflow: auto; border: 0; padding: 0; margin: 0; }
 ul[aria-label="Finished"] { list-style: none; padding: 0; margin: 0; }
+
+/* 0.12.0: Film (teleprompter), Post it, calendar file */
+.chip svg { width: 13px; height: 13px; flex: none; }
+.cal-nav { flex-wrap: nowrap; }
+.make-tools { padding-bottom: 2px; }
+.film { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; background: #000; color: #fff; outline: none; }
+.film .btn-ghost { color: #fff; } .film .btn-ghost:hover, .film .btn-ghost[aria-pressed=true] { background: rgba(255,255,255,.18); }
+.film-bar { display: flex; align-items: center; gap: var(--s2); padding: max(8px, env(safe-area-inset-top)) var(--s3) 8px; }
+.film-bar { flex: none; }
+.film-tools { display: grid; grid-template-columns: repeat(3, auto); justify-items: center; align-items: center; justify-content: center; padding: 8px var(--s2) max(10px, env(safe-area-inset-bottom)); background: #111; }
+.film-num { min-width: 92px; text-align: center; line-height: 1.25; }
+.film-words { flex: 1; min-height: 0; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4; font-weight: 600; text-align: center; cursor: pointer; scrollbar-width: none; }
+.film-words > div { padding: 26vh max(20px, calc(50vw - 420px)) 60vh; } /* inside: on the box itself it pushed the buttons off a phone's screen */
+.film-line { position: absolute; left: 0; top: calc(26vh + 62px); border: 9px solid transparent; border-left: 14px solid var(--accent); pointer-events: none; }
+@media (min-width: 700px) { .film-tools { display: flex; } }
+.film-count { position: absolute; inset: 0; display: grid; place-items: center; font-size: 140px; font-weight: 700; background: rgba(0,0,0,.6); pointer-events: none; }
+.film-edit { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) var(--s4) max(var(--s4), env(safe-area-inset-bottom)); }
+.film-edit .label { color: #fff; } .film-edit .textarea { font-size: 18px; line-height: 1.5; resize: none; }
+.post-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); }
+.post-list li { border-top: 1px solid var(--border); padding-top: var(--s3); }

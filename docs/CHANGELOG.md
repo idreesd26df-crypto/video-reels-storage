@@ -1,5 +1,23 @@
 # Video Library changelog
 
+## 0.12.0 (web app, Android app and extension), December 2026
+
+- **Film.** Open an idea in the pipeline and press Film: a teleprompter with the hook, the script and the call to action, or
+  your own words. Set the speaking speed and text size, mirror it, tap to pause. It says how many seconds it takes and keeps
+  the screen on.
+- **Post it.** One caption and set of hashtags, fitted to TikTok, Reels, Shorts and YouTube (characters left, Instagram's five
+  hashtags, YouTube's title), each with Copy, a link to its upload page and a Posted tick. Posted everywhere: the idea moves to
+  Posted by itself.
+- **Test the other hooks.** Adds one idea for each other hook of an AI script, to post the same video with different openings.
+- **To my calendar.** The Calendar page gives the plan as a file for a phone's, Google's or Outlook's calendar.
+- **Folders** can be renamed and deleted (Library, with the folder picked). Deleting one keeps its videos.
+- **Android app, fixed:** on Android 14 and newer the app closed with an error when a save had to wait for a connection, so
+  nothing confirmed it. Turning the phone while a save was going out sent it twice. New button: Open your library.
+- **iPhone, fixed:** a long product name made the Library page wider than the screen. Month buttons stay together.
+
+To install: upload the web build, then the APK (signed with a new key: remove the old helper app first, then paste a save key
+again). The extension has no other changes. No database or function changes.
+
 ## 0.11.0 (web app and extension), December 2026
 
 - **Download all videos of a creator.** On a TikTok or Instagram profile, "Download all": all videos or the newest 10 to

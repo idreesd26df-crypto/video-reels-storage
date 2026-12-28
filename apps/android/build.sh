@@ -8,8 +8,8 @@ OUT=${OUT:-$HERE/build}
 JAR=${ANDROID_JAR:?set ANDROID_JAR to an API 34 android.jar}
 AAPT2=${AAPT2:-$(command -v aapt2 || echo /usr/lib/android-sdk/build-tools/debian/aapt2)}
 KEYSTORE=${KEYSTORE:-$HERE/signing.keystore}
-VERSION=0.9.1
-VERSION_CODE=13
+VERSION=0.12.0
+VERSION_CODE=14
 # The built-in library (public values only; the public key is fetched at run time from CONFIG_URL)
 SUPABASE_URL=${SUPABASE_URL-https://uscxrjuwvhhoufkdkpnf.supabase.co}
 CONFIG_URL=${CONFIG_URL-https://video-library-config.idreesd26df.workers.dev/config}
@@ -29,7 +29,7 @@ JAVA
 "$AAPT2" link -o "$OUT/base.apk" -I "$JAR" --manifest "$HERE/AndroidManifest.xml" --java "$OUT/gen" \
   --min-sdk-version 26 --target-sdk-version 34 --version-code "$VERSION_CODE" --version-name "$VERSION" "$OUT/res.zip"
 # The generated BuildValues replaces the empty checked-in one
-javac -nowarn --release 8 -Xlint:-options -cp "$JAR" -d "$OUT/classes" $(find "$HERE/src" "$OUT/gen" -name '*.java' ! -path "$HERE/src/*/BuildValues.java")
+javac -encoding UTF-8 -nowarn --release 8 -Xlint:-options -cp "$JAR" -d "$OUT/classes" $(find "$HERE/src" "$OUT/gen" -name '*.java' ! -path "$HERE/src/*/BuildValues.java")
 if command -v d8 >/dev/null; then d8 --min-api 26 --output "$OUT" $(find "$OUT/classes" -name '*.class');
 else dalvik-exchange --dex --min-sdk-version=26 --output="$OUT/classes.dex" "$OUT/classes"; fi
 (cd "$OUT" && cp base.apk unsigned.apk && zip -q -j unsigned.apk classes.dex)

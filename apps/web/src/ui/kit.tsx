@@ -97,7 +97,7 @@ export function SkeletonRows({ rows = 4, height = 44 }: { rows?: number; height?
  * Keyboard rules for an open dialog or side panel: focus moves in (unless a field inside already took it) and back out
  * when it closes, Tab stays inside, and Escape closes the top-most layer only.
  */
-function useLayer(ref: RefObject<HTMLDivElement | null>, onClose: () => void) {
+export function useLayer(ref: RefObject<HTMLDivElement | null>, onClose: () => void) {
   const close = useRef(onClose);
   close.current = onClose;
   // Read while rendering: a field with autoFocus takes the focus before effects run

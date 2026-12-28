@@ -2,6 +2,8 @@
 <!-- Video Library Saver: share a video link (or copy one and tap the Quick Settings tile) and it goes to your library's Inbox. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.videolibrary.saver">
   <uses-permission android:name="android.permission.INTERNET" />
+  <!-- RetryJob waits for the network: without this, Android 14 and newer stop the app when a save is kept for later -->
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:allowBackup="false"
       android:usesCleartextTraffic="false" android:theme="@style/AppTheme">
     <activity android:name=".MainActivity" android:exported="true" android:label="@string/app_name">
@@ -13,6 +15,7 @@
     </activity>
     <!-- Shows as "Video Library" in every app's Share menu; saves at once, then a small card offers "Add note" -->
     <activity android:name=".ShareActivity" android:exported="true" android:label="@string/share_label"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
         android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:noHistory="true">
       <intent-filter>
         <action android:name="android.intent.action.SEND" />
