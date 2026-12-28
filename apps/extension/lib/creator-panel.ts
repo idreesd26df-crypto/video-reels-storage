@@ -46,7 +46,7 @@ export const CREATOR_CSS = `
   .statsbtn span { overflow: hidden; text-overflow: ellipsis; }
   .statsbtn:hover { background: #f0fdfa; }
   .statsbtn:focus-visible, .cpanel button:focus-visible, .cpanel select:focus-visible, .cpanel input:focus-visible, .cpanel a:focus-visible { outline: 3px solid #5eead4; outline-offset: 2px; }
-  .cpanel { all: initial; box-sizing: border-box; position: fixed; inset: 0; z-index: 2147483647; display: flex; flex-direction: column; background: #fff; color: #1c1c28; outline: none;
+  .cpanel { all: initial; box-sizing: border-box; position: fixed; inset: 0; z-index: 2147483646; display: flex; flex-direction: column; background: #fff; color: #1c1c28; outline: none;
     font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; box-shadow: 0 0 0 1px rgba(0,0,0,.08), 0 0 48px rgba(20,10,80,.18); overflow: hidden; }
   .cpanel * { box-sizing: border-box; font: inherit; }
   .cpanel .top { padding: 12px 20px; border-bottom: 1px solid #eee; display: grid; gap: 10px; }

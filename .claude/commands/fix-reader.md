@@ -7,5 +7,5 @@ A page reader broke: $ARGUMENTS
 2. Ask me to paste the relevant part of the page's HTML (or save it) if you don't have it. Replace any real names,
    handles, numbers and captions with made-up ones before saving it as a fixture in `packages/core/test/fixtures/`.
 3. Write a failing test against the new fixture first, then fix the reader so both old and new fixtures pass.
-4. Read only what the page already shows: no extra requests, no auto-scroll.
+4. Read only what the page already shows: no extra requests, no scrolling (Auto scroll is a separate button the user presses).
 5. Run /test-all, then tell me how to check it live (rebuild, reload the extension, reload the site tab).

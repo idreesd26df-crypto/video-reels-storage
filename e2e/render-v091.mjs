@@ -86,7 +86,8 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 1000, height: 700 }]) {
   shown = await buttons(ig.page);
   check(shown.some((b) => b.cls === 'save'), `instagram ${tag}: Save shows on a reel`);
   // A centered reel window is not a side panel: the buttons keep their 0.9.0 place in the corner, inside the window
-  check(shown.every((b) => vp.width - b.right <= 21 && vp.width - b.right >= 19), `instagram ${tag}: the buttons stay in the bottom-right corner as before ${JSON.stringify(shown.map((b) => [b.cls, Math.round(b.left), Math.round(b.right)]))} (reel window ${Math.round(dialog.left)}–${Math.round(dialog.right)})`);
+  // (0.10.0: Download and Auto scroll share one row; its last button is the one in the corner)
+  check(shown.filter((b, i) => b.cls !== 'run' && !(b.cls === 'more' && shown[i + 1]?.cls === 'run')).every((b) => vp.width - b.right <= 21 && vp.width - b.right >= 19), `instagram ${tag}: the buttons stay in the bottom-right corner as before ${JSON.stringify(shown.map((b) => [b.cls, Math.round(b.left), Math.round(b.right)]))} (reel window ${Math.round(dialog.left)}–${Math.round(dialog.right)})`);
   check(shown.every((b) => b.left >= 0 && b.right <= vp.width && b.bottom <= vp.height), `instagram ${tag}: every button inside the window`);
   await ig.page.screenshot({ path: join(out, `instagram-${vp.width}-reel.png`) });
   check(ig.errors.length === 0, `instagram ${tag}: no page errors ${ig.errors[0] ?? ''}`);

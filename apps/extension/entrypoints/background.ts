@@ -33,6 +33,12 @@ export default defineBackground(() => {
     if (!allowedSender(msg.type, sender, chrome.runtime.id)) { reply({ ok: false, error: 'Not allowed from this page' }); return false; }
     const failed = (e: unknown) => reply({ ok: false, error: friendlyError(e) });
     if (msg.type === 'open-video') { void openVideo(msg.video_id, msg.url, msg.library_id).then(() => reply({ ok: true, data: null }), failed); return true; }
+    // Downloading Instagram's 1080p: the part that joins its picture and sound goes into that tab only now
+    if (msg.type === 'load-joiner') {
+      if (sender.tab?.id == null) { failed(new Error('No tab')); return false; }
+      void chrome.scripting.executeScript({ target: { tabId: sender.tab.id }, files: ['joiner.js'] }).then(() => reply({ ok: true, data: null }), failed);
+      return true;
+    }
     if (msg.type === 'open-web') { void openWeb(msg.path).then(() => reply({ ok: true, data: null }), failed); return true; }
     service.handle(msg)
       .then((data) => {

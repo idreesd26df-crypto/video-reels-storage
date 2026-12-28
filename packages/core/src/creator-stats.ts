@@ -2,6 +2,7 @@
 // embedded JSON, or JSON the page itself fetched while the person scrolled), or what an official API answered. Nothing
 // here fetches anything. Pure functions (the DOM readers only query the document they are given), so all are testable.
 import { get, jsonScript } from './readers/common';
+import { instagramFiles, tiktokFiles, type VideoFile } from './video-files';
 
 export type StatKey = 'views' | 'likes' | 'comments' | 'shares' | 'saves';
 export type SortKey = StatKey | 'engagement' | 'date';
@@ -21,6 +22,8 @@ export interface FeedItem {
   views: number | null; likes: number | null; comments: number | null; shares: number | null; saves: number | null;
   /** Length in seconds, when the page's own list says. */
   seconds?: number;
+  /** The video files the page's own player uses, by quality (for Download; never sent to the library). */
+  files?: VideoFile[];
   /** Pinned to the top of the profile (kept out of baselines; still listed). */
   pinned?: boolean;
   /** Where its numbers came from: a grid tile only shows views; the page's feed JSON has the rest. */
@@ -171,7 +174,7 @@ export function parseTikTokItemList(body: unknown): FeedItem[] {
       url: handle ? `https://www.tiktok.com/@${handle}/video/${id}` : `https://www.tiktok.com/@/video/${id}`,
       ...(typeof desc === 'string' && desc.trim() ? { caption: desc.trim().slice(0, 2000) } : {}),
       ...(created && created > 1e9 && created < 4e9 ? { published_at: new Date(created * 1000).toISOString() } : {}),
-      ...(typeof cover === 'string' && /^https:\/\//.test(cover) ? { thumbnail_url: cover } : {}), ...videoLength(get(it, ['video', 'duration'])),
+      ...(typeof cover === 'string' && /^https:\/\//.test(cover) ? { thumbnail_url: cover } : {}), ...videoLength(get(it, ['video', 'duration'])), ...filesOf(tiktokFiles(get(it, ['video']))),
       views: pick('playCount', 'play_count'), likes: pick('diggCount', 'digg_count'), comments: pick('commentCount', 'comment_count'),
       shares: pick('shareCount', 'share_count'), saves: pick('collectCount', 'collect_count'),
       ...(get(it, ['isPinnedItem']) === true ? { pinned: true } : {}),
@@ -325,11 +328,11 @@ export function parseInstagramFeed(body: unknown, maxNodes = 30000): FeedItem[] 
   const out = new Map<string, FeedItem>();
   let seen = 0;
   const walk = (v: unknown, depth: number) => {
-    if (!v || typeof v !== 'object' || depth > 14 || ++seen > maxNodes) return;
+    if (!v || typeof v !== 'object' || depth > 30 || ++seen > maxNodes) return;
     if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
     const o = v as Record<string, unknown>;
     const code = o.code ?? o.shortcode;
-    const hasCounts = ['like_count', 'play_count', 'ig_play_count', 'view_count', 'video_view_count', 'comment_count'].some((k) => k in o);
+    const hasCounts = ['like_count', 'play_count', 'ig_play_count', 'view_count', 'video_view_count', 'comment_count', 'video_versions'].some((k) => k in o);
     if (typeof code === 'string' && IG_CODE.test(code) && hasCounts) {
       const isVideo = o.media_type === 2 || o.product_type === 'clips' || o.is_video === true || 'play_count' in o || 'ig_play_count' in o || 'video_view_count' in o;
       if (isVideo) {
@@ -343,7 +346,7 @@ export function parseInstagramFeed(body: unknown, maxNodes = 30000): FeedItem[] 
           platform: 'instagram', platform_id: code, ...(uname ? { handle: uname } : {}), url: `https://www.instagram.com/reel/${code}/`,
           ...(typeof cap === 'string' && cap.trim() ? { caption: cap.trim().slice(0, 2000) } : {}),
           ...(taken && taken > 1e9 && taken < 4e9 ? { published_at: new Date(taken * 1000).toISOString() } : instagramIdTime(o.pk as string ?? o.id as string) ? { published_at: instagramIdTime(o.pk as string ?? o.id as string)! } : {}),
-          ...(typeof thumb === 'string' && /^https:\/\//.test(thumb) ? { thumbnail_url: thumb } : {}), ...videoLength(o.video_duration),
+          ...(typeof thumb === 'string' && /^https:\/\//.test(thumb) ? { thumbnail_url: thumb } : {}), ...videoLength(o.video_duration), ...filesOf(instagramFiles(o)),
           views: hidden ? null : jsonCount(o.play_count) ?? jsonCount(o.ig_play_count) ?? jsonCount(o.view_count) ?? jsonCount(o.video_view_count),
           likes: hidden ? null : jsonCount(o.like_count) ?? jsonCount(get(o, ['edge_liked_by', 'count'])) ?? jsonCount(get(o, ['edge_media_preview_like', 'count'])),
           comments: jsonCount(o.comment_count) ?? jsonCount(get(o, ['edge_media_to_comment', 'count'])),
@@ -365,6 +368,8 @@ export function parseInstagramFeed(body: unknown, maxNodes = 30000): FeedItem[] 
 
 /** `{ seconds }` for a believable length (up to 3 hours), else nothing. */
 function videoLength(v: unknown): { seconds?: number } { return typeof v === 'number' && v >= 1 && v <= 10800 ? { seconds: Math.round(v) } : {}; }
+
+const filesOf = (files: VideoFile[]): { files?: VideoFile[] } => (files.length ? { files } : {});
 
 function mergeItem(a: FeedItem | undefined, b: FeedItem): FeedItem {
   if (!a) return b;

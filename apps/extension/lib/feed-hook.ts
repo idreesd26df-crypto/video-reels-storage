@@ -4,6 +4,7 @@
 // for is copied (Response.clone) and read for the profile's videos and their counts; the page gets its answer untouched.
 // Only the parsed videos (ids and numbers) are passed to the extension's page script, by window.postMessage.
 import { instagramProfileName, parseInstagramFeed, parseTikTokItemList, tiktokProfileName, type FeedItem } from '../../../packages/core/src/creator-stats';
+import { cleanVideoFiles } from '../../../packages/core/src/video-files';
 import { parseCreatorProfile, type CreatorProfile } from '../../../packages/core/src/creator-profile';
 
 export const FEED_SOURCE = 'vl-feed-v1';
@@ -139,7 +140,7 @@ export class FeedStore {
   private profiles = new Map<string, CreatorProfile>();
   /** True once a list answer arrived on this page (so likes and comments can be shown). */
   seen = false;
-  constructor(private platform: FeedPlatform) {}
+  constructor(readonly platform: FeedPlatform) {}
 
   /** Takes a window message; returns how many videos it added or updated. */
   accept(data: unknown, pageHandle: string | null): number {
@@ -156,12 +157,15 @@ export class FeedStore {
       if (!idRe.test(id)) continue;
       const handle = typeof i.handle === 'string' && /^[a-z0-9._]{1,30}$/.test(i.handle) ? i.handle : undefined;
       const url = this.platform === 'tiktok' ? `https://www.tiktok.com/@${handle ?? pageHandle ?? ''}/video/${id}` : `https://www.instagram.com/reel/${id}/`;
+      // An answer without the files (a grid list) never drops the ones an earlier answer had
+      const fresh = cleanVideoFiles(i.files), files = fresh.length ? fresh : this.items.get(id)?.files ?? [];
       const item: FeedItem & { pageHandle?: string } = {
         platform: this.platform, platform_id: id, ...(handle ? { handle } : {}), url,
         ...(typeof i.caption === 'string' && i.caption.trim() ? { caption: i.caption.trim().slice(0, 2000) } : {}),
         ...(typeof i.published_at === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(i.published_at) ? { published_at: i.published_at } : {}),
         ...(typeof i.thumbnail_url === 'string' && /^https:\/\/[^\s"'<>]{1,2040}$/.test(i.thumbnail_url) ? { thumbnail_url: i.thumbnail_url } : {}),
         ...(typeof i.seconds === 'number' && i.seconds >= 1 && i.seconds <= 10800 ? { seconds: Math.round(i.seconds) } : {}),
+        ...(files.length ? { files } : {}),
         views: count(i.views), likes: count(i.likes), comments: count(i.comments), shares: count(i.shares), saves: count(i.saves),
         ...(i.pinned === true ? { pinned: true } : {}), from: 'feed',
         ...(handle ? {} : pageHandle ? { pageHandle } : {}),

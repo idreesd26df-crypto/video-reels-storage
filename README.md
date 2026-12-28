@@ -19,6 +19,13 @@ What's new in v0.8:
   first if needed). Only what the open page shows is read; nothing is fetched. The web app pastes a product by link and name.
 - **Phone-first web app:** library picker on phones, 44 px tap targets, bottom-sheet dialogs, Save kept in reach.
 
+What's new in v0.10:
+- **Download** on TikTok and Instagram videos: one tap saves the video without the added watermark; the arrow next to it
+  offers every quality the site has (up to 1080p), the cover at full size and the caption. Files come straight from the
+  site to your computer, not through the library. YouTube is left out: it has no free, allowed way to do it.
+- **Auto scroll** on TikTok, Reels, YouTube Shorts and creator profiles: set the speed, the wait after each scroll and
+  whether each video plays to its end first. You start it and stop it (button or Esc).
+
 What's new in v0.7:
 - **Extension: tag while you save.** After the instant save, **+ Tag & note** on the page opens a small panel with your
   library's hook and format chips, a new-tag box, folder and note. The save never waits for it.
@@ -69,13 +76,13 @@ What's in v0.2:
    each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.9.3.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.10.0.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.9.3.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.10.0.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
@@ -162,7 +169,7 @@ Uses the bot from step 6.
 - Saves made with no connection go out the next time the app is open and online (not in the background).
 - The Android app is installed outside the Play Store. Google plans developer checks for such apps from 2027 (a free account covers a small group of devices); if it stops installing, the installable web app still works. Each build is signed with a key made on the computer that built it, so a newer build from another computer needs the old app removed first (then paste the save key again).
 - Instagram's data download may not include links for saved posts; the importer reads whatever post links it finds.
-- TikTok and Instagram numbers come from the page you are looking at when you save or open a profile. Nothing crawls those sites in the background.
+- TikTok and Instagram numbers come from the page you are looking at when you save or open a profile. Nothing crawls those sites in the background; Auto scroll moves only the page you are looking at, while you have it on.
 - Instagram tracking works only for Business and Creator accounts, needs your own Professional account and a token you renew every 60 days, and keeps Reels and videos only (not photos). Instagram's API may not give view counts for every post; posts without views can't raise an alert.
 - YouTube `/c/` custom links can't be looked up by the API; open the channel and copy its `@name` link instead.
 - TikTok has no free official API for other people's accounts, so TikTok numbers still come from the page you are viewing.

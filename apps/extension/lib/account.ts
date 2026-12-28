@@ -59,7 +59,7 @@ export function maskEmail(email: string | null | undefined): string {
  */
 export const PAGE_MESSAGES: ReadonlySet<string> = new Set([
   'save', 'lookup', 'library-extras', 'patch-video', 'open-video', 'open-web', 'save-transcript', 'save-cover', 'account-status',
-  'track-account', 'profile-snapshot', 'get-prefs', 'save-product', 'save-products', 'creator-info', 'creator-send', 'creator-check',
+  'track-account', 'profile-snapshot', 'get-prefs', 'save-product', 'save-products', 'creator-info', 'creator-send', 'creator-check', 'load-joiner',
 ]);
 
 export interface SenderInfo { id?: string; tab?: unknown; url?: string; origin?: string }

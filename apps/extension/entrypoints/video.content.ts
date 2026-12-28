@@ -1,7 +1,9 @@
-import { readPage, pickReader, youtubeLiveTitle, youtubeId, youtubeCaptionTrack, json3Url, parseJson3, orFallback, readPageProducts, readTikTokProducts, tiktokProductId, type ProductRead,
+import { embeddedVideoData, parseInstagramFeed, parseTikTokItemList, readPage, pickReader, youtubeLiveTitle, youtubeId, youtubeCaptionTrack, json3Url, parseJson3, orFallback, readPageProducts, readTikTokProducts, tiktokProductId, type ProductRead,
   instagramProfileName, mergeFeedItems, readInstagramCreator, readInstagramTiles, readTikTokCreator, readTikTokTiles, readCreatorProfile, tiktokProfileName, type CreatorProfile, type CreatorStats, type FeedItem } from '@vl/core';
 import { fillRead, videoFrame, type CoverSource } from '../lib/cover';
-import { FEED_READY, FeedStore } from '../lib/feed-hook';
+import { FEED_READY, FEED_SOURCE, FeedStore } from '../lib/feed-hook';
+import { videoOnScreen, type ScrollKind } from '../lib/auto-scroll';
+import { createPageTools, TOOLS_CSS, TOOLS_KEY } from '../lib/page-tools';
 import { CREATOR_CSS, openCreatorPanel, type PanelData, type SendKind } from '../lib/creator-panel';
 import type { AccountStatus, CreatorInfo, CreatorSendOutcome, Folder, KnownVideo, Prefs, ProductOutcome, ProductsOutcome, ProductsSaveRequest, SaveOutcome, Tag, TrackOutcome } from '../lib/messages';
 import { BAG_ICON, openPickPanel, openProductPanel, PRODUCT_CSS, productButtonLabel, productResultText, productsButtonLabel } from '../lib/product-page';
@@ -75,6 +77,7 @@ export default defineContentScript({
         ${PANEL_CSS}
         ${PRODUCT_CSS}
         ${CREATOR_CSS}
+        ${TOOLS_CSS}
         /* On YouTube watch pages the buttons sit on the player (see place()); elsewhere bottom right as before */
         .tagbtn { top: var(--vl-tag-top, auto); left: var(--vl-left, auto); right: var(--vl-right, 20px); bottom: var(--vl-tag-bottom, 144px); }
         .panel { top: var(--vl-panel-top, auto); left: var(--vl-left, auto); right: var(--vl-right, 20px); bottom: var(--vl-panel-bottom, 144px);
@@ -100,8 +103,47 @@ export default defineContentScript({
     let savingFor = '';
     /** Saved videos whose missing cover was already looked for in this tab. */
     const covered = new Set<string>();
-    /** save: on a video page. track: on a creator's profile page. product: on a TikTok product page. */
-    let mode: 'save' | 'track' | 'product' = 'save';
+    /** save: on a video page. track: on a creator's profile page. product: on a TikTok product page. feed: TikTok's For You and Following. */
+    let mode: 'save' | 'track' | 'product' | 'feed' = 'save';
+    /** 0.10.0: the video being watched, for Download. In a feed the address names no video, but TikTok's player does. */
+    let lookedIn = '';
+    function itemHere(): FeedItem | null {
+      if (!feed) return null;
+      const player = videoOnScreen(document)?.closest('[id^="xgwrapper-"]')?.id.match(/(\d{8,25})$/)?.[1];
+      const id = player ?? readPage(document, new URL(location.href))?.platform_id;
+      if (!id) return null;
+      if (!feed.byId(id)?.files && lookedIn !== location.href) {
+        // The video the page was opened with is written into the page itself, not in a list
+        lookedIn = location.href;
+        const tt = /(^|\.)tiktok\.com$/.test(location.hostname), platform = tt ? 'tiktok' : 'instagram';
+        for (const d of embeddedVideoData(document, platform)) feed.accept({ source: FEED_SOURCE, platform, items: tt ? parseTikTokItemList(d) : parseInstagramFeed(d) }, null);
+      }
+      const item = feed.byId(id);
+      const read = player && !location.pathname.includes(id) ? null : readHere();
+      if (!item && !read?.thumbnail_url) return null;
+      return { platform: feed.platform, platform_id: id, url: location.href, views: null, likes: null, comments: null, shares: null, saves: null, from: 'feed',
+        ...(read?.author_handle ? { handle: read.author_handle } : {}), ...(read?.caption ? { caption: read.caption } : {}), ...item, thumbnail_url: item?.thumbnail_url ?? read?.thumbnail_url };
+    }
+    const isShorts = () => /(^|\.)youtube\.com$/.test(location.hostname) && /^\/shorts\//.test(location.pathname);
+    /** TikTok's own feeds, whose address stays the same from video to video. */
+    const isFeed = () => /(^|\.)tiktok\.com$/.test(location.hostname) && /^\/(?:[a-z]{2}(?:-[A-Za-z]{2,4})?\/?)?(?:foryou|following|friends)?\/?$/.test(location.pathname);
+    /** Pages that go on to a next video: a TikTok video does, a single Instagram Reel doesn't (its Reels feed does). */
+    const hasNext = () => (feed?.platform === 'instagram' ? /^\/reels\//.test(location.pathname) : !!feed && !!pickReader(new URL(location.href)));
+    const scrollKind = (): ScrollKind | null => (orphaned ? null : mode === 'feed' || isShorts() || (mode === 'save' && hasNext()) ? 'feed' : mode === 'track' && feed && creatorHere() ? 'grid' : null);
+    const tools = createPageTools({
+      root, item: itemHere, scrollKind,
+      grid: () => document.querySelector('[data-e2e="user-post-item"], main a[href*="/reel/"], main a[href*="/p/"]'),
+      loadJoiner: async () => { await ask({ type: 'load-joiner' }, 10000); },
+      load: async () => (await chrome.storage.local.get(TOOLS_KEY))[TOOLS_KEY],
+      save: (v) => { try { void chrome.storage.local.set({ [TOOLS_KEY]: v }); } catch { /* cut off: kept for this tab only */ } },
+    });
+    /** Above whatever other buttons show now: Save, then Tag & note or Creator stats, then Products. */
+    function syncTools() {
+      const kind = scrollKind();
+      btn.hidden = mode === 'feed';
+      tools.layout({ download: !!feed && !orphaned && (mode === 'feed' || mode === 'save'), scroll: kind !== null,
+        bottom: mode === 'feed' ? 96 : 144 + (tagBtn.hidden ? 0 : 40) + (statsBtn.hidden ? 0 : 48) + (prodBtn.hidden ? 0 : 48) });
+    }
     /** TikTok Shop products the page shows right now (read from the page only; nothing is fetched). */
     let products: ProductRead[] = [];
     let navAt = Date.now();
@@ -159,8 +201,8 @@ export default defineContentScript({
         placed = null;
         // 0.9.1: bottom right, unless a side panel (TikTok's comments / creator videos) is open there: then beside it
         const vp = { width: window.innerWidth, height: window.innerHeight };
-        const widest = Math.max(0, ...[btn, tagBtn, prodBtn, statsBtn].filter((b) => !b.hidden).map((b) => b.getBoundingClientRect().width));
-        const stack = { ...CORNER_STACK, width: Math.min(CORNER_STACK.width, Math.max(160, Math.ceil(widest) || CORNER_STACK.width)) };
+        const widest = Math.max(0, ...[btn, tagBtn, prodBtn, statsBtn, tools.el].filter((b) => !b.hidden).map((b) => b.getBoundingClientRect().width));
+        const stack = { ...CORNER_STACK, height: CORNER_STACK.height + 44, width: Math.min(CORNER_STACK.width, Math.max(160, Math.ceil(widest) || CORNER_STACK.width)) };
         const away = avoidSidePanel(sidePanels(document, vp, host, stack), vp, stack);
         const side: Record<string, string> = !away ? {} : 'right' in away ? { '--vl-right': `${away.right}px` } : { '--vl-left': `${away.left}px`, '--vl-right': 'auto' };
         const key = JSON.stringify(side);
@@ -378,6 +420,7 @@ export default defineContentScript({
       if (orphaned) return;
       orphaned = true;
       clearTimeout(resetTimer); clearTimeout(guardTimer);
+      tools.destroy(); btn.hidden = false;
       tagBtn.hidden = true; prodBtn.hidden = true; statsBtn.hidden = true; root.querySelector('.panel')?.remove(); root.querySelector('.cpanel')?.remove(); delete btn.dataset.mode;
       btn.dataset.state = 'updated'; setLabel(ALERT, UPDATED, 'The extension was updated. Reload this page to use it here.');
       // The extension's timers are gone with it; a plain one keeps the reload button on video pages only, until a newer copy takes over
@@ -634,16 +677,17 @@ export default defineContentScript({
       const onVideo = pickReader(here) !== null;
       const onProduct = !onVideo && prefs.productButton !== false && tiktokProductId(here) !== null && /(^|\.)tiktok\.com$/.test(here.hostname);
       const onProfile = !onVideo && !onProduct && prefs.trackButton && profilePage(location.href) !== null;
+      const onFeed = !onVideo && !onProduct && !onProfile && isFeed();
       const was = mode;
-      mode = onProfile ? 'track' : onProduct ? 'product' : 'save';
-      if (mode === 'save') delete btn.dataset.mode;
+      mode = onProfile ? 'track' : onProduct ? 'product' : onFeed ? 'feed' : 'save';
+      if (mode === 'save' || mode === 'feed') delete btn.dataset.mode;
       if (was !== mode) { clearTimeout(resetTimer); delete btn.dataset.state; }
       root.querySelector('.panel')?.remove(); root.querySelector('.cpanel')?.remove();
       navAt = Date.now(); products = []; delete prodBtn.dataset.state; syncProdBtn(); syncStatsBtn();
-      if ((onVideo || onProfile || onProduct) && !host.isConnected) document.documentElement.appendChild(host);
-      if (!onVideo && !onProfile && !onProduct && host.isConnected) host.remove();
+      if ((onVideo || onProfile || onProduct || onFeed) && !host.isConnected) document.documentElement.appendChild(host);
+      if (!onVideo && !onProfile && !onProduct && !onFeed && host.isConnected) host.remove();
       if (onProduct) idle();
-      place();
+      tools.moved(); syncTools(); place();
       if (onVideo) void checkKnown();
       else { inLibrary = null; knownFor = ''; syncTagBtn(); }
       if (onProfile) void checkProfile();
@@ -654,7 +698,7 @@ export default defineContentScript({
     const tick = () => {
       sync();
       if (orphaned || !host.isConnected) return;
-      place();
+      syncTools(); place();
       // YouTube fills the new video's heading a moment after moving: name it on the button once it's there
       if (mode === 'save' && (!btn.dataset.state || btn.dataset.state === 'known') && (watchedTitle() ?? '') !== labelFor) idle();
       const age = Date.now() - navAt;

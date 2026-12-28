@@ -1,6 +1,6 @@
 {
   "name": "@vl/extension",
-  "version": "0.9.3",
+  "version": "0.10.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -16,6 +16,7 @@
     "@vl/core": "*",
     "dexie": "^4.4.0",
     "lucide-react": "^1.96.0",
+    "mediabunny": "^1.66.8",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

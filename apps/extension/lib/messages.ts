@@ -23,6 +23,7 @@ export interface AlertItem {
 }
 
 export type Msg =
+  | { type: 'load-joiner' }
   | { type: 'state' }
   | { type: 'sign-in'; email: string; password: string }
   | { type: 'sign-up'; email: string; password: string; displayName: string }

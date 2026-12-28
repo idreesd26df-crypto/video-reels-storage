@@ -14,3 +14,4 @@ export { tidyTitle, tidyHashtags, cutText, stripTrailingTags } from '../../../su
 export * from './account-label';
 export * from './creator-stats';
 export * from './creator-profile';
+export * from './video-files';

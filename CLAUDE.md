@@ -63,7 +63,10 @@ Names only are listed in `supabase/functions/.env.example`, `workers/*/.dev.vars
   `if not exists`) and safe to run twice; `scripts/test-db.sh` checks that. Add RLS checks to `supabase/tests/rls_test.sql`.
 - Page readers (TikTok / Instagram / YouTube DOM) live in `packages/core`, each with an HTML fixture test in `packages/core/test/fixtures`.
   Sites change their markup often: when a reader breaks, add a fixture of the new markup first, then fix.
-- Read only what a page has already loaded. No auto-scrolling, crawling or scraping, no extra accounts or proxies.
+- Read only what a page has already loaded. No crawling or scraping, no extra accounts or proxies.
+  Two exceptions the owner asked for (0.10.0), both only on the user's own press: **Download** fetches the one video or cover
+  being watched, from addresses the page listed; **Auto scroll** moves the visible page and pauses in a background tab.
+  Never start either by itself, never run them in the background, and add nothing meant to hide them from the sites.
 - Edge functions: keep shared logic in `_shared/*.ts` with vitest tests (`*.test.ts` run by the core workspace).
 - Deploy order for a release: migration, then changed functions, then web, then extension / APK.
 - Before calling something done: `npm test`, `./scripts/test-db.sh` (if SQL changed), `npm run build`, and check it in a real browser.

@@ -1,5 +1,19 @@
 # Video Library changelog
 
+## 0.10.0 (extension), December 2026
+
+- **Download.** On TikTok and Instagram videos (TikTok's For You and Following too): one tap saves the video without the
+  added watermark. The arrow beside it lists each quality the site offers (TikTok 1080p, 720p, 540p; Instagram 1080p, 720p
+  and small ones), the cover at full size and "Copy caption". Your last choice becomes the one-tap quality; the first time
+  it is the best one every player opens. Instagram's 1080p comes as separate picture and sound, joined on your computer.
+- **Auto scroll.** Goes to the next video by itself on TikTok, Instagram Reels and YouTube Shorts, or down a creator's
+  profile so more videos load for sorting. Set the speed (slow, normal, fast), the wait after each scroll (0 to 60 seconds)
+  and whether each video finishes first. It pauses while you type, pause the video or leave the tab, gives way when you
+  scroll yourself, and stops with its button or Esc.
+- No YouTube downloads: its rules don't allow them. No new Chrome permission is needed.
+
+To install: reload the extension. No database or function changes. Android stays at 0.9.1.
+
 ## 0.9.3 (web app and extension), December 2026
 
 - **Covers.** "Send stats to Competitors" copied covers only for a creator's 12 most viewed videos, so saved videos with
