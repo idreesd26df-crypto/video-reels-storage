@@ -67,13 +67,13 @@ What's in v0.2:
    each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.8.2.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.8.4.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.8.3.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.8.4.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
@@ -203,6 +203,36 @@ Every build talks to one library only, so nobody pastes a Project URL or key, an
   is ignored and removed from the address).
 - Your own copy: put your Project URL and config worker address in `apps/web/.env.production`, `apps/extension/.env.production`
   (also `WXT_WEB_APP_URL`) and the `SUPABASE_URL` / `CONFIG_URL` defaults in `apps/android/build.sh`, then build.
+
+## Products from YouTube and Instagram, and fixes (v0.8.4)
+- **Reading products from the page** (`packages/core/src/page-products.ts`): `readYouTubeProducts` reads the product shelf,
+  the "View products" list and the Shorts product panel (several fallbacks: `ytd-merch-shelf-item-renderer`,
+  `ytd-product-list-item-renderer`, `yt-product-list-item-view-model` and class names with product-list-item, price,
+  merchant), and shop links in the description (`looksLikeShopLink`: known shops and shorteners, Shopify `/products/`,
+  Amazon `/dp/`, eBay `/itm/`, Etsy `/listing/`; never the video sites, social profiles or link pages), named by their
+  line. On a watch page it reads only once `ytd-watch-flexy[video-id]` shows the video in the address.
+  `readInstagramProducts` reads only inside an open dialog or product sheet (product pages `/shopping/product/<id>/` and
+  shop links). `unwrapRedirect` reads `youtube.com/redirect?q=` and `l.instagram.com/?u=` from their own address. Nothing
+  is fetched. Tests use made-up HTML fixtures in `packages/core/test/fixtures/` (`youtube-products.html`,
+  `youtube-shorts-products.html`, `instagram-products.html`).
+- **Extension:** the page button shows **Products (N)** (YouTube, Instagram, TikTok with several) and opens a tick list
+  (`openPickPanel` in `apps/extension/lib/product-page.ts`) with Save N, Look again and Add product by hand. The popup's
+  Products section asks the page (`read-products`). `save-products` saves the video once, then each product
+  (`Service.saveProducts`); `save-product` is kept for TikTok's one-click button.
+- **Database** (migration 10): `products.source_video_id` (same library only, enforced by a trigger that runs as the
+  member) and `products.source`; `save_product` sets them; `save_link_core` answers "saved" for the same save sent twice
+  (same `client_id`) and adds `needs_details`.
+- **Saves:** the web outbox leases a new save to the tab that adds it, so another open tab never sends it too; a late
+  "exists" never replaces "saved" for the same save. Details are asked for when `needs_details` is true. `enrich-video`'s
+  TikTok lookup (`tiktokOembed` in `_shared/enrich-run.ts`) is tested with a mocked fetch.
+- **Titles** (`supabase/functions/_shared/titles.ts`): `tidyTitle`, `tidyHashtags`, `cutText` and `stripTrailingTags`,
+  used by the page reader, `enrich-video` and every place that shortens a title.
+- **Accounts:** `savingLine` (core) gives "Saving to <library> · signed in as <name> (Google)" in the popup, the web
+  sidebar and the Save page; the provider comes from the login's `app_metadata.provider`.
+- Not possible with official data: the YouTube Data API has no product data; Instagram's Graph API only returns product
+  tags for the connected account's own media.
+- Deploy: migration `20261231000010_v084_product_source.sql`; functions `quick-save`, `enrich-video`, `track-accounts`,
+  `telegram-webhook`; the web build; the extension. Android 0.8.4 (code 11) has no code changes (same signing key).
 
 ## Faster saving on the Save page (v0.8.3, web app only)
 - **Full video links go straight to the database.** The Save page reads the link in the browser with the same reader the
