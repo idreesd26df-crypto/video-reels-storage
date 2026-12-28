@@ -625,3 +625,7 @@ html:has(.overlay) { overflow: hidden; scrollbar-gutter: stable; }
 .creator-bio.full { display: block; white-space: pre-line; max-width: 70ch; }
 .stats-5.creator-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 @media (max-width: 700px) { .stats-5.creator-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* 0.11.0: the creators to download from */
+.job-list { max-height: 220px; overflow: auto; border: 0; padding: 0; margin: 0; }
+ul[aria-label="Finished"] { list-style: none; padding: 0; margin: 0; }

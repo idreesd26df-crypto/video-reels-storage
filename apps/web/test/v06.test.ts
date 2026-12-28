@@ -124,7 +124,7 @@ describe('competitor insights', () => {
     const i = accountInsights([p('2026-12-22T08:30:00Z', 100)], { timeZone: 'UTC', now });
     expect(i.bestDay).toBeNull();
     expect(i.bestTime).toBeNull();
-    expect(i.perWeek).toBeNull();
+    expect(i.perWeek).toBeNull(); expect(i.perDay).toBeNull();
     expect(accountInsights([], { timeZone: 'UTC', now }).outlierRate).toBeNull();
   });
   it('turns a moment into a local weekday and hour', () => {

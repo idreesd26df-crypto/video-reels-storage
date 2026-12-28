@@ -1,5 +1,25 @@
 # Video Library changelog
 
+## 0.11.0 (web app and extension), December 2026
+
+- **Download all videos of a creator.** On a TikTok or Instagram profile, "Download all": all videos or the newest 10 to
+  200, in the best or a chosen quality, into Downloads › Video Library › the creator's own folder, four at a time. Shows how
+  many, MB and speed; skips videos downloaded before; Stop ends it. "Creator stats & sort" got "Download selected".
+- **Downloads in the web app.** "Download" on a video, on ticked videos in the Library, on a creator, and "Download
+  creators" for up to 20 creators at once (ticked or pasted links). The extension opens them one after the other in a window
+  and the web app shows how it goes. Needs the extension on the same computer.
+- **Best quality first.** One tap now takes the highest quality the site offers (it was the best one every player opens). The
+  menu lists every quality and format, also Instagram's 360p to 640p, which were left out.
+- **Fresher numbers.** "Refresh" on each TikTok and Instagram creator, and "Refresh TikTok & Instagram" for all tracked
+  ones, read the real profiles again. Opening a tracked profile now updates it once an hour (was 6), and a visit just before
+  tracking no longer holds back the first update. Numbers older than 3 days say so.
+- **Posts a day.** Insights and "Creator stats & sort" show posts a day. Posts a week was too high when a creator's older
+  posts were known (8 posts in 90 days read as 0.9 a week instead of 0.6), and too low with old pinned videos.
+- **Fixed:** a download whose server went quiet waited for ever; it now tries the next address after 20 seconds.
+- New Chrome permission: downloads, to save into folders without asking for each file. No YouTube downloads.
+
+To install: upload the web build, then reload the extension. No database or function changes. Android stays at 0.9.1.
+
 ## 0.10.0 (extension), December 2026
 
 - **Download.** On TikTok and Instagram videos (TikTok's For You and Following too): one tap saves the video without the

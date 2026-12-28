@@ -27,11 +27,15 @@ const codecOf = (v: unknown): VideoFile['codec'] => {
   return /^(h264|avc)/.test(c) ? 'h264' : /^(h265|hevc|hvc1|hev1|bytevc1)/.test(c) ? 'h265' : /^vp0?9/.test(c) ? 'vp9' : /^av0?1/.test(c) ? 'av1' : 'other';
 };
 const RANK = { h264: 0, vp9: 1, h265: 2, av1: 3, other: 4 };
-/** One file per quality, best first; of two with the same quality, the one more players can open. */
+/** Every quality and format, best first: the largest file of each; of two with the same quality, the one more players open first. */
 function best(files: VideoFile[]): VideoFile[] {
-  const out = new Map<number, VideoFile>();
-  for (const f of files) { const had = out.get(f.quality); if (!had || RANK[f.codec] < RANK[had.codec]) out.set(f.quality, f); }
-  return [...out.values()].sort((a, b) => b.quality - a.quality).slice(0, 8);
+  const out = new Map<string, VideoFile>();
+  for (const f of files) {
+    const key = `${f.quality} ${f.codec}`, had = out.get(key);
+    // A whole file wins over the same one with its sound apart
+    if (!had || (!!had.audio === !!f.audio ? (f.bytes ?? 0) > (had.bytes ?? 0) : !f.audio)) out.set(key, f);
+  }
+  return [...out.values()].sort((a, b) => b.quality - a.quality || RANK[a.codec] - RANK[b.codec]).slice(0, 12);
 }
 
 /** TikTok's `video` object: bitrateInfo has one entry per quality, playAddr is the one the player starts with. */
@@ -77,7 +81,7 @@ export function instagramFiles(media: unknown): VideoFile[] {
     const isAudio = (r: (typeof reps)[number]) => /^audio\//.test(r.mime) || /^mp4a/.test(r.codec);
     const sound = reps.find((r) => r.url && isAudio(r));
     for (const r of reps) {
-      if (!r.url || isAudio(r) || !(r.quality >= 100) || [360, 540, 640].includes(r.quality)) continue; // near-copies of the sizes around them
+      if (!r.url || isAudio(r) || !(r.quality >= 100)) continue;
       const bytes = r.bytes ? r.bytes + (sound?.bytes ?? 0) : undefined;
       files.push({ quality: r.quality, urls: [r.url], ...(sound ? { audio: sound.url! } : {}), ...(bytes ? { bytes } : {}), codec: codecOf(r.codec) });
     }
@@ -96,11 +100,10 @@ export function cleanVideoFiles(raw: unknown): VideoFile[] {
   }));
 }
 
-/** The file one tap downloads: the quality picked last (or the nearest below it), else the best one every player opens. */
+/** The file one tap downloads: the highest quality, or the one picked last (else the nearest below it). */
 export function pickVideoFile(files: VideoFile[], wanted?: number | null): VideoFile | undefined {
-  const sorted = [...files].sort((a, b) => b.quality - a.quality);
-  if (wanted) return sorted.find((f) => f.quality <= wanted) ?? sorted.at(-1);
-  return sorted.find((f) => f.codec === 'h264') ?? sorted[0];
+  const sorted = [...files].sort((a, b) => b.quality - a.quality || RANK[a.codec] - RANK[b.codec]);
+  return wanted ? sorted.find((f) => f.quality <= wanted) ?? sorted.at(-1) : sorted[0];
 }
 
 /** The videos written into the page itself (the one a TikTok or Instagram address opened with), for the feed parsers. */

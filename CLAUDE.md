@@ -64,9 +64,12 @@ Names only are listed in `supabase/functions/.env.example`, `workers/*/.dev.vars
 - Page readers (TikTok / Instagram / YouTube DOM) live in `packages/core`, each with an HTML fixture test in `packages/core/test/fixtures`.
   Sites change their markup often: when a reader breaks, add a fixture of the new markup first, then fix.
 - Read only what a page has already loaded. No crawling or scraping, no extra accounts or proxies.
-  Two exceptions the owner asked for (0.10.0), both only on the user's own press: **Download** fetches the one video or cover
-  being watched, from addresses the page listed; **Auto scroll** moves the visible page and pauses in a background tab.
-  Never start either by itself, never run them in the background, and add nothing meant to hide them from the sites.
+  Exceptions the owner asked for, each only on the user's own press: **Download** (0.10.0) fetches the video or cover being
+  watched, from addresses the page listed; **Auto scroll** (0.10.0) moves the visible page and pauses in a background tab;
+  **Download all** (0.11.0) scrolls a creator's visible profile and fetches the files its own lists hold; the web app's
+  **Download** and **Refresh** (0.11.0) open the picked videos or profiles one after the other in one visible window.
+  Never start any of them by itself or on a timer, never run them hidden, and add nothing meant to hide them from the sites or
+  get past their challenge or sign-in pages. No YouTube downloads.
 - Edge functions: keep shared logic in `_shared/*.ts` with vitest tests (`*.test.ts` run by the core workspace).
 - Deploy order for a release: migration, then changed functions, then web, then extension / APK.
 - Before calling something done: `npm test`, `./scripts/test-db.sh` (if SQL changed), `npm run build`, and check it in a real browser.

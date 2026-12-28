@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Radar, Plus, ExternalLink, Trash2, AlertTriangle, RefreshCw, BarChart3, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Radar, Plus, ExternalLink, Trash2, AlertTriangle, RefreshCw, BarChart3, ChevronDown, ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import { downloadable, type JobKind } from '../lib/extension';
+import { JobModal } from '../ui/jobs';
 import { guessNiche, median, percent, statReason, type SortDir } from '@vl/core';
-import { creatorCells, engagementOfRow, loadCreators, loadCreatorVideos, loadTopVideos, postTitle, sortCreatorVideos, sourceLabel, type CreatorRow, type CreatorSort, type TopVideo } from '../lib/creators';
+import { creatorCells, engagementOfRow, loadCreators, loadCreatorVideos, loadTopVideos, oldNumbers, postTitle, sortCreatorVideos, sourceLabel, type CreatorRow, type CreatorSort, type TopVideo } from '../lib/creators';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { accountLabel, bestStats, formatCount, outlier, parseAccountUrl, shownAsShort, timeAgo, type VideoRow } from '../lib/model';
@@ -23,6 +25,7 @@ export function AccountsPage() {
   const [show, setShow] = useState<'all' | 'tracked'>('all');
   const [checking, setChecking] = useState<string[]>([]);
   const [insight, setInsight] = useState<string | null>(null);
+  const [job, setJob] = useState<{ kind: JobKind; picked?: string[] } | null>(null);
   const list = useLive(() => loadCreators(lib.id), ['accounts', 'account_snapshots'], lib.id);
   const top = useLive(() => loadTopVideos(lib.id, 5).catch(() => new Map<string, { top: TopVideo[]; low: TopVideo[] }>()), ['accounts', 'video_stats'], lib.id);
 
@@ -81,7 +84,12 @@ export function AccountsPage() {
     <div className="page">
       <header className="page-head">
         <div><h1>Competitors</h1><p className="muted">Creators you saved from and the ones you track: followers, videos, their top and lowest videos.</p></div>
+        <div className="row wrap">
+          {edit && all.some((a) => a.tracked && downloadable(a)) && <button className="btn btn-secondary" onClick={() => setJob({ kind: 'refresh', picked: all.filter((a) => a.tracked && downloadable(a)).map((a) => a.url) })} title="Read the tracked TikTok and Instagram profiles again now"><RefreshCw /> Refresh TikTok &amp; Instagram</button>}
+          <button className="btn btn-secondary" onClick={() => setJob({ kind: 'creator' })} title="All videos of one or more TikTok and Instagram creators"><Download /> Download creators</button>
+        </div>
       </header>
+      {job && <JobModal kind={job.kind} picked={job.picked} items={all.map((a) => ({ platform: a.platform, url: a.url, label: accountLabel(a) }))} onClose={() => { setJob(null); void list.reload(); void top.reload(); }} onFinished={() => { void list.reload(); void top.reload(); }} />}
 
       {edit && (
         <form className="card stack-sm" onSubmit={add}>
@@ -92,7 +100,7 @@ export function AccountsPage() {
           </div>
           <p className="hint">
             {url.trim() && !parsed ? 'That link isn’t a TikTok profile, an Instagram profile, or a YouTube channel link (@name, /channel/ or /user/).' :
-              'YouTube channels and Instagram Business or Creator accounts are checked once a day through their official free APIs. TikTok has no free API for other creators: open their profile with the extension and press Send stats to Competitors.'}
+              'YouTube channels and Instagram Business or Creator accounts are checked once a day through their official free APIs. TikTok has no free API: a tracked profile is read each time you open it with the extension (at most once an hour), or when you press Refresh.'}
           </p>
         </form>
       )}
@@ -114,7 +122,7 @@ export function AccountsPage() {
         <ul className="creator-grid" aria-label="Creators">
           {rows.map((a) => (
             <CreatorCard key={a.id} a={a} edit={edit} checking={checking.includes(a.id)} top={top.data?.get(a.id)} insightOpen={insight === a.id} libraryId={lib.id}
-              onCheck={() => check(a.id)} onPatch={(v) => patch(a.id, v)} onRemove={() => remove(a)} onInsight={() => setInsight(insight === a.id ? null : a.id)} />
+              onCheck={() => check(a.id)} onPatch={(v) => patch(a.id, v)} onRemove={() => remove(a)} onJob={(kind) => setJob({ kind, picked: [a.url] })} onInsight={() => setInsight(insight === a.id ? null : a.id)} />
           ))}
         </ul>
       )}
@@ -148,9 +156,9 @@ function Avatar({ a }: { a: AccountRow }) {
   return <img className="creator-avatar" src={a.avatar_url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBad(true)} />;
 }
 
-function CreatorCard({ a, edit, checking, top, insightOpen, libraryId, onCheck, onPatch, onRemove, onInsight }: {
+function CreatorCard({ a, edit, checking, top, insightOpen, libraryId, onCheck, onPatch, onRemove, onJob, onInsight }: {
   a: AccountRow; edit: boolean; checking: boolean; top?: { top: TopVideo[]; low: TopVideo[] }; insightOpen: boolean; libraryId: string;
-  onCheck: () => void; onPatch: (v: Partial<Pick<AccountRow, 'tracked' | 'post_limit'>>) => void; onRemove: () => void; onInsight: () => void;
+  onCheck: () => void; onPatch: (v: Partial<Pick<AccountRow, 'tracked' | 'post_limit'>>) => void; onRemove: () => void; onJob: (kind: JobKind) => void; onInsight: () => void;
 }) {
   const [which, setWhich] = useState<'top' | 'low'>('top');
   const cells = creatorCells(a);
@@ -170,6 +178,7 @@ function CreatorCard({ a, edit, checking, top, insightOpen, libraryId, onCheck, 
           <span className="faint small">
             {a.tracked ? 'Tracked' : 'Not tracked'}{checkedAt ? ` · checked ${timeAgo(checkedAt)}` : a.tracked && a.platform !== 'tiktok' ? ' · waiting for the first check' : ''}{src ? ` · from ${src}` : ''}
           </span>
+          {oldNumbers(a) && <span className="small warning-text">These numbers may have changed since. Press Refresh.</span>}
         </div>
         <a className="btn btn-ghost btn-icon btn-sm" href={a.url} target="_blank" rel="noreferrer noopener" aria-label={`Open ${accountLabel(a)}’s profile`} title="Open profile"><ExternalLink /></a>
         {edit && <button className="btn btn-ghost btn-icon btn-sm" onClick={onRemove} aria-label={`Remove ${accountLabel(a)}`} title="Remove"><Trash2 /></button>}
@@ -216,7 +225,9 @@ function CreatorCard({ a, edit, checking, top, insightOpen, libraryId, onCheck, 
           {[10, 20, 30, 50].map((n) => <option key={n} value={n}>Last {n}</option>)}
         </select>
         <span className="grow" />
-        {edit && hasStats && a.tracked && a.platform !== 'tiktok' && <button className="btn btn-ghost btn-sm" onClick={onCheck} disabled={checking} aria-label={`Check ${accountLabel(a)} now`} title="Read the latest numbers now">{checking ? <span className="spinner" /> : <RefreshCw />} Check now</button>}
+        {edit && hasStats && a.tracked && a.platform === 'youtube' && <button className="btn btn-ghost btn-sm" onClick={onCheck} disabled={checking} aria-label={`Check ${accountLabel(a)} now`} title="Read the latest numbers now">{checking ? <span className="spinner" /> : <RefreshCw />} Check now</button>}
+        {edit && a.tracked && downloadable(a) && <button className="btn btn-ghost btn-sm" onClick={() => onJob('refresh')} aria-label={`Refresh ${accountLabel(a)} now`} title="Open the profile and read its numbers now"><RefreshCw /> Refresh</button>}
+        {downloadable(a) && <button className="btn btn-ghost btn-sm" onClick={() => onJob('creator')} aria-label={`Download ${accountLabel(a)}’s videos`} title="Download all their videos, or the newest ones"><Download /> Download</button>}
         {videos > 0 && <button className="btn btn-ghost btn-sm" onClick={onInsight} aria-expanded={insightOpen} title="How this creator posts and what works"><BarChart3 /> Insights <ChevronDown className={insightOpen ? 'rot-180' : ''} /></button>}
         {videos > 0 && <a className="btn btn-secondary btn-sm" href={`#/accounts/${a.id}`}>{videos === 1 ? '1 video' : `All ${videos} videos`} <ChevronRight /></a>}
       </div>
@@ -340,7 +351,7 @@ function Insights({ accountId, libraryId }: { accountId: string; libraryId: stri
   return (
     <div className="insights">
       <dl className="stats stats-4">
-        <div><dt>Posts a week</dt><dd className="tabular">{i.perWeek ?? '—'}</dd><span className="faint small">{i.posts} in 90 days</span></div>
+        <div title="From the posts this library knows. TikTok and Instagram: the ones loaded when the profile was last read."><dt>Posts a day</dt><dd className="tabular">{i.perDay === 0 ? '<0.1' : i.perDay ?? '—'}</dd><span className="faint small">{i.perWeek != null ? `${i.perWeek} a week · ` : ''}{i.posts} in 90 days</span></div>
         <div><dt>Usual views</dt><dd className="tabular">{formatCount(i.medianViews)}</dd><span className="faint small">middle value</span></div>
         <div><dt>Outlier rate</dt><dd className="tabular">{pct(i.outlierRate)}</dd><span className="faint small">posts with an alert</span></div>
         <div><dt>Best slot</dt><dd className="small">{i.bestDay ? i.bestDay.day : '—'}{i.bestTime ? ` · ${hourRange(i.bestTime.from, i.bestTime.to)}` : ''}</dd><span className="faint small">your time ({tz})</span></div>

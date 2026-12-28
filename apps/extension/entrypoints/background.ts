@@ -14,6 +14,7 @@ import { readTabOf } from '../lib/detect';
 import { chromeTabs, injectIntoOpenTabs } from '../lib/inject';
 import { badgeFor } from '../lib/badge';
 import { ensureAlarms } from '../lib/alarms';
+import { createJobs, ownBlob, savePath, type Job } from '../lib/jobs';
 import { videoPageLink } from '../lib/placement';
 
 export default defineBackground(() => {
@@ -39,6 +40,11 @@ export default defineBackground(() => {
       void chrome.scripting.executeScript({ target: { tabId: sender.tab.id }, files: ['joiner.js'] }).then(() => reply({ ok: true, data: null }), failed);
       return true;
     }
+    // Page scripts working on something the web app asked for (0.11.0)
+    if (msg.type === 'job-here') { void jobs.here(sender.tab?.id).then((data) => reply({ ok: true, data }), failed); return true; }
+    if (msg.type === 'job-progress') { void jobs.progress(sender.tab?.id, msg.at, msg.text).then((data) => reply({ ok: true, data }), failed); return true; }
+    if (msg.type === 'job-done') { void jobs.done(sender.tab?.id, msg.at, msg.ok, msg.text).then(() => reply({ ok: true, data: null }), failed); return true; }
+    if (msg.type === 'save-file') { void saveFile(msg.url, msg.name, sender.tab?.url ?? sender.url).then((data) => reply({ ok: true, data }), failed); return true; }
     if (msg.type === 'open-web') { void openWeb(msg.path).then(() => reply({ ok: true, data: null }), failed); return true; }
     service.handle(msg)
       .then((data) => {
@@ -51,6 +57,43 @@ export default defineBackground(() => {
       .catch(failed);
     return true; // answer asynchronously
   });
+
+  // ---- 0.11.0: downloads and refreshes the web app asks for ----
+  const JOB = 'vl-job';
+  const jobs = createJobs({
+    load: async () => ((await chrome.storage.session.get(JOB))[JOB] as Job | undefined) ?? null,
+    store: (j) => chrome.storage.session.set({ [JOB]: j }),
+    open: async (url) => {
+      const w = await chrome.windows.create({ url, focused: true, width: 1200, height: 860 });
+      const id = w?.tabs?.[0]?.id; if (id == null) throw new Error('Could not open a window');
+      return id;
+    },
+    go: async (tabId, url) => { await chrome.tabs.update(tabId, { url }); },
+    close: (tabId) => chrome.tabs.remove(tabId),
+  });
+  chrome.tabs.onRemoved.addListener((id) => { void jobs.closed(id); });
+  const webOrigin = (() => { try { return new URL(SOURCE.webAppUrl ?? '').origin; } catch { return null; } })();
+  chrome.runtime.onMessageExternal.addListener((msg: { type?: unknown; job?: unknown } | null, sender, reply) => {
+    // Only our own web app, and only these four
+    if (!webOrigin || sender.origin !== webOrigin || !msg || typeof msg !== 'object') { reply({ ok: false, error: 'Not allowed' }); return false; }
+    const work = msg.type === 'vl-ping' ? Promise.resolve(chrome.runtime.getManifest().version) : msg.type === 'vl-job-start' ? jobs.start(msg.job)
+      : msg.type === 'vl-job-status' ? jobs.status() : msg.type === 'vl-job-stop' ? jobs.stop() : Promise.reject(new Error('Unknown message'));
+    void (work as Promise<unknown>).then((data) => reply({ ok: true, data: data ?? null }), (e) => reply({ ok: false, error: friendlyError(e) }));
+    return true;
+  });
+  /** Saves a file a page script made to Downloads; answers once Chrome has written it. */
+  async function saveFile(url: unknown, name: unknown, page: unknown): Promise<number> {
+    const filename = savePath(name);
+    if (!filename || !ownBlob(url, page)) throw new Error('Not allowed from this page');
+    const id = await chrome.downloads.download({ url, filename, conflictAction: 'uniquify', saveAs: false });
+    for (let i = 0; i < 600; i++) {
+      const [d] = await chrome.downloads.search({ id });
+      if (!d || d.state === 'complete') return id;
+      if (d.state === 'interrupted') throw new Error(d.error === 'USER_CANCELED' ? 'Canceled' : 'Chrome could not save the file');
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return id;
+  }
 
   /**
    * The toolbar icon's count: unread outlier alerts in red, else videos waiting in the Inbox in purple (Settings picks
@@ -220,5 +263,6 @@ export default defineBackground(() => {
     // Also details requests the worker didn't finish (Chrome may stop it right after a save)
     if (a.name === 'vl-flush') void service.flush().catch(() => undefined).then(() => service.retryEnrich()).catch(() => undefined);
     if (a.name === 'vl-alerts') void checkAlerts(true);
+    if (a.name === 'vl-jobs') void jobs.watch();
   });
 });

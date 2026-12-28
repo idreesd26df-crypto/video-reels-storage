@@ -31,8 +31,10 @@ async function open(url, html, viewport, settings) {
   const ctx = await browser.newContext({ viewport, serviceWorkers: 'block', acceptDownloads: true });
   await ctx.addInitScript(([joiner, saved]) => {
     window.chrome = {
-      runtime: { id: 'madeupextensionid', getManifest: () => ({ version: '0.10.0' }), getURL: (p) => p, onMessage: { addListener() {}, removeListener() {} },
-        sendMessage: async (m) => { if (m.type === 'load-joiner') (0, eval)(joiner); return { ok: true, data: m.type === 'get-prefs' ? { badge: 'both', quickPanel: true, trackButton: true } : null }; } },
+      runtime: { id: 'madeupextensionid', getManifest: () => ({ version: '0.11.0' }), getURL: (p) => p, onMessage: { addListener() {}, removeListener() {} },
+        sendMessage: async (m) => { if (m.type === 'load-joiner') (0, eval)(joiner);
+          // As the background does for files with a folder: takes the page's own blob (Chrome drops a page's downloads after ten)
+          if (m.type === 'save-file' && m.name.includes('/')) { const b = await (await fetch(m.url)).blob(); (window.__saved ??= []).push([m.name, b.size]); return { ok: true, data: 1 }; } return { ok: true, data: m.type === 'get-prefs' ? { badge: 'both', quickPanel: true, trackButton: true } : null }; } },
       storage: { onChanged: { addListener() {}, removeListener() {} }, local: { get: async () => ({ 'vl-tools': saved }), set: async () => undefined } },
     };
     window.browser = window.chrome;
@@ -66,7 +68,9 @@ await Promise.all([
   (async () => {
     const t = await open('https://www.tiktok.com/foryou', feedHtml([{ quality: 1080, urls: [`${TT}v1080.mp4`], codec: 'h265', bytes: 4e6 }, { quality: 720, urls: [`${TT}gone.mp4`, `${TT}whole.mp4`], codec: 'h264', bytes: 2e6 }]), { width: 1225, height: 636 });
     let d = await take(t.page, () => press(t.page, '[data-tool=download] .run'));
-    check(d.name.endsWith(`${id(0)}-720p.mp4`) && probe(d.path).streams.length === 2, `for you: one tap saves the 720p file, by its second address (${d.name})`);
+    check(d.name.endsWith(`${id(0)}-1080p.mp4`), `for you: one tap saves the best quality (${d.name})`);
+    await press(t.page, '[data-tool=download] .more'); d = await take(t.page, () => t.page.locator('.toolmenu button', { hasText: '720p' }).click());
+    check(d.name.endsWith(`${id(0)}-720p.mp4`) && probe(d.path).streams.length === 2, `for you: 720p, by its second address (${d.name})`);
     await press(t.page, '[data-tool=download] .more'); await t.page.screenshot({ path: join(out, 'download-menu.png') });
     d = await take(t.page, () => t.page.locator('.toolmenu button', { hasText: 'Cover' }).click());
     const c = probe(d.path).streams[0]; check(d.name.endsWith('cover.jpg') && c.codec_name === 'mjpeg' && c.width === 600, `for you: the cover is a full-size JPEG (${c.width}x${c.height})`);
@@ -106,6 +110,23 @@ await Promise.all([
     check(await t.page.locator('[data-tool=scroll]').isHidden(), 'instagram: no Auto scroll on a single Reel');
     check(save, 'instagram: the new buttons sit above Save, not over it'); check(t.errors.length === 0, `instagram: no page errors ${t.errors[0] ?? ''}`); await t.ctx.close();
   })(),
+  // 0.11.0: all videos of a creator, from the profile, in two loads
+  ...[['tiktok', 'https://www.tiktok.com/@made.up.kitchen'], ['instagram', 'https://www.instagram.com/made.up.kitchen/reels/']].map(async ([site, url]) => {
+    const cdn = site === 'tiktok' ? TT : 'https://scontent-abc1-1.cdninstagram.com/', vid = (i) => (site === 'tiktok' ? `74000000000000000${10 + i}` : `MadeUp123${10 + i}`);
+    const items = Array.from({ length: 12 }, (_, i) => ({ platform: site, platform_id: vid(i), handle: 'made.up.kitchen', published_at: `2026-01-${28 - i}T00:00:00.000Z`, files: [{ quality: 1080, urls: [`${cdn}whole.mp4`], codec: 'h265', bytes: 2e6 }, { quality: 720, urls: [`${cdn}gone.mp4`], codec: 'h264' }] }));
+    const html = `<!doctype html><title>TEST</title><style>body{margin:0;background:#111}a{display:inline-block;width:30%;height:300px;background:#333;margin:1%}</style><main><nav><a href="/made.up.kitchen/" style="height:30px">Posts</a></nav><div id="g"></div></main><script>
+      const items=${JSON.stringify(items)}, site='${site}', ready=()=>site==='tiktok'||location.pathname==='/made.up.kitchen/'; let n=0, busy=false;
+      const load=()=>{ if(busy||!ready()||n>=items.length)return; busy=true; setTimeout(()=>{ const part=items.slice(n,n+6); n+=6; g.insertAdjacentHTML('beforeend',part.map(i=>site==='tiktok'?'<div data-e2e="user-post-item"><a href="/@made.up.kitchen/video/'+i.platform_id+'">1</a></div>':'<a href="/reel/'+i.platform_id+'/">1</a>').join('')); postMessage({source:'vl-feed-v1',platform:site,items:part},location.origin); busy=false; },300); };
+      document.querySelector('nav a').onclick=(e)=>{e.preventDefault();history.pushState(0,'','/made.up.kitchen/');load();};
+      addEventListener('message',(e)=>e.data?.source==='vl-feed-ready-v1'&&load()); addEventListener('scroll',()=>innerHeight+scrollY>=document.documentElement.scrollHeight-5&&load());</script>`;
+    const t = await open(url, html, { width: 1225, height: 636 });     const label = () => t.page.evaluate(() => document.querySelector('[data-vl-version]').shadowRoot.querySelector('[data-tool=download] .label').textContent);
+    await press(t.page, '[data-tool=download] .run'); await t.page.screenshot({ path: join(out, `creator-${site}.png`) });
+    await t.page.locator('.toolmenu .go').click();
+    for (let i = 0; i < 100 && !/^Downloaded/.test(await label()); i++) await t.page.waitForTimeout(300);
+    const saved = await t.page.evaluate(() => window.__saved ?? []), names = saved.map((s) => s[0]);
+    check(new Set(names).size === 12 && saved.every(([n, size]) => n.startsWith(`Video Library/${site} @made.up.kitchen/`) && n.endsWith('1080p.mp4') && size === FILES['whole.mp4'].length), `${site}: all 12 videos of the creator saved once, in the best quality (${names.length}; "${await label()}")`);
+    check(t.errors.length === 0, `${site} creator: no page errors ${t.errors[0] ?? ''}`); await t.ctx.close();
+  }),
 ]);
 await browser.close();
 console.log(`${results.filter(Boolean).length}/${results.length} passed`);

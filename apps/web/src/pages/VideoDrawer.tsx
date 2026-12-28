@@ -1,6 +1,8 @@
 import { VoiceNotes } from './Voice';
 import { useEffect, useRef, useState } from 'react';
-import { ExternalLink, Sparkles, Trash2, Send, CalendarPlus, X, Plus, Flame, RefreshCw, Wand2, ClipboardList, Copy, Lightbulb } from 'lucide-react';
+import { ExternalLink, Sparkles, Trash2, Send, CalendarPlus, X, Plus, Flame, RefreshCw, Wand2, ClipboardList, Copy, Lightbulb, Download } from 'lucide-react';
+import { downloadable } from '../lib/extension';
+import { JobModal } from '../ui/jobs';
 import { aiErrorMessage, type Breakdown } from '@vl/core';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
@@ -47,6 +49,7 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
   const [refreshing, setRefreshing] = useState(false);
   const [assist, setAssist] = useState<'script' | 'brief' | null>(null);
   const [ideaOpen, setIdeaOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const people = useLive(() => (ideaOpen ? loadPeople(lib.id) : Promise.resolve([])), [], lib.id, [ideaOpen]);
 
   const fail = (e: { message: string } | null | undefined) => { if (e) { toast(e.message, 'error'); return true; } return false; };
@@ -180,6 +183,8 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
           <p className="faint small">{v.profiles?.display_name ? `Saved by ${v.profiles.display_name} · ` : ''}{timeAgo(v.created_at)}</p>
           <div className="row wrap">
             <a className="btn btn-secondary btn-sm" href={v.url} target="_blank" rel="noreferrer noopener"><ExternalLink /> Open original</a>
+            {downloadable(v) && <button className="btn btn-secondary btn-sm" onClick={() => setSaving(true)} title="Without the watermark, in the best quality or a smaller one"><Download /> Download</button>}
+            {saving && <JobModal kind="video" items={[{ platform: v.platform, url: v.url, label: v.title ?? 'Video' }]} onClose={() => setSaving(false)} />}
             {edit && <button className="btn btn-primary btn-sm" onClick={() => setIdeaOpen(true)} title="Plan your own version: angle, product, who makes it and when"><Lightbulb /> Save idea</button>}
             {edit && (v.platform === 'youtube' || v.platform === 'tiktok') && (
               <button className="btn btn-secondary btn-sm" onClick={refresh} disabled={refreshing} title="Get the title, thumbnail, creator and latest views again">

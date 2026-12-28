@@ -3,7 +3,7 @@ import { median } from '@vl/core';
 export interface PostPoint { published_at: string | null; views: number | null; format: 'long' | 'short'; alert?: boolean; tags?: string[] }
 
 export interface AccountInsights {
-  posts: number; perWeek: number | null; medianViews: number | null; outlierRate: number | null;
+  posts: number; perDay: number | null; perWeek: number | null; medianViews: number | null; outlierRate: number | null;
   bestDay: { day: string; median: number; posts: number } | null;
   bestTime: { from: number; to: number; median: number; posts: number } | null;
   formats: { format: 'long' | 'short'; posts: number; median: number | null }[];
@@ -45,12 +45,16 @@ export function accountInsights(posts: PostPoint[], o: { timeZone: string; now?:
   const recent = posts.filter((p) => !p.published_at || Date.parse(p.published_at) >= from);
   const dated = recent.filter((p) => p.published_at);
   const withViews = recent.filter((p) => p.views != null);
-  let perWeek: number | null = null;
+  let rate: number | null = null;
   if (dated.length >= 2) {
-    const times = dated.map((p) => Date.parse(p.published_at!)).sort((a, b) => a - b);
-    const spanDays = Math.max(7, (now - times[0]!) / 86400_000);
-    perWeek = Math.round((dated.length / spanDays) * 7 * 10) / 10;
+    let times = dated.map((p) => Date.parse(p.published_at!)).sort((a, b) => a - b);
+    // Posts from before these 90 days are known too (more than the 3 a profile can pin): then all 90 days are counted
+    const whole = posts.filter((p) => p.published_at && Date.parse(p.published_at) < from).length > 3;
+    // Else only the newest posts are known: count from the oldest of them, leaving out up to 3 that may be older pinned ones
+    if (!whole && times.length >= 12) times = times.slice(3);
+    rate = times.length / (whole ? days : Math.max(times.length >= 12 ? 1 : 7, (now - times[0]!) / 86400_000));
   }
+  const perDay = rate == null ? null : Math.round(rate * 10) / 10, perWeek = rate == null ? null : Math.round(rate * 70) / 10;
   const byDay = new Map<string, number[]>(), byTime = new Map<number, number[]>();
   for (const p of dated) {
     if (p.views == null) continue;
@@ -68,7 +72,7 @@ export function accountInsights(posts: PostPoint[], o: { timeZone: string; now?:
   const tags = new Map<string, number>();
   recent.forEach((p) => new Set(p.tags ?? []).forEach((n) => tags.set(n, (tags.get(n) ?? 0) + 1)));
   return {
-    posts: recent.length, perWeek, medianViews: median(withViews.map((p) => p.views!)),
+    posts: recent.length, perDay, perWeek, medianViews: median(withViews.map((p) => p.views!)),
     outlierRate: withViews.length ? recent.filter((p) => p.alert).length / withViews.length : null,
     bestDay: d ? { day: d.key, median: d.median, posts: d.posts } : null,
     bestTime: t ? { from: t.key, to: t.key + 3, median: t.median, posts: t.posts } : null,

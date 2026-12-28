@@ -8,6 +8,8 @@ import { canEdit, useSession } from '../lib/session';
 import { goBack, go } from '../lib/router';
 import { Empty, Modal, Notice, PlatformBadge, Thumb, useDialog, useToast } from '../ui/kit';
 import { refreshDetails, refreshMessage } from '../lib/assist';
+import { downloadable } from '../lib/extension';
+import { JobModal } from '../ui/jobs';
 import { downloadCsv, libraryCsv } from '../lib/csv';
 import { localDate } from '../lib/dates';
 import { ShareFolder } from './Share';
@@ -77,6 +79,7 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
 
   // Selection for bulk actions, and the j/k keyboard cursor
   const [selected, setSelected] = useState<string[]>([]);
+  const [saving, setSaving] = useState<VideoRow[] | null>(null);
   const [cursor, setCursor] = useState(-1);
   const [picking, setPicking] = useState<VideoRow[] | null>(null);
   const [tagging, setTagging] = useState<VideoRow[] | null>(null);
@@ -251,10 +254,12 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
           <button className="btn btn-secondary btn-sm" onClick={() => void toPipeline(picked)}><KanbanSquare /> Pipeline</button>
           <button className="btn btn-secondary btn-sm" onClick={() => void refreshMany(picked)} disabled={!!refreshing}>{refreshing ? <><span className="spinner" /> {refreshing.done}/{refreshing.total}</> : <><RefreshCw /> Refresh</>}</button>
           <button className="btn btn-secondary btn-sm" onClick={() => void archive(picked)}><Archive /> Archive</button>
+          {picked.some(downloadable) && <button className="btn btn-secondary btn-sm" onClick={() => setSaving(picked.filter(downloadable))}><Download /> Download</button>}
           <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setSelected([])} aria-label="Clear selection"><X /></button>
         </div>
       )}
 
+      {saving && <JobModal kind="video" items={saving.map((v) => ({ platform: v.platform, url: v.url, label: v.title ?? 'Video' }))} onClose={() => setSaving(null)} />}
       {videos.error && <Notice>{videos.error}</Notice>}
       {!rows ? (
         <ul className="grid" aria-busy="true">{Array.from({ length: 8 }, (_, i) => <li key={i} className="vcard"><div className="skeleton" style={{ aspectRatio: '3/4' }} /><div className="vcard-body stack-sm"><div className="skeleton" style={{ height: 14 }} /><div className="skeleton" style={{ height: 12, width: '60%' }} /></div></li>)}</ul>

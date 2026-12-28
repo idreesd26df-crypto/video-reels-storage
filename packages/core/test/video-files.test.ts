@@ -20,9 +20,9 @@ const MEDIA = {
 };
 
 describe('TikTok', () => {
-  it('lists each quality once, best first, never the watermarked copy', () => {
+  it('lists every quality and format, best first, never the watermarked copy', () => {
     const f = tiktokFiles(VIDEO);
-    expect(f.map((x) => [x.quality, x.codec, x.bytes])).toEqual([[1080, 'h265', 13_000_000], [720, 'h264', 12_000_000], [540, 'h265', 5_000_000]]);
+    expect(f.map((x) => [x.quality, x.codec, x.bytes])).toEqual([[1080, 'h265', 13_000_000], [720, 'h264', 12_000_000], [720, 'h265', 6_000_000], [540, 'h265', 5_000_000]]);
     expect(f[0]!.urls).toHaveLength(2);
     expect(JSON.stringify(f)).not.toContain('WATERMARKED');
   });
@@ -31,24 +31,24 @@ describe('TikTok', () => {
     expect(tiktokFiles({ downloadAddr: tt('WATERMARKED') })).toEqual([]);
     expect(tiktokFiles(undefined)).toEqual([]);
   });
-  it('comes with the list item', () => expect(parseTikTokItemList({ itemList: [ITEM] })[0]!.files).toHaveLength(3));
+  it('comes with the list item', () => expect(parseTikTokItemList({ itemList: [ITEM] })[0]!.files).toHaveLength(4));
 });
 
 describe('Instagram', () => {
   it('joins the whole file and the separate qualities, each with the sound file it needs', () => {
     const f = instagramFiles(MEDIA);
-    expect(f.map((x) => [x.quality, x.codec, !!x.audio])).toEqual([[1080, 'vp9', true], [720, 'h264', false], [270, 'vp9', true]]);
+    expect(f.map((x) => [x.quality, x.codec, !!x.audio])).toEqual([[1080, 'vp9', true], [720, 'h264', false], [720, 'vp9', true], [270, 'vp9', true]]);
     expect(f[0]).toMatchObject({ urls: [ig('v1080')], audio: ig('sound'), bytes: 12_600_000 });
   });
-  it('calls a whole file without a size 720p, and leaves out near-copies', () => {
+  it('calls a whole file without a size 720p, and lists the small ones too', () => {
     const sizeless = { ...MEDIA, original_width: 1080, original_height: 1920, video_versions: [{ type: 101, width: null, height: null, url: ig('whole') }], video_dash_manifest: MEDIA.video_dash_manifest.replace('"270p"', '"540p"') };
-    expect(instagramFiles(sizeless).map((x) => [x.quality, x.codec])).toEqual([[1080, 'vp9'], [720, 'h264']]);
-    expect(instagramFiles({ ...sizeless, original_width: 576, original_height: 1024 }).map((x) => x.quality)).toEqual([1080, 720, 576]);
+    expect(instagramFiles(sizeless).map((x) => [x.quality, x.codec])).toEqual([[1080, 'vp9'], [720, 'h264'], [720, 'vp9'], [540, 'vp9']]);
+    expect(instagramFiles({ ...sizeless, original_width: 576, original_height: 1024 }).map((x) => x.quality)).toEqual([1080, 720, 576, 540]);
   });
   it('is found deep inside the page data, also without counts', () => {
     let deep: unknown = { items: [{ ...MEDIA, like_count: undefined }] };
     for (let i = 0; i < 20; i++) deep = { x: deep };
-    expect(parseInstagramFeed(deep)[0]!.files).toHaveLength(3);
+    expect(parseInstagramFeed(deep)[0]!.files).toHaveLength(4);
   });
 });
 
@@ -58,9 +58,10 @@ it('takes files only from the sites’ own servers', () => {
   expect(cleanVideoFiles('x')).toEqual([]);
 });
 
-it('one tap: the best file every player opens, or the quality picked last', () => {
+it('one tap: the highest quality, or the quality picked last', () => {
   const f = tiktokFiles(VIDEO);
-  expect(pickVideoFile(f)?.quality).toBe(720);
+  expect(pickVideoFile(f)?.quality).toBe(1080);
+  expect(pickVideoFile(f, 720)?.codec).toBe('h264');
   expect(pickVideoFile(f, 1080)?.quality).toBe(1080);
   expect(pickVideoFile(f, 600)?.quality).toBe(540);
   expect(pickVideoFile(f, 100)?.quality).toBe(540);
@@ -69,9 +70,9 @@ it('one tap: the best file every player opens, or the quality picked last', () =
 
 it('reads the video written into the page', () => {
   const t = new JSDOM(`<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">${JSON.stringify({ __DEFAULT_SCOPE__: { 'webapp.video-detail': { itemInfo: { itemStruct: ITEM } } } })}</script>`).window.document;
-  expect(embeddedVideoData(t, 'tiktok').flatMap(parseTikTokItemList)[0]!.files).toHaveLength(3);
+  expect(embeddedVideoData(t, 'tiktok').flatMap(parseTikTokItemList)[0]!.files).toHaveLength(4);
   const fy = new JSDOM(`<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">${JSON.stringify({ __DEFAULT_SCOPE__: { 'webapp.foryou.video': { list: { items: [ITEM, { id: '123', video: VIDEO }] } } } })}</script>`).window.document;
   expect(embeddedVideoData(fy, 'tiktok').flatMap(parseTikTokItemList).map((x) => x.platform_id)).toEqual([ITEM.id]);
   const i = new JSDOM(`<script type="application/json">${JSON.stringify({ a: [MEDIA] })}</script><script type="application/json">{broken "video_versions"</script>`).window.document;
-  expect(embeddedVideoData(i, 'instagram').flatMap((d) => parseInstagramFeed(d))[0]!.files).toHaveLength(3);
+  expect(embeddedVideoData(i, 'instagram').flatMap((d) => parseInstagramFeed(d))[0]!.files).toHaveLength(4);
 });
