@@ -71,7 +71,7 @@ What's in v0.2:
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.8.2.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.8.3.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
@@ -201,6 +201,31 @@ Every build talks to one library only, so nobody pastes a Project URL or key, an
   is ignored and removed from the address).
 - Your own copy: put your Project URL and config worker address in `apps/web/.env.production`, `apps/extension/.env.production`
   (also `WXT_WEB_APP_URL`) and the `SUPABASE_URL` / `CONFIG_URL` defaults in `apps/android/build.sh`, then build.
+
+## Faster saving on the Save page (v0.8.3, web app only)
+- **Full video links go straight to the database.** The Save page reads the link in the browser with the same reader the
+  server uses (`supabase/functions/_shared/links.ts`) and calls the logged-in `save_link(p)` (migration 5) through the
+  database API: one round trip to a server that is always running. It used to POST every save to the `quick-save` Edge
+  Function, which can take 1 to 3 seconds to start when it hasn't run for a while, before the answer came back.
+  YouTube watch, Shorts, youtu.be and live links, TikTok `/video/` links and Instagram `/reel/` and `/p/` links go this
+  way. Share links (`vm.tiktok.com`, `vt.tiktok.com`, `tiktok.com/t/`, `instagram.com/share/`) must be opened by the server
+  first and still go through `quick-save`, as do imports, the Android app, Shortcuts and Telegram.
+- Both ways send the same payload, built by `buildSavePayload` in `supabase/functions/_shared/save-payload.ts`
+  (platform, platform_id, format, url, library_id, folder_id, client_id, notes, saved_via, inbox, tags), and show the
+  same words (`saveMessage`). With no library chosen, the server saves to the current library (`profiles.default_library_id`).
+- After a new save the browser asks `enrich-video` for the title, thumbnail and views (and friends' push alerts) without
+  anyone waiting; a failed ask is tried once more 20 s later. If a database has no `save_link` yet, the save goes through
+  `quick-save` instead.
+- The row shows **Saving…** with the platform and the video's ID the moment Save is pressed, then the library's answer;
+  the button says Saving… and then Saved (or "Will send by itself" with no connection; the outbox keeps saves offline as
+  before). Development builds log the time from the press to the answer (`console.debug`, `[save] rpc saved in … ms`).
+- Saves use the stored login when it is good for another 30 s instead of waiting for supabase-js's lock; the app opens
+  with a stored login that is good for another minute and with the last library list read on this browser (kept per
+  account in `vl-libraries-cache`, cleared on sign-out) while both are checked again in the background.
+- `quick-save` now tells browsers to remember its CORS preflight for 2 hours (`Access-Control-Max-Age: 7200`), so share
+  links don't pay an extra round trip each time.
+- Deploy: upload the web build. `quick-save.js` (0.8.3) includes the 0.8.2 change (whoami) plus the preflight header; if
+  0.8.2's `20261231000009_v082_resave.sql` and `quick-save` aren't deployed yet, do those first. No new migration.
 
 ## Accounts and fixes from real use (v0.8.2)
 - **Extension accounts:** the popup's round account button (and the Settings tab and options page) shows the display name
