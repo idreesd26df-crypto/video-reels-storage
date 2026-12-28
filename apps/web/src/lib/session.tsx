@@ -5,6 +5,8 @@ import { sb } from './client';
 import type { Library } from './model';
 
 interface Ctx {
+  /** How this account signs in: "google" or "email" (0.8.4), shown next to the library saves go to. */
+  provider?: string;
   userId: string;
   email: string;
   displayName: string;
@@ -36,7 +38,7 @@ export const useSession = () => {
   return c;
 };
 
-export function SessionProvider({ userId, email, children }: { userId: string; email: string; children: ReactNode }) {
+export function SessionProvider({ userId, email, provider, children }: { userId: string; email: string; provider?: string; children: ReactNode }) {
   const [libraries, setLibraries] = useState<Library[] | null>(() => cachedLibraries(userId));
   const [libraryId, setLibraryIdState] = useState(() => localStorage.getItem('vl-web-library') ?? '');
   const [displayName, setDisplayName] = useState('');
@@ -97,7 +99,7 @@ export function SessionProvider({ userId, email, children }: { userId: string; e
 
   const library = libraries?.find((l) => l.id === libraryId) ?? null;
   return (
-    <SessionCtx.Provider value={{ userId, email, displayName, libraries, librariesError, library, setLibraryId, reloadLibraries, reloadProfile }}>
+    <SessionCtx.Provider value={{ userId, email, provider, displayName, libraries, librariesError, library, setLibraryId, reloadLibraries, reloadProfile }}>
       {children}
     </SessionCtx.Provider>
   );

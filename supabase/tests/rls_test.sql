@@ -162,7 +162,8 @@ select pg_temp.check((select in_inbox and saved_via = 'share' and saved_by = aut
 select pg_temp.check((select count(*) from video_tags vt join videos v on v.id = vt.video_id where v.platform_id = '7400000000000000001' and vt.tagged_by = auth.uid()) = 1, 'v0.4: the tag records who added it');
 select pg_temp.check((save_link('{"platform":"tiktok","platform_id":"7400000000000000001","url":"https://www.tiktok.com/@madeup/video/7400000000000000001"}')->>'status') = 'exists', 'v0.4: saving the same video again says it is already there');
 select pg_temp.check((save_link('{"platform":"tiktok","platform_id":"7400000000000000002","url":"https://www.tiktok.com/@madeup/video/7400000000000000002","client_id":"44444444-4444-4444-4444-444444444444"}')->>'status') = 'saved', 'v0.4: an offline save');
-select pg_temp.check((save_link('{"platform":"tiktok","platform_id":"7400000000000000002","url":"https://www.tiktok.com/@madeup/video/7400000000000000002","client_id":"44444444-4444-4444-4444-444444444444"}')->>'status') = 'exists', 'v0.4: the same offline save sent twice is kept once');
+select pg_temp.check((save_link('{"platform":"tiktok","platform_id":"7400000000000000002","url":"https://www.tiktok.com/@madeup/video/7400000000000000002","client_id":"44444444-4444-4444-4444-444444444444"}')->>'status') = 'saved', 'v0.4/v0.8.4: the same offline save sent twice answers saved both times');
+select pg_temp.check((select count(*) from videos where platform_id = '7400000000000000002') = 1, 'v0.4: the same offline save sent twice is kept once');
 select pg_temp.refused($$select save_link('{"platform":"tiktok","platform_id":"bad id!","url":"https://www.tiktok.com/x"}')$$, 'v0.4: a link with a bad video ID');
 select pg_temp.refused($$select save_link('{"platform":"tiktok","platform_id":"7400000000000000003","url":"javascript:alert(1)"}')$$, 'v0.4: a link that is not https');
 select pg_temp.check(tag_video_for(auth.uid(), (select id from videos where platform_id = '7400000000000000001'), 'bbbbbbbb-0000-0000-0000-000000000004') = 'green screen', 'v0.4: a Telegram tag button adds a tag');
@@ -401,6 +402,40 @@ select pg_temp.check((save_link('{"library_id":"11111111-1111-1111-1111-11111111
 select pg_temp.check((select archived_at is null and in_inbox from videos where platform_id = '7400000000000000822'), 'v0.8.2: and it is back, in the Inbox');
 select pg_temp.check((save_link('{"library_id":"11111111-1111-1111-1111-11111111182a","platform":"tiktok","platform_id":"7400000000000000822","format":"short","url":"https://www.tiktok.com/@made.up/video/7400000000000000822"}')->>'status') = 'exists', 'v0.8.2: a video that is in the library still answers exists');
 delete from libraries where id = '11111111-1111-1111-1111-11111111182a';
+reset role;
+
+-- v0.8.4: a save sent twice answers "saved"; a true duplicate says "exists"; products remember their source video.
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into libraries (id, name, owner_id) values ('11111111-1111-1111-1111-11111111184a', 'viral', '00000000-0000-0000-0000-00000000000a'),
+  ('11111111-1111-1111-1111-11111111184b', 'other 0.8.4', '00000000-0000-0000-0000-00000000000a');
+create temp table s84 as select save_link('{"library_id":"11111111-1111-1111-1111-11111111184a","platform":"tiktok","platform_id":"7400000000000000841","format":"short","url":"https://www.tiktok.com/@made.up.shop/video/7400000000000000841","client_id":"84848484-8484-8484-8484-848484848401"}') as r;
+select pg_temp.check((select r->>'status' from s84) = 'saved' and (select (r->>'needs_details')::boolean from s84), 'v0.8.4: a first save answers saved and needs details');
+select pg_temp.check((save_link('{"library_id":"11111111-1111-1111-1111-11111111184a","platform":"tiktok","platform_id":"7400000000000000841","format":"short","url":"https://www.tiktok.com/@made.up.shop/video/7400000000000000841","client_id":"84848484-8484-8484-8484-848484848401"}')->>'status') = 'saved', 'v0.8.4: the same save sent again (same client id) still answers saved');
+select pg_temp.check((save_link('{"library_id":"11111111-1111-1111-1111-11111111184a","platform":"tiktok","platform_id":"7400000000000000841","format":"short","url":"https://www.tiktok.com/@made.up.shop/video/7400000000000000841","client_id":"84848484-8484-8484-8484-848484848402"}')->>'status') = 'exists', 'v0.8.4: a new save of the same video answers exists');
+select pg_temp.check((save_link('{"library_id":"11111111-1111-1111-1111-11111111184a","platform":"tiktok","platform_id":"7400000000000000841","format":"short","url":"https://www.tiktok.com/@made.up.shop/video/7400000000000000841"}')->>'status') = 'exists', 'v0.8.4: a save with no client id of a video already there answers exists');
+update videos set title = 'Made-up title' where platform_id = '7400000000000000841';
+select pg_temp.check((save_link('{"library_id":"11111111-1111-1111-1111-11111111184a","platform":"tiktok","platform_id":"7400000000000000841","format":"short","url":"https://www.tiktok.com/@made.up.shop/video/7400000000000000841"}')->>'needs_details')::boolean = false, 'v0.8.4: a video with a title needs no details');
+select pg_temp.check((select count(*) from videos where platform_id = '7400000000000000841') = 1, 'v0.8.4: still one row');
+select save_video('{"library_id":"11111111-1111-1111-1111-11111111184b","platform":"youtube","platform_id":"otherLIB841","format":"long","url":"https://www.youtube.com/watch?v=otherLIB841","client_id":"84848484-8484-8484-8484-848484848403"}');
+reset role;
+create temp table v84 as select id, platform_id from videos where platform_id in ('7400000000000000841', 'otherLIB841');
+grant select on v84 to authenticated;
+set role authenticated;
+select pg_temp.check((save_product(jsonb_build_object('library_id', '11111111-1111-1111-1111-11111111184a', 'name', 'Made-up desk lamp', 'url', 'https://shop.example.com/products/made-up-desk-lamp',
+  'video_id', (select id from v84 where platform_id = '7400000000000000841'), 'source', 'youtube_description'))->>'created')::boolean, 'v0.8.4: a product read from a video is saved');
+select pg_temp.check((select source_video_id = (select id from v84 where platform_id = '7400000000000000841') and source = 'youtube_description' from products where url = 'https://shop.example.com/products/made-up-desk-lamp'), 'v0.8.4: it remembers its source video and how it was read');
+select pg_temp.check((save_product('{"library_id":"11111111-1111-1111-1111-11111111184a","name":"Made-up mug","source":"not-a-source"}')->>'created')::boolean, 'v0.8.4: an unknown source is dropped, the product still saves');
+select pg_temp.check((select source is null and source_video_id is null from products where name = 'Made-up mug'), 'v0.8.4: no source and no video for a product typed with neither');
+update products set source_video_id = (select id from v84 where platform_id = 'otherLIB841') where name = 'Made-up mug';
+select pg_temp.check((select source_video_id is null from products where name = 'Made-up mug'), 'v0.8.4: a video from another library is never a product''s source');
+select pg_temp.refused($$select save_product(jsonb_build_object('library_id', '11111111-1111-1111-1111-11111111184a', 'name', 'Cross 0.8.4', 'video_id', (select id from v84 where platform_id = 'otherLIB841')))$$, 'v0.8.4: linking a video from another library');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select count(*) from products where library_id = '11111111-1111-1111-1111-11111111184a') = 0, 'v0.8.4: an outsider still sees no products');
+update products set source_video_id = null, source = 'by_hand' where library_id = '11111111-1111-1111-1111-11111111184a';
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+select pg_temp.check((select source = 'youtube_description' and source_video_id is not null from products where url = 'https://shop.example.com/products/made-up-desk-lamp'), 'v0.8.4: an outsider cannot change a product''s source');
+delete from libraries where id in ('11111111-1111-1111-1111-11111111184a', '11111111-1111-1111-1111-11111111184b');
 reset role;
 
 select 'ALL ROLE TESTS PASSED' as result;

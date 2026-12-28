@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
 import type { Session } from '@supabase/supabase-js';
+import { savingLine } from '@vl/core';
 import { Bell, CalendarDays, Clapperboard, KanbanSquare, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu, Trophy, AlertCircle, Quote, CalendarRange } from 'lucide-react';
 import { connectBuiltIn, googleEnabled, loadWebConfig, refreshBuiltIn, rememberInvite, sb, takeRememberedInvite } from './lib/client';
 import { go, parseHash, useRoute } from './lib/router';
@@ -92,7 +93,7 @@ function Root() {
   if (session === undefined) return <div className="auth-wrap"><Spinner /></div>;
   if (!session) return <Auth />;
   return (
-    <SessionProvider userId={session.user.id} email={session.user.email ?? ''}>
+    <SessionProvider userId={session.user.id} email={session.user.email ?? ''} provider={typeof session.user.app_metadata?.provider === 'string' ? session.user.app_metadata.provider : undefined}>
       <Shell />
     </SessionProvider>
   );
@@ -140,7 +141,8 @@ function Auth() {
       {google && (
         <div className="stack">
           <button type="button" className="btn btn-secondary btn-lg btn-google" onClick={withGoogle} disabled={busy}><GoogleMark /> Continue with Google</button>
-          <div className="or"><span>or use email</span></div>
+          <p className="small faint">Made your account with Google? Use this button. Made it with an email and password? Use the form below. They are different accounts, each with its own libraries.</p>
+          <div className="or"><span>or sign in with email and password</span></div>
         </div>
       )}
       <form className="stack" onSubmit={async (e) => {
@@ -189,7 +191,7 @@ const NAV = [
 ];
 
 function Shell() {
-  const { libraries, librariesError, library, setLibraryId, displayName, email, reloadLibraries, userId } = useSession();
+  const { libraries, librariesError, library, setLibraryId, displayName, email, reloadLibraries, userId, provider } = useSession();
   const route = useRoute();
   const toast = useToast();
   const page = route[0] ?? 'library';
@@ -273,6 +275,8 @@ function Shell() {
           <div className="grow"><div className="ellipsis small" style={{ fontWeight: 600 }}>{displayName}</div><div className="ellipsis faint small">{email}</div></div>
           <AccountActions compact />
         </div>
+        {/* Which library saves go to and which account is signed in, together (0.8.4) */}
+        <p className="saving-to small" title={email}>{savingLine({ libraryName: library?.name, name: displayName, email, provider })}</p>
       </nav>
       <main className="content" id="main">
         {libraries.length > 1 && page !== 'more' && (

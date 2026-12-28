@@ -3,7 +3,16 @@
 import { headIsFor, meta } from './readers/common';
 
 export interface PriceRead { price: number; currency: string | null; text: string }
-export interface ProductRead { id: string; name: string; url: string; price: PriceRead | null }
+/** How a product was read: the page's own product list (TikTok, YouTube, Instagram) or a shop link in a description. */
+export type ProductSource = 'tiktok_page' | 'youtube_page' | 'youtube_description' | 'instagram_page' | 'pasted' | 'by_hand';
+export interface ProductRead {
+  id: string; name: string; url: string; price: PriceRead | null;
+  /** The shop or brand the page names next to the product ("Made-up Store"), when it shows one. */
+  merchant?: string | null;
+  /** The product's picture as the page shows it (https only). */
+  image?: string | null;
+  source?: ProductSource;
+}
 
 const TIKTOK_HOSTS = /^(www\.|shop\.|m\.)?tiktok\.com$/;
 
@@ -55,6 +64,17 @@ const MARK = '(?:US\\$|AU\\$|A\\$|CA\\$|C\\$|NZ\\$|S\\$|HK\\$|\\$|£|€|₹|₱
 const ONE = `(?:${MARK}\\s?(?:${NUM})|(?:${NUM})\\s?${MARK})`;
 const PRICE = new RegExp(`^\\s*(${ONE}(?:\\s*[-–—~]\\s*(?:${ONE}|${NUM}))?)\\s*$`, 'i');
 
+/** The first price written anywhere in a line of text ("Blender – now $19.99 at Made-up Store" → $19.99), else null. */
+export function findPrice(raw: string | null | undefined): PriceRead | null {
+  const text = (raw ?? '').replace(/\s+/g, ' ');
+  const re = new RegExp(`(?:^|[\\s(:])(${ONE})(?=$|[\\s),.;!])`, 'gi');
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const p = parsePrice(m[1]);
+    if (p && p.price > 0) return p;
+  }
+  return null;
+}
+
 function readNumber(s: string): number | null {
   let t = s.replace(/\s/g, '');
   const lastDot = t.lastIndexOf('.'), lastComma = t.lastIndexOf(',');
@@ -81,12 +101,12 @@ export function parsePrice(raw: string | null | undefined): PriceRead | null {
   return price == null ? null : { price, currency, text: text.slice(0, 60) };
 }
 
-const visible = (el: Element) => {
+export const visible = (el: Element) => {
   const check = (el as Element & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
   return typeof check === 'function' ? check.call(el, { checkOpacity: true, checkVisibilityCSS: true }) : true;
 };
 /** The text pieces inside an element, struck-through prices left out. */
-function pieces(el: Element): string[] {
+export function pieces(el: Element): string[] {
   const out: string[] = [];
   const walk = el.ownerDocument.createTreeWalker(el, 4 /* text */);
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
@@ -96,8 +116,8 @@ function pieces(el: Element): string[] {
   }
   return out;
 }
-const nameOf = (texts: string[]) => texts.find((t) => !parsePrice(t) && /\p{L}{2,}/u.test(t) && t.length >= 3)?.slice(0, 200) ?? null;
-const priceOf = (texts: string[]) => { for (const t of texts) { const p = parsePrice(t); if (p) return p; } return null; };
+export const nameOf = (texts: string[]) => texts.find((t) => !parsePrice(t) && /\p{L}{2,}/u.test(t) && t.length >= 3)?.slice(0, 200) ?? null;
+export const priceOf = (texts: string[]) => { for (const t of texts) { const p = parsePrice(t); if (p) return p; } return null; };
 
 /**
  * Products the open TikTok page shows: on a product page, that product (its heading, or its own og:title, and the first
@@ -113,7 +133,7 @@ export function readTikTokProducts(doc: Document, url: URL): ProductRead[] {
       const og = headIsFor(doc, own) && meta(doc, 'og:url') ? meta(doc, 'og:title')?.replace(/\s*[|\-–]\s*TikTok( Shop)?\s*$/i, '').trim() : undefined;
       const name = h1 ?? og ?? productNameFromUrl(url.href);
       if (!name) return [];
-      return [{ id: own, name, url: cleanProductUrl(url.href)!, price: main ? priceOf(pieces(main)) : null }];
+      return [{ id: own, name, url: cleanProductUrl(url.href)!, price: main ? priceOf(pieces(main)) : null, source: 'tiktok_page' }];
     }
     const out: ProductRead[] = [];
     for (const a of Array.from(doc.querySelectorAll('a[href]'))) {
@@ -124,7 +144,7 @@ export function readTikTokProducts(doc: Document, url: URL): ProductRead[] {
       const texts = pieces(a);
       const name = nameOf(texts) ?? nameOf([a.getAttribute('aria-label') ?? '', a.getAttribute('title') ?? '']) ?? productNameFromUrl(href.href);
       if (!name) continue;
-      out.push({ id, name, url: cleanProductUrl(href.href)!, price: priceOf(texts) });
+      out.push({ id, name, url: cleanProductUrl(href.href)!, price: priceOf(texts), source: 'tiktok_page' });
       if (out.length >= 10) break;
     }
     return out;

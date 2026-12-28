@@ -1,4 +1,5 @@
-// v0.8 render and behaviour check (every v0.7 check, plus: music-video titles as hooks, the hook swipe file, Save idea,
+// v0.8 render and behaviour check (0.8.4: Products (N) in the popup, which library and account a save goes to, Found in
+// video when pasting a product; every v0.7 check, plus: music-video titles as hooks, the hook swipe file, Save idea,
 // the Week plan, pasting a product, the phone library picker, bottom-sheet dialogs, and every page at 360 and 390 px
 // with no sideways scroll and 44 px tap targets). Includes from v0.7: Hooks without description noise, Shorts label from
 // the link, pages loaded on demand, the other pages (Members, Settings, Import, Alerts, Study), and the extension's popup
@@ -419,7 +420,15 @@ try {
       await p2.screenshot({ path: join(out, `${name}-more-account.png`), fullPage: true });
     } else {
       check(await p2.locator('.sidebar-foot').getByRole('button', { name: 'Switch account' }).isVisible() && await p2.locator('.sidebar-foot').getByRole('button', { name: 'Sign out' }).isVisible(), `${name}: the sidebar has Switch account and Sign out`);
+      // 0.8.4: the library saves go to and the signed-in account, together
+      check(/^Saving to .+ · signed in as /.test(await p2.locator('.sidebar .saving-to').innerText()), `${name}: the sidebar says which library saves go to and who is signed in`);
     }
+    // 0.8.4: the Save page says the same, on phones too
+    await p2.goto(`${APP}#/save`);
+    check(await p2.locator('.save-who').waitFor({ timeout: 8000 }).then(() => true, () => false) && /^Saving to .+ · signed in as /.test(await p2.locator('.save-who').innerText()), `${name}: the Save page says which library and account a save goes to`);
+    // 0.8.4: pasting a product has "Found in video"
+    await p2.goto(`${APP}#/products`);
+    check(await p2.getByLabel('Found in video').waitFor({ timeout: 8000 }).then(() => true, () => false), `${name}: pasting a product offers Found in video`);
     await p2.goto(`${APP}#/library`);
     // Offline banner
     await ctx2.setOffline(true);
@@ -463,7 +472,8 @@ if (existsSync(join(extDir, 'popup.html')) && (!process.env.ONLY || process.env.
         const hits = [{ id: '22222222-2222-4222-8222-222222222222', platform: 'tiktok', format: 'short', url: 'https://www.tiktok.com/@made.up/video/7400000000000000001', title: 'POV: this made-up blender replaced my juicer', thumbnail_url: null, creator: '@made.up.shop', tags: ['pov', 'demo'], inInbox: true, at: new Date().toISOString() },
           { id: '22222222-2222-4222-8222-222222222223', platform: 'youtube', format: 'long', url: 'https://www.youtube.com/watch?v=madeupid002', title: 'Made-up blender review', thumbnail_url: null, creator: 'Made-up Kitchen', tags: [], inInbox: false, at: new Date(Date.now() - 86400000).toISOString() }];
         const answers = {
-          state: { configured: true, signedIn: true, email: 'alex.demo@example.com', userId: 'user-alex', displayName: 'Alex Demo', defaultLibraryId: LIBID, webAppUrl: 'https://example.com', queue: { pending: 1, failed: 0, held: 0 } },
+          state: { configured: true, signedIn: true, email: 'alex.demo@example.com', userId: 'user-alex', displayName: 'Alex Demo', provider: 'google', defaultLibraryId: LIBID, webAppUrl: 'https://example.com', queue: { pending: 1, failed: 0, held: 0 } },
+          'save-products': { ok: true, libraryName: 'Kitchen gadgets swipe file', linked: true, results: [{ ok: true, productId: 'p-1', created: true }, { ok: true, productId: 'p-2', created: true }] },
           'google-available': true,
           libraries: [{ id: LIBID, name: 'Kitchen gadgets swipe file', role: 'owner' }], 'library-extras': { folders: [], tags: [] }, alerts: [], recent: [], 'inbox-count': 12,
           'get-prefs': { badge: 'both', quickPanel: true, trackButton: true }, 'get-ai': { order: ['nano', 'gemini', 'ollama'] },
@@ -480,7 +490,15 @@ if (existsSync(join(extDir, 'popup.html')) && (!process.env.ONLY || process.env.
             return { ok: true, data: m.type === 'search' ? hits.filter((h) => h.title.toLowerCase().includes(m.q.toLowerCase().split(' ')[0])) : answers[m.type] ?? null };
           } },
           storage: { onChanged: { addListener() {}, removeListener() {} } },
-          tabs: { query: async () => [{ id: 1, url: 'https://www.youtube.com/@MadeUpChef' }], create: async () => ({}), sendMessage: async () => null },
+          // 0.8.4: e2e-video makes the tab a YouTube video whose page shows two made-up products
+          tabs: localStorage.getItem('e2e-video')
+            ? { query: async () => [{ id: 1, url: 'https://www.youtube.com/watch?v=mAdEuPvid01' }], create: async () => ({}), sendMessage: async (_id, m) => (
+              m.type === 'read-page' ? { ok: true, data: { platform: 'youtube', platform_id: 'mAdEuPvid01', format: 'long', url: 'https://www.youtube.com/watch?v=mAdEuPvid01', title: 'Made-up desk setup tour' } }
+              : m.type === 'read-products' ? { ok: true, data: [
+                { id: 'a', name: 'Walnut Riser', url: 'https://made-up-store.myshopify.com/products/walnut-riser', price: { price: 49.99, currency: null, text: '$49.99' }, merchant: 'Made-up Store', source: 'youtube_page' },
+                { id: 'b', name: 'Lamp I use', url: 'https://amzn.to/3MaDeUp', price: null, merchant: 'Amazon', source: 'youtube_description' }] }
+              : null) }
+            : { query: async () => [{ id: 1, url: 'https://www.youtube.com/@MadeUpChef' }], create: async () => ({}), sendMessage: async () => null },
           scripting: { executeScript: async () => [] },
           commands: { getAll: async () => [{ name: '_execute_action', shortcut: 'Alt+Shift+V' }, { name: 'quick-save', shortcut: 'Alt+Shift+S' }, { name: 'open-library', shortcut: 'Alt+Shift+L' }, { name: 'track-account', shortcut: '' }] },
           permissions: { request: async () => true },
@@ -491,6 +509,7 @@ if (existsSync(join(extDir, 'popup.html')) && (!process.env.ONLY || process.env.
       await page.goto(`${EXT}popup.html`);
       await page.getByText('waiting in your Inbox').waitFor({ timeout: 10000 });
       check(await page.getByText('12', { exact: true }).isVisible(), `extension ${scheme}: popup shows the Inbox count with a link`);
+      check(await page.getByText('Saving to Kitchen gadgets swipe file · signed in as Alex Demo (Google)').isVisible(), `extension ${scheme}: popup says which library and which account (Google) a save goes to`);
       check(await page.getByRole('region', { name: 'Track this creator' }).getByRole('button', { name: 'Track @madeupchef' }).isVisible(), `extension ${scheme}: a channel page offers Track @name in the popup`);
       await page.screenshot({ path: join(out, `extension-${scheme}-save.png`) });
       await page.getByRole('tab', { name: 'Search' }).click();
@@ -528,6 +547,24 @@ if (existsSync(join(extDir, 'popup.html')) && (!process.env.ONLY || process.env.
       check(await menu.isVisible() && await menu.getByText('Alex Demo').isVisible() && await menu.getByRole('menuitem', { name: 'Switch account' }).isVisible() && await menu.getByRole('menuitem', { name: 'Sign out' }).isVisible(), `extension ${scheme}: the account button opens name, email, Switch account and Sign out`);
       check(!(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), `extension ${scheme}: the account menu fits 380 px`);
       await page.screenshot({ path: join(out, `extension-${scheme}-account.png`) });
+      // 0.8.4: Products (N) in the popup on a YouTube video
+      const vp = await ctx.newPage();
+      vp.on('pageerror', (e) => errs.push(String(e)));
+      await vp.goto(`${EXT}popup.html`);
+      await vp.evaluate(() => localStorage.setItem('e2e-video', '1'));
+      await vp.reload();
+      const prods = vp.getByRole('button', { name: 'Products (2)' });
+      check(await prods.waitFor({ timeout: 10000 }).then(() => true, () => false), `extension ${scheme}: popup shows Products (2) on a video that shows two`);
+      await prods.click();
+      check(await vp.getByText('$49.99 · Made-up Store').isVisible() && await vp.getByText('Amazon · link in the description').isVisible(), `extension ${scheme}: each product with price, shop and where it was read`);
+      await vp.getByRole('button', { name: 'Save 2 products' }).click();
+      check(await vp.getByText('Saved 2 products in Kitchen gadgets swipe file, linked to this video').waitFor({ timeout: 5000 }).then(() => true, () => false)
+        && await vp.evaluate(() => window.__sent.includes('save-products')), `extension ${scheme}: Save 2 products saves them linked to the video`);
+      check(await vp.getByRole('button', { name: 'Add product by hand' }).isVisible(), `extension ${scheme}: Add product by hand is offered`);
+      check(!(await vp.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), `extension ${scheme}: the Products section fits 380 px`);
+      await vp.screenshot({ path: join(out, `extension-${scheme}-products.png`), fullPage: true });
+      await vp.evaluate(() => localStorage.removeItem('e2e-video'));
+      await vp.close();
       await menu.getByRole('menuitem', { name: 'Switch account' }).click();
       const back = await page.getByRole('heading', { name: 'Sign in with another account' }).waitFor({ timeout: 5000 }).then(() => true, () => false);
       check(back && await page.getByText(/Signed out of alex\.demo@example\.com\. Pick another Google account/).isVisible() && await page.getByRole('button', { name: 'Continue with Google' }).isVisible(),

@@ -1,4 +1,5 @@
-// Pure helpers for the enrich-video function. No imports, so they run in Deno and in Node tests.
+// Pure helpers for the enrich-video function. Only pure imports, so they run in Deno and in Node tests.
+import { cutText, tidyTitle } from './titles.ts';
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (v && typeof v === 'object' ? (v as Json) : {});
@@ -33,7 +34,7 @@ export function parseYouTubeVideo(body: unknown): YouTubeVideo | null {
   if (comments !== undefined) stats.comments = comments;
   const out: YouTubeVideo = { stats };
   const put = <K extends keyof YouTubeVideo>(k: K, v: YouTubeVideo[K] | undefined) => { if (v !== undefined) out[k] = v; };
-  put('title', s(sn.title));
+  put('title', tidyTitle(s(sn.title)));
   put('caption', s(sn.description));
   put('published_at', s(sn.publishedAt));
   put('thumbnail_url', httpUrl(obj(th.high).url) ?? httpUrl(obj(th.medium).url) ?? httpUrl(obj(th.default).url));
@@ -49,7 +50,7 @@ export function parseYouTubeVideo(body: unknown): YouTubeVideo | null {
 export function parseTikTokOembed(body: unknown): { title?: string; author_handle?: string; thumbnail_url?: string } {
   const b = obj(body);
   const out: { title?: string; author_handle?: string; thumbnail_url?: string } = {};
-  const t = s(b.title), a = s(b.author_unique_id), th = httpUrl(b.thumbnail_url);
+  const t = tidyTitle(s(b.title)), a = s(b.author_unique_id), th = httpUrl(b.thumbnail_url);
   if (t) out.title = t;
   if (a) out.author_handle = a;
   if (th) out.thumbnail_url = th;
@@ -122,7 +123,7 @@ export function formatCorrection(v: { platform_id: string; format: string }, yt:
 
 export function alertMessage(a: { library: string; account: string | null; title: string | null; ratio: number; url: string }): string {
   const who = a.account ?? 'A tracked account';
-  const what = a.title ? `"${a.title.slice(0, 120)}"` : 'A post';
+  const what = a.title ? `"${cutText(a.title, 120)}"` : 'A post';
   return `${a.library}: ${what} by ${who} has ${a.ratio}x its usual views.\n${a.url}`;
 }
 

@@ -88,7 +88,7 @@ export function SettingsForm({ state, onChange, full }: { state: State; onChange
           <fieldset className="stack-xs plain-fieldset"><legend className="label row"><MousePointerClick size={14} /> On YouTube, TikTok and Instagram pages</legend>
             <label className="check small"><input type="checkbox" checked={prefs.quickPanel} onChange={(e) => setPrefs({ ...prefs, quickPanel: e.target.checked })} /> "+ Tag &amp; note" after saving (hook and format chips, note, folder)</label>
             <label className="check small"><input type="checkbox" checked={prefs.trackButton} onChange={(e) => setPrefs({ ...prefs, trackButton: e.target.checked })} /> "Track" button on creator profiles</label>
-            <label className="check small"><input type="checkbox" checked={prefs.productButton !== false} onChange={(e) => setPrefs({ ...prefs, productButton: e.target.checked })} /> "Save product" on TikTok videos and product pages (reads only what the page shows)</label>
+            <label className="check small"><input type="checkbox" checked={prefs.productButton !== false} onChange={(e) => setPrefs({ ...prefs, productButton: e.target.checked })} /> Products on TikTok, YouTube and Instagram videos and TikTok product pages (reads only what the page shows)</label>
           </fieldset>
         </>
       )}

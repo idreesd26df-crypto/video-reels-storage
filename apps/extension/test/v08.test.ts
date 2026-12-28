@@ -35,7 +35,7 @@ describe('Service: save a product the page shows', () => {
     const r = await new Service(kv, db, () => f.client).saveProduct({ product, video_id: VID });
     expect(r).toEqual({ ok: true, productId: PID, created: true, linked: true, libraryName: 'Made-up library', note: undefined });
     expect(f.rpc).toHaveBeenCalledWith('save_product', { p: { library_id: LIB, name: 'Made-up Mini Blender', url: 'https://www.tiktok.com/view/product/1729384756123456789',
-      video_id: VID, price_text: '$19.99', price: '19.99', currency: null } });
+      video_id: VID, price_text: '$19.99', price: '19.99', currency: null, shop_name: null, source: null } });
   });
   it('saves the video first when it is not in the library yet, then links the product to it', async () => {
     const f = fake({ data: { product_id: PID, created: false, linked: true } });

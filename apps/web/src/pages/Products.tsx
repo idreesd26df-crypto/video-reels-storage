@@ -8,6 +8,7 @@ import { canEdit, useSession } from '../lib/session';
 import { go } from '../lib/router';
 import { Empty, Field, Modal, Notice, PlatformBadge, SkeletonRows, Thumb, useToast } from '../ui/kit';
 import { PasteProduct } from './PasteProduct';
+import { sourceLabel } from '../lib/products';
 import { copyText } from './Assist';
 
 export { perSale } from '../lib/research';
@@ -27,8 +28,9 @@ export function ProductsPage() {
   const toast = useToast();
   const products = useLive(async () => {
     const q = (cols: string) => sb().from('products').select(cols).eq('library_id', lib.id).order('name');
-    const first = await q('id, name, url, price, currency, price_text, commission_pct, shop_name, notes, winning_angle');
-    // Before the 0.8 database update there is no price_text column; the board still loads without it
+    const first = await q('id, name, url, price, currency, price_text, commission_pct, shop_name, notes, winning_angle, source_video_id, source');
+    // Before the 0.8.4 database update there is no source column, before 0.8 no price_text; the board still loads
+    if (first.error && /source/.test(first.error.message)) return must(q('id, name, url, price, currency, price_text, commission_pct, shop_name, notes, winning_angle')) as unknown as Promise<ResearchProduct[]>;
     if (first.error && /price_text/.test(first.error.message)) return must(q('id, name, url, price, currency, commission_pct, shop_name, notes, winning_angle')) as unknown as Promise<ResearchProduct[]>;
     if (first.error) throw new Error(first.error.message);
     return (first.data ?? []) as unknown as ResearchProduct[];
@@ -143,6 +145,7 @@ export function ProductsPage() {
                   {r.videos.length > 4 && <li className="faint small">and {r.videos.length - 4} more (filter the library by this product)</li>}
                 </ul>
               ) : <p className="faint small">No videos linked yet. Open a video in the library and link this product.</p>}
+              <ProductSource product={r.product} videos={r.videos} />
               {r.product.notes && <p className="muted small prewrap">{r.product.notes}</p>}
             </li>
           ))}
@@ -192,3 +195,18 @@ function ProductForm({ product, libraryId, onClose, onSaved }: { product: Resear
   );
 }
 
+
+/** Where a product was first found (0.8.4): the video, opened in the library, and how it was read. */
+export function ProductSource({ product, videos }: { product: ResearchProduct; videos: ResearchVideo[] }) {
+  const how = sourceLabel(product.source);
+  if (!product.source_video_id && !how) return null;
+  const v = product.source_video_id ? videos.find((x) => x.id === product.source_video_id) : undefined;
+  if (!product.source_video_id) return <p className="faint small product-source">{how}</p>;
+  return (
+    <p className="faint small product-source">
+      Found in{' '}
+      {v ? <button type="button" className="link-btn small" onClick={() => go(`video/${v.id}`)}>{v.title ?? v.caption?.slice(0, 60) ?? 'a saved video'}</button> : 'a saved video'}
+      {how ? ` · ${how}` : ''}
+    </p>
+  );
+}

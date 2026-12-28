@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ClipboardPaste, Inbox, Sparkles, Check, ChevronDown, WifiOff, Mic, AlertCircle, Clock, RotateCcw, X, ExternalLink, Info } from 'lucide-react';
-import { orFallback } from '@vl/core';
+import { orFallback, savingLine } from '@vl/core';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { canEdit, useSession } from '../lib/session';
@@ -31,7 +31,7 @@ export function describeBox(text: string): { links: string[]; truncated: boolean
  * at once; the outbox sends in the background and the list below shows how each save went.
  */
 export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: boolean }) {
-  const { libraries, library: current } = useSession();
+  const { libraries, library: current, displayName, email, provider } = useSession();
   const { items, box } = useOutbox();
   const writable = (libraries ?? []).filter(canEdit);
   const last = lastChoice();
@@ -112,6 +112,7 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
   return (
     <div className="page page-narrow save-page">
       <header className="page-head"><div><h1>Save a video</h1><p className="muted">Paste one link or many. Saving is instant; paste the next one right away.</p></div></header>
+      <p className="saving-to save-who small">{savingLine({ libraryName: writable.find((l) => l.id === libId)?.name ?? null, name: displayName, email, provider })}</p>
       <div className="card stack">
         <Field label="Video link">
           <textarea ref={boxRef} className="textarea" rows={2} value={text} autoFocus={!shared && !('ontouchstart' in window)}

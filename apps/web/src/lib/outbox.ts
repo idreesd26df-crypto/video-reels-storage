@@ -133,6 +133,9 @@ export function createOutbox(deps: OutboxDeps): Outbox {
       const r = await deps.send(item.req);
       const ms = Math.max(0, now() - item.createdAt);
       settle(item.id, (i) => {
+        // Already answered "saved" (by another tab, or an earlier send whose answer arrived late): an "exists" for the
+        // same video now is this very save seen again, so it stays "saved"
+        if (i.status === 'saved' && i.result?.video_id === r.video_id && r.status === 'exists') return;
         i.status = r.status === 'exists' ? 'exists' : 'saved'; i.error = undefined; i.attempts += 1; i.authFails = 0; i.tookMs = ms;
         i.result = { video_id: r.video_id, library_id: r.library_id, library_name: r.library_name, message: r.message, saved_by_name: r.saved_by_name ?? null };
       });
@@ -164,6 +167,10 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         claimed.push({ ...i });
       }
     });
+    launch(claimed);
+  }
+
+  function launch(claimed: OutboxItem[]) {
     for (const i of claimed) {
       const p = sendOne(i).finally(() => { inFlight.delete(i.id); pump(); });
       inFlight.set(i.id, p);
@@ -175,18 +182,26 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     items: () => (cache ??= read()),
     add(entries) {
       const t = now(); const ids: string[] = [];
+      const claimed: OutboxItem[] = [];
+      const me = deps.owner?.();
       mutate((list) => {
         const room = Math.max(0, MAX_PENDING - list.filter(isPending).length);
         for (const e of entries.slice(0, room)) {
           const id = e.req.client_id ?? uuid();
           if (list.some((i) => i.id === id)) continue;
           ids.push(id);
-          // leaseUntil 0: due at once
-          const owner = deps.owner?.() ?? undefined;
-          list.push({ id, link: e.link, req: { ...e.req, client_id: id }, status: 'sending', attempts: 0, createdAt: t, updatedAt: t, nextAt: t, leaseUntil: 0, ...(owner ? { owner } : {}) });
+          const owner = me ?? undefined;
+          // Leased to this tab in the same write that adds it (0.8.4): another open tab never sees it as due, so the
+          // same save is never sent from two tabs at once (the second send used to answer "Already in"). Saves over the
+          // limit of sends at once wait, due now, for whichever tab is free first.
+          const sendNow = me !== null && inFlight.size + claimed.length < concurrency;
+          const item: OutboxItem = { id, link: e.link, req: { ...e.req, client_id: id }, status: sendNow ? 'sending' : 'waiting', attempts: 0, createdAt: t, updatedAt: t, nextAt: t,
+            ...(sendNow ? { leaseUntil: t + LEASE_MS } : {}), ...(owner ? { owner } : {}) };
+          list.push(item);
+          if (sendNow) claimed.push({ ...item });
         }
       });
-      pump();
+      launch(claimed);
       return ids;
     },
     retry(id) {

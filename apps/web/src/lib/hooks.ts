@@ -1,4 +1,4 @@
-import { median } from '@vl/core';
+import { cutText, median, stripTrailingTags } from '@vl/core';
 import { bestStats, hookOf, outlier, shownAsShort, type VideoRow } from './model';
 
 export type HookSource = 'breakdown' | 'caption' | 'title';
@@ -14,10 +14,10 @@ export interface HookEntry {
 export function firstLine(text: string | null | undefined): string | null {
   if (!text) return null;
   for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/(\s*[#@][\p{L}\p{N}_.]+)+\s*$/u, '').replace(/\s+/g, ' ').trim();
+    const line = stripTrailingTags(raw);
     if (!line) continue;
     if (line.split(' ').filter((w) => /[\p{L}\p{N}]/u.test(w)).length < 3) return null;
-    return line.length > 160 ? `${line.slice(0, 157).trimEnd()}…` : line;
+    return cutText(line, 160);
   }
   return null;
 }
@@ -71,7 +71,8 @@ const BARE_LABELS: RegExp[] = [
  * Brackets that say something ("(it went wrong)") stay. Only for titles: captions are judged as written.
  */
 export function cleanTitle(title: string): string {
-  let t = title.replace(/(\s*#[\p{L}\p{N}_]+)+\s*$/u, '');
+  // Hashtags at the end go whole, glued or cut-off ones too ("saw… #c#carterpcstech #" gives "saw…")
+  let t = stripTrailingTags(title);
   t = t.replace(/\s*[([]([^)\]]*)[)\]]/g, (whole, inner: string) => (LABEL_IN_BRACKETS.test(inner) ? ' ' : whole));
   for (const re of BARE_LABELS) t = t.replace(re, ' ');
   // tidy what the labels left behind: empty brackets, doubled or dangling separators (" - | " becomes " - ")
@@ -90,7 +91,7 @@ type HookInput = Pick<VideoRow, 'platform' | 'format' | 'title' | 'caption'> & {
  */
 export function hookCandidate(v: HookInput): { text: string; source: Exclude<HookSource, 'breakdown'> } | null {
   const title = v.title ? cleanTitle(v.title) : '';
-  const titleOk = title && looksLikeHook(title) ? (title.length > 160 ? `${title.slice(0, 157).trimEnd()}…` : title) : null;
+  const titleOk = title && looksLikeHook(title) ? cutText(title, 160) : null;
   if (v.platform === 'youtube' && !shownAsShort(v)) return titleOk ? { text: titleOk, source: 'title' } : null;
   const line = firstLine(v.caption);
   const sentence = line ? firstSentence(line) : null;

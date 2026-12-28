@@ -1,3 +1,4 @@
+import { cutText, tidyHashtags } from '../../../supabase/functions/_shared/titles';
 // Where the page's Save button sits, and links into the web app. Kept free of chrome.* so it can be tested.
 
 export interface Box { top: number; left: number; right: number; bottom: number; width: number; height: number }
@@ -27,10 +28,6 @@ export function videoPageLink(base: string | undefined | null, videoId: string, 
 
 /** Shortens a title for the button's label. */
 export function shortTitle(t: string | undefined | null, max = 28): string {
-  const s = (t ?? '').replace(/\s+/g, ' ').trim();
-  if (s.length <= max) return s;
-  const cut = s.slice(0, max - 1);
-  const space = cut.lastIndexOf(' ');
-  // End on a whole word when one ends near the limit
-  return `${(space >= max - 12 ? cut.slice(0, space) : cut).trimEnd()}…`;
+  // Whole words and whole hashtags only (a title ending "…saw… #carterpcstech #shorts" never shows "#c")
+  return cutText(tidyHashtags(t ?? ''), max);
 }

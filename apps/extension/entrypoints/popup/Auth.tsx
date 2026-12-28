@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Bookmark, LogOut, Repeat, ChevronDown } from 'lucide-react';
 import type { State } from '../../lib/messages';
 import { displayName } from '../../lib/account';
+import { providerLabel } from '@vl/core';
 import { signedOutNote, signOutNote } from '../../lib/popup-text';
 import { ask } from './api';
 import { Notice } from './ui';
@@ -43,7 +44,8 @@ export function SignIn({ onDone, state }: { onDone: () => void; state?: State })
             try { await ask({ type: 'sign-in-google' }); onDone(); } catch (err) { setError((err as Error).message); }
             setBusy(false);
           }}><GoogleMark /> Continue with Google</button>
-          <div className="or"><span>or use email</span></div>
+          <p className="hint small">Made your account with Google? Use this button. Made it with an email and password? Use the form below. They are different accounts, each with its own libraries.</p>
+          <div className="or"><span>or sign in with email and password</span></div>
         </>
       )}
       <form className="stack" onSubmit={async (e) => {
@@ -93,6 +95,7 @@ export function AccountCard({ state, onChange }: { state: State; onChange: () =>
           <span className="label">Signed in as</span>
           <strong className="small ellipsis" title={state.displayName}>{displayName({ name: state.displayName ?? null, email: state.email ?? null })}</strong>
           {state.email && <span className="faint small ellipsis" title={state.email}>{state.email}</span>}
+          {providerLabel(state.provider) && <span className="faint small">Signs in with {providerLabel(state.provider)}</span>}
         </div>
       </div>
       <div className="row wrap">
@@ -129,6 +132,7 @@ export function AccountMenu({ state, onChange }: { state: State; onChange: () =>
           <div className="acct-who">
             <strong className="ellipsis">{name}</strong>
             {state.email && <span className="faint small ellipsis">{state.email}</span>}
+            {providerLabel(state.provider) && <span className="faint small">Signs in with {providerLabel(state.provider)}</span>}
           </div>
           <button type="button" role="menuitem" className="acct-item" disabled={!!busy} onClick={switchAccount}>{busy === 'switch' ? <span className="spinner" /> : <Repeat />} Switch account</button>
           <button type="button" role="menuitem" className="acct-item" disabled={!!busy} onClick={signOut}>{busy === 'out' ? <span className="spinner" /> : <LogOut />} Sign out</button>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Bookmark, Bell, Settings, Sparkles, ExternalLink, CheckCircle2, Flame, Check, Library as LibraryIcon, Link2, Clock, X, Search } from 'lucide-react';
-import { formatCount, providersFrom, runBreakdown, type AiSettings, type Breakdown, type ReadResult, type TagKind } from '@vl/core';
+import { cutText, formatCount, providersFrom, savingLine, runBreakdown, type AiSettings, type Breakdown, type ReadResult, type TagKind } from '@vl/core';
 import type { AlertItem, Folder, KnownVideo, Library, LinkOutcome, RecentItem, SaveOutcome, State, Tag } from '../../lib/messages';
 import { knownLabel } from '../../lib/menus';
 import { extractVideoLinks, type TabRead } from '../../lib/detect';
@@ -13,6 +13,7 @@ import { Notice } from './ui';
 import { SettingsForm } from './Settings';
 import { InboxLink, SearchTab, TrackCard } from './Extras';
 import { AccountMenu, Brand, SignIn } from './Auth';
+import { ProductsCard } from './Products';
 
 /** Same short counts as the web app (6.28B, 32.5M, 12.3K). */
 const fmt = (n: number | undefined) => formatCount(n);
@@ -159,7 +160,7 @@ function SaveTab({ state }: { state: State }) {
       .then(() => (r ? ask<KnownVideo | null>({ type: 'lookup', platform: r.platform, platform_id: r.platform_id }).then(setKnown) : undefined))
       .catch(() => undefined);
   };
-  const pageTitle = read ? read.title ?? read.caption?.slice(0, 120) ?? known?.title ?? undefined : undefined;
+  const pageTitle = read ? read.title ?? (read.caption ? cutText(read.caption, 120) : undefined) ?? known?.title ?? undefined : undefined;
   const brief = useBrief(known?.videoId, !!pageTitle);
   const shownTitle = pageTitle ?? brief?.title ?? undefined;
 
@@ -182,6 +183,8 @@ function SaveTab({ state }: { state: State }) {
     <>
       {state.queue.pending > 0 && <Notice kind="info">{state.queue.pending} saved offline, waiting to send.</Notice>}
       <HeldSaves count={state.queue.held ?? 0} />
+      {/* Which account and library a save goes to, together (two accounts with a library each were easy to mix up) */}
+      <p className="who small" title={state.email ?? undefined}>{savingLine({ libraryName: lib?.name, name: state.displayName, email: state.email, provider: state.provider })}</p>
       <InboxLink state={state} />
       {read === null && tabRead?.url && <TrackCard url={tabRead.url} />}
       {read === undefined && <div className="preview"><div className="preview-thumb skeleton" /><div className="grow stack-sm"><div className="skeleton" style={{ height: 14 }} /><div className="skeleton" style={{ height: 12, width: '60%' }} /></div></div>}
@@ -203,6 +206,7 @@ function SaveTab({ state }: { state: State }) {
           </div>
         </section>
       )}
+      {read && tabRead?.via === 'page' && <ProductsCard tabId={tabRead.tabId} read={read} libraryId={libraryId} viewer={lib?.role === 'viewer'} />}
       {read && (
         <form className="stack" onSubmit={async (e) => {
           e.preventDefault(); setBusy(true); setResult(null);

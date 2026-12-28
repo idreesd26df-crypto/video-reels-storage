@@ -159,13 +159,15 @@ describe('Google sign-in (v0.3)', () => {
     expect(exchange).not.toHaveBeenCalled();
   });
 
-  it('only offers Google when the project has it turned on', async () => {
+  it('hides Google only when the project says it is off (0.8.4: still offered when the settings can\'t be read)', async () => {
     const on = vi.fn(async () => new Response(JSON.stringify({ external: { google: true } })));
     expect(await new Service(kv, db, () => fakeClient().client, undefined, undefined, on as unknown as typeof fetch).googleAvailable()).toBe(true);
     expect(on).toHaveBeenCalledWith('https://abcd1234.supabase.co/auth/v1/settings', { headers: { apikey: 'x'.repeat(40) } });
     const off = vi.fn(async () => new Response(JSON.stringify({ external: { google: false } })));
     expect(await new Service(kv, db, () => fakeClient().client, undefined, undefined, off as unknown as typeof fetch).googleAvailable()).toBe(false);
     const down = vi.fn(async () => { throw new Error('offline'); });
-    expect(await new Service(kv, db, () => fakeClient().client, undefined, undefined, down as unknown as typeof fetch).googleAvailable()).toBe(false);
+    expect(await new Service(kv, db, () => fakeClient().client, undefined, undefined, down as unknown as typeof fetch).googleAvailable()).toBe(true);
+    const busy = vi.fn(async () => new Response('busy', { status: 503 }));
+    expect(await new Service(kv, db, () => fakeClient().client, undefined, undefined, busy as unknown as typeof fetch).googleAvailable()).toBe(true);
   });
 });

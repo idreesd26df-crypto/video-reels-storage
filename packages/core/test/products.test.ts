@@ -54,7 +54,7 @@ describe('products visible on a TikTok page', () => {
     const { doc, url } = page(`<main><div class="anchor"><a href="https://www.tiktok.com/view/product/1729384756123456789?region=US&utm_source=copy">
       <img alt=""><span>Made-up Mini Blender Bottle 380ml</span><span>$19.99</span></a></div>
       <a href="https://www.tiktok.com/@other/video/1">Another video</a></main>`, videoUrl);
-    expect(readTikTokProducts(doc, url)).toEqual([{ id: '1729384756123456789', name: 'Made-up Mini Blender Bottle 380ml', url: 'https://www.tiktok.com/view/product/1729384756123456789', price: { price: 19.99, currency: null, text: '$19.99' } }]);
+    expect(readTikTokProducts(doc, url)).toEqual([{ id: '1729384756123456789', name: 'Made-up Mini Blender Bottle 380ml', url: 'https://www.tiktok.com/view/product/1729384756123456789', price: { price: 19.99, currency: null, text: '$19.99' }, source: 'tiktok_page' }]);
   });
   it('lists each product once, and skips links with no name to show', () => {
     const { doc, url } = page(`<a href="/view/product/1111111111111111111">Made-up Gadget One</a>
@@ -66,7 +66,7 @@ describe('products visible on a TikTok page', () => {
   it('reads the product page itself: its heading and the first price on it', () => {
     const { doc, url } = page(`<main><h1>Made-up Portable Juicer Cup</h1><div><span>4.8</span><span>12.5K sold</span></div><div class="price"><span>$24.95</span><s>$39.99</s></div></main>`,
       'https://www.tiktok.com/view/product/1729384756123456789?region=US', '<meta property="og:title" content="Something else entirely">');
-    expect(readTikTokProducts(doc, url)).toEqual([{ id: '1729384756123456789', name: 'Made-up Portable Juicer Cup', url: 'https://www.tiktok.com/view/product/1729384756123456789', price: { price: 24.95, currency: null, text: '$24.95' } }]);
+    expect(readTikTokProducts(doc, url)).toEqual([{ id: '1729384756123456789', name: 'Made-up Portable Juicer Cup', url: 'https://www.tiktok.com/view/product/1729384756123456789', price: { price: 24.95, currency: null, text: '$24.95' }, source: 'tiktok_page' }]);
   });
   it('a product page with no heading uses its own og:title, never one from another product', () => {
     const head = (id: string) => `<meta property="og:title" content="Made-up Desk Fan | TikTok Shop"><meta property="og:url" content="https://www.tiktok.com/view/product/${id}">`;

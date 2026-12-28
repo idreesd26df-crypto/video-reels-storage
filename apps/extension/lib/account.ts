@@ -2,7 +2,7 @@
 import type { KV } from './storage';
 
 /** The signed-in member as the popup shows it ("Signed in as"). */
-export interface Member { id: string; email: string | null; name: string | null }
+export interface Member { id: string; email: string | null; name: string | null; /** How the account signs in: "google" or "email" (0.8.4). */ provider?: string }
 
 /** Kept in chrome.storage.local: the member the cached data belongs to. Page scripts watch it to drop "Saved" labels. */
 export { ACCOUNT_KEY } from './page-account';
@@ -32,11 +32,13 @@ export async function storedMember(kv: KV, supabaseUrl: string): Promise<Member 
 
 /** A member from a Supabase user object; null without a usable id. */
 export function memberFrom(u: unknown): Member | null {
-  const user = u as { id?: unknown; email?: unknown; user_metadata?: Record<string, unknown> } | null | undefined;
+  const user = u as { id?: unknown; email?: unknown; name?: unknown; provider?: unknown; user_metadata?: Record<string, unknown>; app_metadata?: Record<string, unknown> } | null | undefined;
   if (!user || typeof user.id !== 'string' || !user.id) return null;
   const meta = user.user_metadata ?? {};
-  const name = [meta.display_name, meta.full_name, meta.name].find((v): v is string => typeof v === 'string' && v.trim().length > 0);
-  return { id: user.id, email: typeof user.email === 'string' ? user.email : null, name: name?.trim().slice(0, 80) ?? null };
+  const name = [meta.display_name, meta.full_name, meta.name, user.name].find((v): v is string => typeof v === 'string' && v.trim().length > 0);
+  // Supabase names how the account signs in; a member kept by the extension carries it as provider
+  const provider = [user.app_metadata?.provider, user.provider].find((v): v is string => typeof v === 'string' && /^[a-z_]{2,30}$/.test(v));
+  return { id: user.id, email: typeof user.email === 'string' ? user.email : null, name: name?.trim().slice(0, 80) ?? null, ...(provider ? { provider } : {}) };
 }
 
 /** "Alex Demo" or the part of the email before the @, for the account button. */
@@ -57,7 +59,7 @@ export function maskEmail(email: string | null | undefined): string {
  */
 export const PAGE_MESSAGES: ReadonlySet<string> = new Set([
   'save', 'lookup', 'library-extras', 'patch-video', 'open-video', 'open-web', 'save-transcript', 'account-status',
-  'track-account', 'profile-snapshot', 'get-prefs', 'save-product',
+  'track-account', 'profile-snapshot', 'get-prefs', 'save-product', 'save-products',
 ]);
 
 export interface SenderInfo { id?: string; tab?: unknown; url?: string; origin?: string }

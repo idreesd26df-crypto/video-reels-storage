@@ -71,30 +71,59 @@ export async function enrichVideo(db: Rest, video: any): Promise<{ filled: strin
         filled.push('stats');
       }
     } else if (video.platform === 'tiktok') {
-      const api = new URL(env('TIKTOK_OEMBED_URL') ?? 'https://www.tiktok.com/oembed');
-      api.searchParams.set('url', video.url);
-      const res = await fetch(api, { signal: AbortSignal.timeout(8000) });
-      if (!res.ok) return { filled, note: `TikTok oEmbed answered ${res.status}` };
-      const o = parseTikTokOembed(await res.json());
+      const o = await tiktokOembed(video);
+      if ('note' in o) return { filled, note: o.note };
       const patch: Record<string, string> = {};
       if (!video.title && o.title) patch.title = o.title;
       if (!video.thumbnail_url && o.thumbnail_url) patch.thumbnail_url = o.thumbnail_url;
-      // Phone saves don't know the creator; oEmbed does
+      // Phone and web saves don't know the creator; oEmbed does. Its own step: if the account can't be written, the
+      // title and thumbnail are still filled (before 0.8.4 a failed account write lost them too)
       if (!video.account_id && o.author_handle && /^[A-Za-z0-9._]{1,40}$/.test(o.author_handle)) {
-        const [acc] = await db.upsert('accounts', {
-          library_id: video.library_id, platform: 'tiktok', handle: o.author_handle,
-          url: `https://www.tiktok.com/@${o.author_handle}`, updated_at: new Date().toISOString(),
-        }, 'library_id,platform,handle');
-        if (acc) patch.account_id = acc.id;
+        try {
+          const [acc] = await db.upsert('accounts', {
+            library_id: video.library_id, platform: 'tiktok', handle: o.author_handle,
+            url: `https://www.tiktok.com/@${o.author_handle}`, updated_at: new Date().toISOString(),
+          }, 'library_id,platform,handle');
+          if (acc) patch.account_id = acc.id;
+        } catch { /* the details below still go in */ }
         if (/\/@\/video\/|\/share\/video\/|\/embed\//.test(video.url)) patch.url = `https://www.tiktok.com/@${o.author_handle}/video/${video.platform_id}`;
       }
       if (Object.keys(patch).length) {
         await db.update('videos', `id=eq.${video.id}`, { ...patch, updated_at: new Date().toISOString() });
         filled.push(...Object.keys(patch));
-      }
+      } else if (!o.title && !o.thumbnail_url) return { filled, note: 'TikTok oEmbed gave no title or thumbnail for this video' };
     }
     return { filled };
   } catch (e) {
     return { filled, note: `lookup failed: ${(e as Error).message}` };
   }
+}
+
+/**
+ * The link TikTok's public oEmbed is asked about: the video's own page, without tracking parameters (a link with
+ * ?_t= or ?is_from_webapp= can make oEmbed answer an error). Links saved without the creator's name use TikTok's
+ * "@" placeholder, which oEmbed also reads.
+ */
+export function tiktokOembedTarget(video: { url?: string | null; platform_id: string }): string {
+  try {
+    const u = new URL(String(video.url ?? ''));
+    const m = u.pathname.match(/^\/@([^/]*)\/video\/(\d+)/);
+    if (/(^|\.)tiktok\.com$/.test(u.hostname) && m && m[2] === video.platform_id) return `https://www.tiktok.com/@${m[1]}/video/${m[2]}`;
+  } catch { /* not a link: built from the id below */ }
+  return `https://www.tiktok.com/@/video/${video.platform_id}`;
+}
+
+/** Asks TikTok's public oEmbed (no key, the official embed endpoint) for a video's title, creator and thumbnail. */
+export async function tiktokOembed(video: { url?: string | null; platform_id: string }, f: typeof fetch = fetch): Promise<ReturnType<typeof parseTikTokOembed> | { note: string }> {
+  const api = new URL(env('TIKTOK_OEMBED_URL') ?? 'https://www.tiktok.com/oembed');
+  api.searchParams.set('url', tiktokOembedTarget(video));
+  // Answers as JSON; a plain, honest client name (some edge servers turn away requests that send none)
+  const res = await f(api, { headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; VideoLibrary/0.8; oEmbed)' }, signal: AbortSignal.timeout(8000) });
+  if (!res.ok) return { note: `TikTok oEmbed answered ${res.status}` };
+  let body: unknown;
+  try { body = await res.json(); } catch { return { note: 'TikTok oEmbed did not answer with JSON' }; }
+  // An error can come back as 200 with a code and a message instead of the details
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  if (!('title' in b) && !('thumbnail_url' in b) && ('code' in b || 'message' in b || 'status_msg' in b)) return { note: `TikTok oEmbed: ${String(b.message ?? b.status_msg ?? b.code).slice(0, 120)}` };
+  return parseTikTokOembed(body);
 }

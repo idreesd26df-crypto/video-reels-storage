@@ -1,5 +1,84 @@
 # Video Library changelog
 
+## 0.8.4 (web app, extension and Android app), December 2026
+
+Products from YouTube and Instagram:
+- **Products (N) on YouTube videos and Shorts.** The extension reads the products YouTube shows for the video you're
+  watching: the product shelf under the video, the **View products** list and the Shorts product panel once it's open
+  (name, price as shown, shop, picture and link), and shop links in the video's description (Amazon, amzn.to, Etsy, eBay,
+  AliExpress, Temu, Walmart, Shopify stores, TikTok Shop and other shop or product pages), named by the words on their
+  line ("Keyboard I type on: amzn.to/…"). YouTube's own `youtube.com/redirect?q=` links are unwrapped from their own
+  address; nothing is opened or fetched. The creator's social links, other videos and hashtags are never listed.
+- **Products (N) on Instagram Reels and posts.** Once you open the product tags list (**View products**, the shopping
+  bag), the extension reads each tagged product's name, price, shop and link (`l.instagram.com` links unwrapped the same
+  way). Nothing is read while the list is closed.
+- **Tick and save.** The orange **Products (N)** button on the page (under the Save button; on the player on YouTube
+  watch pages) and a **Products (N)** section in the popup list every product with a tick (all ticked). **Save N
+  products** saves them to Products in your current library and links them to the video (the video is saved first if it
+  isn't yet). TikTok videos with several TikTok Shop products use the same list; one product keeps its one-click button.
+- **Nothing found?** It says "No tagged products shown on this page. Open the video's product list and try again.",
+  with **Look again** and **Add product by hand** (name, link, price; the video's link is filled in as "Found in").
+- **Products remember where they were found.** New columns `products.source_video_id` (the video, same library only)
+  and `products.source` (TikTok page, YouTube product list, YouTube description link, Instagram product tag, pasted, by
+  hand). The Products page shows "Found in <video> · YouTube product list".
+- **Web app, Paste a product:** accepts YouTube and Instagram redirect product links, and has **Found in video** for the
+  YouTube, Instagram or TikTok video it came from (that video must already be in the library). Pasting a copied
+  description with both links fills both boxes. A video link in the product box says where to put it instead.
+- Settings: the "Save product" choice now covers TikTok, YouTube and Instagram.
+
+What can't be read, and why:
+- **The YouTube Data API has no product data.** Products tagged on a YouTube video (YouTube Shopping) are only on the
+  watch page, so they're read from the page you have open, and only when YouTube shows them there.
+- **Instagram's official API only returns product tags for the signed-in account's own posts**, not for other people's.
+  Other accounts' tags can only be read from the page, and only once their product list is open.
+- Neither site is scraped or crawled: the extension reads only the page you're looking at, and the server uses only
+  YouTube's Data API and TikTok's public oEmbed as before.
+
+Fixed:
+- **"Already in viral, saved by you" on a brand new save.** The same save could go out twice: the web app's outbox
+  added a new save as "due now" in the shared browser storage, so a second open tab of the app (or the installed app
+  next to a browser tab) could pick it up and send it at the same moment. The second send found the row the first had
+  just made and answered "Already in …", and that answer could replace the first "Saved". Now the tab that adds a save
+  holds it from the start, a late "exists" never replaces "Saved" for the same save, and the database answers "saved"
+  for the same save sent twice (same `client_id`), from every path (web, Android, Shortcuts, Telegram). Only a real
+  second save of a video says "Already in".
+- **A TikTok link saved from the web app got no title or thumbnail.** Details are asked for only after an answer of
+  "saved", so the wrong "Already in" above meant they were never asked for. Now the database also says when a video
+  still has no title (`needs_details`), and the app and `quick-save` ask for its details then too. The TikTok lookup
+  itself was made sturdier: it asks TikTok's public oEmbed about the video's own page without tracking parameters, sends
+  a plain client name and asks for JSON, reads an error answered as 200, and fills the title and thumbnail even when the
+  creator's account can't be written (before, a failed account write lost both). The browser's details request falls
+  back to a plain request when the browser refuses a `keepalive` one. To fix a video saved without details, save its
+  link again or press **Refresh details** on it.
+- **Garbled hashtags in titles** ("I bought the first 3 … I saw… #c#carterpcstech #"). Titles are now tidied the same
+  way wherever they're read (the extension's page reader, the YouTube Data API, TikTok oEmbed): a cut-off hashtag glued
+  to the one it came from goes, glued hashtags are split, a lone "#" goes and the same hashtag twice is kept once. Every
+  place that shortens a title or caption (popup, search, alerts, hooks, the page button) now cuts on a whole word and
+  never leaves half a hashtag. Hooks drop trailing hashtags whole. Refresh details puts the tidy title on a video saved
+  before.
+
+Which account, which library:
+- The extension popup and the web app (sidebar and Save page) say where a save goes and who is signed in, together:
+  "Saving to yt viral · signed in as Sam (Google)". The account button and Settings say whether the account signs in
+  with Google or email.
+- The sign-in screens (extension and web) explain that a Google account and an email-and-password account are
+  different accounts with their own libraries, and the extension always offers **Continue with Google** unless the
+  library says Google is off (it used to hide it whenever the settings couldn't be read, e.g. offline).
+
+Deploy, in this order:
+1. Run `20261231000010_v084_product_source.sql` in the Supabase SQL editor (safe to run twice). It adds the two product
+   columns and a same-library check, updates `save_product` and `save_link_core` (same save twice answers "saved";
+   answers `needs_details`). If 0.8.2's `20261231000009_v082_resave.sql` isn't in yet, run that first.
+2. Deploy the functions from the 0.8.4 folder: `quick-save.js`, `enrich-video.js`, `track-accounts.js` and
+   `telegram-webhook.js` (each is one file; keep JWT checking off for quick-save, track-accounts and telegram-webhook as
+   before).
+3. Upload the web build (`video-library-web-0.8.4.zip`) to Pages; `/download` then has the 0.8.4 extension and APK.
+4. Load the new extension (unzip over the old folder, press reload on `chrome://extensions`, then reload open YouTube,
+   TikTok and Instagram tabs). The Android app has no changes besides its version (0.8.4, versionCode 11, same signing
+   key); installing it is optional.
+Older parts keep working before step 1: saves answer as before, products save without a source, and the Products page
+loads without the new columns.
+
 ## 0.8.3 (web app only), December 2026
 
 Saving on the Save page is much faster:

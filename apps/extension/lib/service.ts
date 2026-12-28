@@ -1,4 +1,4 @@
-import { cleanProductUrl, DEFAULT_AI_SETTINGS, SavePayloadSchema, TimeoutError, withTimeout, type AiSettings, type Breakdown, type ProfileSnapshot, type SavePayload } from '@vl/core';
+import { cleanProductUrl, cutText, DEFAULT_AI_SETTINGS, SavePayloadSchema, TimeoutError, withTimeout, type AiSettings, type Breakdown, type ProfileSnapshot, type SavePayload } from '@vl/core';
 import { extractVideoLinks, isShortLink, parseAccountLink, parseVideoLink } from '../../../supabase/functions/_shared/links';
 import { cleanQuery, likePattern, searchFilter, SEARCH_LIMIT, toHit, type SearchHit } from './search';
 import { mergeNotes, tagName, type QuickPatch } from './quick-tag';
@@ -11,7 +11,7 @@ import { claimUnowned, counts, enqueue, flush, ownedBy, PermanentError, type Que
 import { ACCOUNT_KEY, LAST_ACCOUNT_KEY, memberFrom, sessionStorageKey, storedMember, type LastAccount, type Member } from './account';
 import { friendlyError, SIGNED_OUT, UNREACHABLE } from './errors';
 import { memoryKV, type KV } from './storage';
-import type { AccountStatus, AlertItem, Folder, KnownVideo, Library, LinkOutcome, Msg, Prefs, ProductOutcome, ProductSaveRequest, RecentItem, SaveOutcome, SaveRequest, State, Tag, TrackOutcome } from './messages';
+import type { AccountStatus, AlertItem, Folder, KnownVideo, Library, LinkOutcome, Msg, Prefs, ProductOutcome, ProductSaveRequest, ProductsOutcome, ProductsSaveRequest, RecentItem, SaveOutcome, SaveRequest, State, Tag, TrackOutcome } from './messages';
 
 const AI_KEY = 'vl-ai';
 const SNAP_KEY = 'vl-snapshots';
@@ -145,7 +145,7 @@ export class Service {
     const m = await this.noteMember(await this.member());
     const [queue, after, last] = await Promise.all([counts(this.db, m?.id ?? null), loadConfig(this.kv), m ? Promise.resolve(null) : this.lastAccount()]);
     return {
-      configured: true, signedIn: !!m, email: m?.email ?? undefined, userId: m?.id, displayName: m?.name ?? undefined,
+      configured: true, signedIn: !!m, email: m?.email ?? undefined, userId: m?.id, displayName: m?.name ?? undefined, provider: m?.provider,
       defaultLibraryId: after?.defaultLibraryId, webAppUrl: config.webAppUrl, queue, lastAccount: last,
     };
   }
@@ -272,15 +272,20 @@ export class Service {
     return ids.length;
   }
 
-  /** True when Google sign-in is turned on in this Supabase project. */
+  /**
+   * False only when this Supabase project says Google sign-in is off. When the settings can't be read (offline, slow),
+   * "Continue with Google" still shows (0.8.4): hiding it left people who made their account with Google signing in
+   * with an email and password instead, into another account.
+   */
   async googleAvailable(): Promise<boolean> {
     const config = await loadConfig(this.kv);
     if (!config) return false;
     try {
       const r = await this.fetcher(`${config.supabaseUrl}/auth/v1/settings`, { headers: { apikey: config.anonKey } });
+      if (!r.ok) return true;
       const j = (await r.json()) as { external?: { google?: boolean } };
-      return r.ok && j.external?.google === true;
-    } catch { return false; }
+      return j.external?.google !== false;
+    } catch { return true; }
   }
 
   async signInWithGoogle(): Promise<void> {
@@ -524,7 +529,7 @@ export class Service {
     if (!me) return []; // another account's saves are never listed
     const queued = (await this.db.queue.orderBy('created_at').reverse().toArray()).filter((q) => ownedBy(q, me.id)).slice(0, limit);
     const items: RecentItem[] = queued.map((q) => ({
-      key: q.client_id, platform: q.payload.platform, url: q.payload.url, title: q.payload.title ?? q.payload.caption?.slice(0, 120) ?? null,
+      key: q.client_id, platform: q.payload.platform, url: q.payload.url, title: q.payload.title ?? (q.payload.caption ? cutText(q.payload.caption, 120) : undefined) ?? null,
       status: q.status === 'failed' ? 'failed' : 'waiting', detail: q.last_error ? friendlyError(q.last_error) : undefined, at: new Date(q.created_at).toISOString(),
     }));
     if (items.length < limit) {
@@ -534,7 +539,7 @@ export class Service {
         const { data, error } = await withTimeout(sb.from('videos').select('id, platform, url, title, caption, created_at, library_id, libraries(name)')
           .eq('saved_by', uid).order('created_at', { ascending: false }).limit(limit - items.length), TIMEOUTS.recent);
         if (!error) for (const v of (data ?? []) as any[]) items.push({
-          key: v.id, videoId: v.id, platform: v.platform, url: v.url, title: v.title ?? v.caption?.slice(0, 120) ?? null,
+          key: v.id, videoId: v.id, platform: v.platform, url: v.url, title: v.title ?? (v.caption ? cutText(v.caption, 120) : undefined) ?? null,
           status: 'saved', libraryId: v.library_id ?? undefined, libraryName: v.libraries?.name ?? undefined, at: v.created_at,
         });
       } catch { /* offline or signed out: the outbox alone */ }
@@ -689,7 +694,7 @@ export class Service {
       const { data, error } = await withTimeout(sb.from('videos').select('id, title, caption, thumbnail_url, library_id, libraries(name)').eq('id', video_id).maybeSingle(), TIMEOUTS.lookup);
       const d = data as any;
       if (error || !d) return null;
-      return { videoId: d.id, title: d.title ?? (d.caption ? String(d.caption).slice(0, 120) : null), thumbnail_url: d.thumbnail_url ?? null, libraryId: d.library_id, libraryName: d.libraries?.name ?? '' };
+      return { videoId: d.id, title: d.title ?? (d.caption ? cutText(String(d.caption), 120) : null), thumbnail_url: d.thumbnail_url ?? null, libraryId: d.library_id, libraryName: d.libraries?.name ?? '' };
     } catch { return null; }
   }
 
@@ -928,15 +933,32 @@ export class Service {
   }
 
   /**
-   * Saves a product the page shows (TikTok Shop link on a video, or a product page) in the default library, and links
-   * it to the video on the page: the video is saved first if it isn't in the library yet. The same link saved again is
-   * the same product (the database finds it), and nothing someone typed about it is overwritten.
+   * Saves a product the page shows (a TikTok Shop link, YouTube's product list or a shop link in its description, an
+   * Instagram product tag) in the default library, linked to the video on the page: the video is saved first if it
+   * isn't in the library yet. The same link saved again is the same product (the database finds it), and nothing
+   * someone typed about it is overwritten.
    */
   async saveProduct(req: ProductSaveRequest): Promise<ProductOutcome> {
-    const name = req.product.name.replace(/\s+/g, ' ').trim().slice(0, 200);
-    if (!name) return { ok: false, error: 'This product has no name to save' };
-    const url = req.product.url ? cleanProductUrl(req.product.url) : null;
-    if (req.product.url && !url) return { ok: false, error: 'This product link is not a web link' };
+    const r = await this.saveProducts({ products: [{ ...req.product, source: req.source }], read: req.read, video_id: req.video_id, library_id: req.library_id });
+    if (!r.ok) return r;
+    const one = r.results[0]!;
+    if (!one.ok) return { ok: false, error: one.error };
+    return { ok: true, productId: one.productId, created: one.created, linked: r.linked, libraryName: r.libraryName, note: r.note };
+  }
+
+  /** Several products ticked on one page (0.8.4): the video is saved once, then each product in turn. */
+  async saveProducts(req: ProductsSaveRequest): Promise<ProductsOutcome> {
+    const items = (req.products ?? []).slice(0, 20).map((p) => {
+      const name = String(p.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      const url = p.url ? cleanProductUrl(p.url) : null;
+      if (!name) return { error: 'This product has no name to save' };
+      if (p.url && !url) return { error: 'This product link is not a web link' };
+      return { name, url, p };
+    });
+    if (!items.length) return { ok: false, error: 'No product to save' };
+    // Nothing that can be saved: say why before the video is saved for nothing
+    const bad = items.find((it): it is { error: string } => 'error' in it);
+    if (bad && items.every((it) => 'error' in it)) return { ok: false, error: bad.error };
     const target = await this.saveTarget(req.library_id);
     if ('error' in target) return { ok: false, error: target.error };
     let video_id = req.video_id;
@@ -946,23 +968,32 @@ export class Service {
       if (saved.ok && saved.status === 'saved') video_id = saved.videoId;
       else note = saved.ok ? 'The video is waiting to send, so the product is saved without it for now' : `The video couldn't be saved (${saved.error}), so the product is saved on its own`;
     }
-    try {
-      const sb = await this.sb();
-      const { data, error } = await withTimeout(sb.rpc('save_product', { p: {
-        library_id: target.library_id, name, url, video_id: video_id ?? null, price_text: req.product.price_text?.slice(0, 60) ?? null,
-        price: req.product.price != null && Number.isFinite(req.product.price) ? String(req.product.price) : null, currency: req.product.currency ?? null,
-      } }), TIMEOUTS.save, SLOW);
-      if (error) {
-        const missing = /save_product|PGRST202|function/i.test(error.message);
-        return { ok: false, error: missing ? 'The library needs the 0.8 database update before products can be saved from pages' : error.message };
+    let sb: Awaited<ReturnType<Service['sb']>>;
+    try { sb = await this.sb(); } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
+    const results: Extract<ProductsOutcome, { ok: true }>['results'] = [];
+    for (const it of items) {
+      if ('error' in it) { results.push({ ok: false, error: it.error! }); continue; }
+      const { p } = it;
+      try {
+        const { data, error } = await withTimeout(sb.rpc('save_product', { p: {
+          library_id: target.library_id, name: it.name, url: it.url, video_id: video_id ?? null, price_text: p.price_text?.slice(0, 60) ?? null,
+          price: p.price != null && Number.isFinite(p.price) ? String(p.price) : null, currency: p.currency ?? null,
+          shop_name: p.shop_name?.replace(/\s+/g, ' ').trim().slice(0, 120) || null, source: p.source ?? null,
+        } }), TIMEOUTS.save, SLOW);
+        if (error) {
+          const missing = /save_product|PGRST202|function/i.test(error.message);
+          results.push({ ok: false, error: missing ? 'The library needs the 0.8 database update before products can be saved from pages' : error.message });
+          continue;
+        }
+        const d = (data ?? {}) as { product_id?: string; created?: boolean };
+        results.push(d.product_id ? { ok: true, productId: d.product_id, created: !!d.created } : { ok: false, error: 'The library did not answer' });
+      } catch (e) {
+        results.push({ ok: false, error: e instanceof Error ? e.message : String(e) });
       }
-      const d = (data ?? {}) as { product_id?: string; created?: boolean; linked?: boolean };
-      if (!d.product_id) return { ok: false, error: 'The library did not answer' };
-      return { ok: true, productId: d.product_id, created: !!d.created, linked: !!d.linked, libraryName: target.lib?.name ?? 'your library', note };
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
+    return { ok: true, libraryName: target.lib?.name ?? 'your library', linked: !!video_id, note, results };
   }
+
 
   async getPrefs(): Promise<Prefs> {
     try {
@@ -1017,6 +1048,7 @@ export class Service {
       case 'get-prefs': return this.getPrefs();
       case 'set-prefs': return this.setPrefs(msg.prefs);
       case 'save-product': return this.saveProduct(msg.request);
+      case 'save-products': return this.saveProducts(msg.request);
       default: throw new Error('Unknown message');
     }
   }

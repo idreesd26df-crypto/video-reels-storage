@@ -1,6 +1,6 @@
-import { readPage, pickReader, youtubeLiveTitle, youtubeId, youtubeCaptionTrack, json3Url, parseJson3, readTikTokProfile, tiktokProfileHandle, orFallback, readTikTokProducts, tiktokProductId, type ProductRead } from '@vl/core';
-import type { AccountStatus, Folder, KnownVideo, Prefs, ProductOutcome, SaveOutcome, Tag, TrackOutcome } from '../lib/messages';
-import { BAG_ICON, openProductPanel, PRODUCT_CSS, productButtonLabel, productResultText } from '../lib/product-page';
+import { readPage, pickReader, youtubeLiveTitle, youtubeId, youtubeCaptionTrack, json3Url, parseJson3, readTikTokProfile, tiktokProfileHandle, orFallback, readPageProducts, readTikTokProducts, tiktokProductId, type ProductRead } from '@vl/core';
+import type { AccountStatus, Folder, KnownVideo, Prefs, ProductOutcome, ProductsOutcome, ProductsSaveRequest, SaveOutcome, Tag, TrackOutcome } from '../lib/messages';
+import { BAG_ICON, openPickPanel, openProductPanel, PRODUCT_CSS, productButtonLabel, productResultText, productsButtonLabel } from '../lib/product-page';
 import { openQuickPanel, PANEL_CSS } from '../lib/page-panel';
 import { profilePage, trackLabel } from '../lib/profile-page';
 import { knownLabel, outcomeText } from '../lib/menus';
@@ -129,10 +129,12 @@ export default defineContentScript({
      */
     const VARS = ['--vl-top', '--vl-left', '--vl-right', '--vl-bottom', '--vl-tag-top', '--vl-tag-bottom', '--vl-panel-top', '--vl-panel-bottom', '--vl-panel-max'];
     let placedAt = '';
+    /** Where the buttons sit on a YouTube watch page (null elsewhere): the Products button goes under them, on the player. */
+    let placed: { top: number } | { bottom: number } | null = null;
     function place() {
       const here = new URL(location.href);
       const watch = /(^|\.)youtube\.com$/.test(here.hostname) && here.pathname === '/watch' && mode === 'save';
-      if (!watch) { if (placedAt) { VARS.forEach((v) => host.style.removeProperty(v)); placedAt = ''; } return; }
+      if (!watch) { placed = null; if (placedAt) { VARS.forEach((v) => host.style.removeProperty(v)); placedAt = ''; syncProdBtn(); } return; }
       const el = document.getElementById('movie_player') ?? document.querySelector('ytd-watch-flexy #player');
       const r = el?.getBoundingClientRect();
       const p = playerPlacement(r ? { top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null, { width: window.innerWidth, height: window.innerHeight });
@@ -141,10 +143,12 @@ export default defineContentScript({
             '--vl-panel-top': `${p.top + 88}px`, '--vl-panel-bottom': 'auto', '--vl-panel-max': `calc(100vh - ${p.top + 108}px)` }
         : { '--vl-top': 'auto', '--vl-left': `${p.left}px`, '--vl-right': 'auto', '--vl-bottom': `${p.bottom}px`, '--vl-tag-top': 'auto', '--vl-tag-bottom': `${p.bottom + 48}px`,
             '--vl-panel-top': 'auto', '--vl-panel-bottom': `${p.bottom + 88}px`, '--vl-panel-max': 'calc(100vh - 200px)' };
+      placed = 'top' in p ? { top: p.top } : { bottom: p.bottom };
       const key = JSON.stringify(vars);
       if (key === placedAt) return;
       placedAt = key;
       for (const [k, v] of Object.entries(vars)) host.style.setProperty(k, v);
+      syncProdBtn();
     }
     let placeFrame = 0;
     const placeSoon = () => { if (!placeFrame) placeFrame = requestAnimationFrame(() => { placeFrame = 0; if (host.isConnected) place(); }); };
@@ -165,18 +169,28 @@ export default defineContentScript({
       const show = mode === 'save' && products.length > 0 && !orphaned && prefs.productButton !== false;
       prodBtn.hidden = !show;
       if (!show) return;
-      prodBtn.style.bottom = tagBtn.hidden ? '144px' : '184px';
+      // Under the Save (and Tag) buttons: on the player on YouTube watch pages, else above them bottom right
+      const step = tagBtn.hidden ? 48 : 88;
+      if (placed && 'top' in placed) Object.assign(prodBtn.style, { top: `${placed.top + step}px`, bottom: 'auto', left: 'var(--vl-left, auto)', right: 'auto' });
+      else if (placed) Object.assign(prodBtn.style, { top: 'auto', bottom: `${placed.bottom + step}px`, left: 'var(--vl-left, auto)', right: 'auto' });
+      else Object.assign(prodBtn.style, { top: 'auto', left: '', right: '', bottom: tagBtn.hidden ? '144px' : '184px' });
       if (prodBtn.dataset.state !== 'busy' && prodBtn.dataset.state !== 'done') {
         prodBtn.innerHTML = `${BAG_ICON}<span></span>`;
-        prodBtn.querySelector('span')!.textContent = productButtonLabel(products);
-        prodBtn.title = products.length > 1 ? 'Pick a product on this video to save' : `Save ${products[0]!.name} to Products, linked to this video`;
+        prodBtn.querySelector('span')!.textContent = pickList() ? productsButtonLabel(products) : productButtonLabel(products);
+        prodBtn.title = pickList() ? 'Tick the products shown for this video and save them to Products' : products.length > 1 ? 'Pick a product on this video to save' : `Save ${products[0]!.name} to Products, linked to this video`;
       }
     }
-    /** Reads the products the page shows (TikTok only). Cheap: it only looks at links already on the page. */
-    function scanProducts() {
+    /** True on YouTube and Instagram (and TikTok videos with several products): a list to tick instead of one button. */
+    const pickList = () => mode === 'save' && (!/(^|\.)tiktok\.com$/.test(location.hostname) || products.length > 1);
+    /** Reads the products the page shows. Cheap: it only looks at what is already on the page; nothing is fetched. */
+    function readProductsNow(): ProductRead[] {
       const url = new URL(location.href);
+      if (/(^|\.)tiktok\.com$/.test(url.hostname)) return mode === 'product' || pickReader(url) ? readTikTokProducts(document, url) : [];
+      return pickReader(url) ? readPageProducts(document, url) : [];
+    }
+    function scanProducts() {
       const before = products.map((p) => p.id).join();
-      products = /(^|\.)tiktok\.com$/.test(url.hostname) && (mode === 'product' || pickReader(url)) ? readTikTokProducts(document, url) : [];
+      products = readProductsNow();
       if (products.map((p) => p.id).join() === before) return;
       if (mode === 'product' && (!btn.dataset.state || btn.dataset.state === 'known')) idle();
       syncProdBtn();
@@ -186,15 +200,30 @@ export default defineContentScript({
       const onVideo = mode === 'save';
       const read = onVideo && !inLibrary ? readPage(document, new URL(location.href)) ?? undefined : undefined;
       const r = await ask<{ ok: boolean; data?: ProductOutcome; error?: string }>({ type: 'save-product', request: {
-        product: { name: p.name, url: p.url, price_text: p.price?.text ?? null, price: p.price?.price ?? null, currency: p.price?.currency ?? null },
-        read, video_id: onVideo ? inLibrary?.video_id : undefined,
+        product: { name: p.name, url: p.url || null, price_text: p.price?.text ?? null, price: p.price?.price ?? null, currency: p.price?.currency ?? null, shop_name: p.merchant ?? null },
+        source: p.source, read, video_id: onVideo ? inLibrary?.video_id : undefined,
       } }, ANSWER_MS);
       if (r.kind === 'orphaned') { markOrphaned(); return { ok: false, text: 'The extension was updated; reload the page' }; }
       const out: ProductOutcome = r.kind === 'answer' && r.value?.ok && r.value.data ? r.value.data
         : { ok: false, error: r.kind === 'timeout' ? NO_ANSWER : r.kind === 'error' ? r.error : r.value?.error ?? 'No answer from the extension' };
-      if (out.ok && read) { knownFor = ''; void checkKnown(); } // the video was saved with it: show "Saved" on the button
+      if (out.ok && read) { knownFor = ''; void checkKnown(true); } // the video was saved with it: show "Saved" on the button
       return { ok: out.ok, text: productResultText(out) };
     }
+    /** Saves the ticked products (or one typed by hand), linked to the video on the page (saved first if needed). */
+    async function saveProducts(list: ProductsSaveRequest['products']): Promise<ProductsOutcome> {
+      const read = !inLibrary ? readPage(document, new URL(location.href)) ?? undefined : undefined;
+      const r = await ask<{ ok: boolean; data?: ProductsOutcome; error?: string }>({ type: 'save-products', request: { products: list, read, video_id: inLibrary?.video_id } }, ANSWER_MS);
+      if (r.kind === 'orphaned') { markOrphaned(); return { ok: false, error: 'The extension was updated; reload the page' }; }
+      const out: ProductsOutcome = r.kind === 'answer' && r.value?.ok && r.value.data ? r.value.data
+        : { ok: false, error: r.kind === 'timeout' ? NO_ANSWER : r.kind === 'error' ? r.error : r.value?.error ?? 'No answer from the extension' };
+      if (out.ok && read) { knownFor = ''; void checkKnown(true); }
+      return out;
+    }
+    const openPicker = () => openPickPanel(root, products, {
+      save: saveProducts,
+      rescan: () => { products = readProductsNow(); syncProdBtn(); return products; },
+      videoUrl: readPage(document, new URL(location.href))?.url ?? location.href,
+    });
     idle();
     let resetTimer: number | undefined;
     let guardTimer: number | undefined;
@@ -291,6 +320,7 @@ export default defineContentScript({
 
     prodBtn.addEventListener('click', async () => {
       if (orphaned || !ctx.isValid || !products.length || prodBtn.dataset.state === 'busy') return;
+      if (pickList()) { openPicker(); return; }
       if (products.length > 1) { openProductPanel(root, products, saveProduct, true); return; }
       prodBtn.dataset.state = 'busy'; prodBtn.innerHTML = '<span class="spin" aria-hidden="true" style="border-color:#ea580c;border-right-color:transparent"></span><span>Saving product…</span>';
       const r = await saveProduct(products[0]!);
@@ -302,12 +332,13 @@ export default defineContentScript({
     });
 
     /** Asks the extension whether this video is already saved (quietly; nothing shows if it can't tell). */
-    async function checkKnown() {
+    /** keepPanel: the same video was just saved with a product, so the open product panel stays (with its result). */
+    async function checkKnown(keepPanel = false) {
       const read = readPage(document, new URL(location.href));
       const key = read ? `${read.platform}:${read.platform_id}` : '';
       if (key === knownFor) return;
       knownFor = key; known = null; inLibrary = null;
-      root.querySelector('.panel')?.remove();
+      if (!keepPanel) root.querySelector('.panel')?.remove();
       if (btn.dataset.state !== 'busy') idle();
       syncTagBtn();
       if (!read) return;
@@ -387,6 +418,10 @@ export default defineContentScript({
 
     const onMessage = (msg: any, _s: unknown, reply: (r: unknown) => void) => {
       if (msg?.type === 'read-page') { reply({ ok: true, data: readPage(document, new URL(location.href)) }); return; }
+      // The popup's Products section: what this page shows now (read fresh, nothing fetched)
+      if (msg?.type === 'read-products') { let list: ProductRead[] = []; try { list = readProductsNow(); } catch { /* none */ } reply({ ok: true, data: list }); return; }
+      // The popup's "Products" button: the same panel on the page
+      if (msg?.type === 'open-products') { const ok = !orphaned && mode === 'save' && pickReader(new URL(location.href)) !== null; if (ok) { if (!host.isConnected) document.documentElement.appendChild(host); products = readProductsNow(); syncProdBtn(); openPicker(); } reply({ ok }); return; }
       if (msg?.type === 'read-transcript') {
         Promise.race([transcript(), new Promise<undefined>((r) => setTimeout(() => r(undefined), 4000))]).then((t) => reply({ ok: true, data: t ?? null }));
         return true;
@@ -444,7 +479,9 @@ export default defineContentScript({
       // YouTube fills the new video's heading a moment after moving: name it on the button once it's there
       if (mode === 'save' && (!btn.dataset.state || btn.dataset.state === 'known') && (watchedTitle() ?? '') !== labelFor) idle();
       const age = Date.now() - navAt;
-      if (age < 20000 || (age < 120000 && Math.floor(age / 1000) % 5 === 0)) scanProducts();
+      // YouTube and Instagram show their product list only when it's opened, maybe minutes in: keep looking every 5 s there
+      const later = age < 120000 || !/(^|\.)tiktok\.com$/.test(location.hostname);
+      if (age < 20000 || (later && Math.floor(age / 1000) % 5 === 0)) scanProducts();
     };
     // Settings for the page button (tag panel, Track button); the defaults hold until they arrive
     void ask<{ ok: boolean; data?: Prefs | null }>({ type: 'get-prefs' }, 4000).then((r) => {

@@ -11,6 +11,8 @@ export interface SaveRequest {
 }
 export interface SaveResult {
   status: 'saved' | 'exists'; video_id: string; library_id: string; library_name: string; message: string; saved_by_name?: string | null;
+  /** The video has no title yet (0.8.4 databases say so): its details are asked for, also when it was already saved. */
+  needs_details?: boolean;
   /** Which way it went: straight to the database (rpc) or through the quick-save function. */
   route?: SaveRoute['kind'];
 }
@@ -161,7 +163,8 @@ async function rpcSave(p: SavePayload, f: typeof fetch, timeoutMs: number): Prom
     try { j = await res.json(); } catch { if (ctrl.signal.aborted) throw new TransientError('The library took too long to answer'); }
     if (!res.ok) throw rpcFailure(res.status, j);
     if (!j || (j.status !== 'saved' && j.status !== 'exists') || typeof j.video_id !== 'string') throw new TransientError('The library\'s answer was cut off; checking again');
-    return { status: j.status, video_id: j.video_id, library_id: j.library_id, library_name: j.library_name, saved_by_name: j.saved_by_name ?? null, message: saveMessage(j), route: 'rpc' };
+    return { status: j.status, video_id: j.video_id, library_id: j.library_id, library_name: j.library_name, saved_by_name: j.saved_by_name ?? null, message: saveMessage(j), route: 'rpc',
+      ...(typeof j.needs_details === 'boolean' ? { needs_details: j.needs_details } : {}) };
   } finally { clearTimeout(timer); }
 }
 
@@ -173,11 +176,17 @@ export const ENRICH_RETRY_MS = 20_000;
  * anyone waiting on it. A failed ask (no connection, server busy or starting) is tried once more a little later.
  */
 export function enrichSoon(videoId: string, f: typeof fetch = fetch, retryMs = ENRICH_RETRY_MS): Promise<boolean> {
+  const answered = (res: Response) => res.ok || (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429); // a refusal won't change
   const once = async (): Promise<boolean> => {
-    try {
-      const res = await f(functionsUrl('enrich-video'), { method: 'POST', headers: await authHeaders(), body: JSON.stringify({ videoId }), keepalive: true });
-      return res.ok || (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429); // a refusal won't change
-    } catch { return false; }
+    let init: RequestInit;
+    try { init = { method: 'POST', headers: await authHeaders(), body: JSON.stringify({ videoId }) }; } catch { return false; }
+    // keepalive lets the ask finish if the page is closed; some browsers refuse it for a request that needs a CORS
+    // check (this one does: it carries the login), so a refused keepalive ask is sent again as a plain one at once
+    try { return answered(await f(functionsUrl('enrich-video'), { ...init, keepalive: true })); }
+    catch (e) {
+      if (!(e instanceof TypeError)) return false;
+      try { return answered(await f(functionsUrl('enrich-video'), init)); } catch { return false; }
+    }
   };
   return once().then((ok) => ok ? true : new Promise<boolean>((r) => setTimeout(() => void once().then(r), retryMs)));
 }
@@ -195,7 +204,8 @@ export async function saveLink(req: SaveRequest, f: typeof fetch = fetch, timeou
     try {
       const r = await rpcSave(savePayload(route.link, req), f, timeoutMs);
       // Details and friends' alerts follow by themselves; the row shows "Saved" now
-      if (r.status === 'saved') void enrichSoon(r.video_id, f);
+      // (also for a video already there that still has no title, e.g. one whose details never came)
+      if (r.status === 'saved' || r.needs_details === true) void enrichSoon(r.video_id, f);
       return r;
     } catch (e) {
       if (!(e instanceof MissingRpc)) throw e;

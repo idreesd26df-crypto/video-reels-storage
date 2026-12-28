@@ -146,11 +146,12 @@ Deno.serve(async (req) => {
 
   const message = saveMessage(saved);
 
-  if (saved.status === 'saved') {
+  // A new save gets its details and friends' alerts; one already there without a title (0.8.4) gets its details again
+  if (saved.status === 'saved' || saved.needs_details === true) {
     const work = (async () => {
       const [video] = await background.select('videos', `id=eq.${saved.video_id}&select=*`);
       if (video) await enrichVideo(background, video);
-      await notifyFriends(background, saved.video_id);
+      if (saved.status === 'saved') await notifyFriends(background, saved.video_id);
     })().catch(() => undefined);
     // @ts-ignore EdgeRuntime exists in Supabase's runtime
     if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(work); else await work;

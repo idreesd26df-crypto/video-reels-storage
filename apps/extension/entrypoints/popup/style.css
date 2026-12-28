@@ -89,3 +89,13 @@ html.options-page, body.options { width: auto; min-height: 100vh; background: va
 .acct-hint { padding: 4px 8px 2px; margin: 0; }
 .account-card .avatar { width: 36px; height: 36px; font-size: 15px; }
 .options-auth .auth { padding: 8px 4px; }
+
+/* 0.8.4: Products (N) under the video */
+.products-card { padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
+.products-toggle { justify-self: start; }
+.plist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 180px; overflow: auto; }
+.plist .check { display: flex; gap: 8px; align-items: flex-start; }
+.plist .check strong { display: block; font-weight: 600; }
+
+/* 0.8.4: which account and library a save goes to */
+.who { margin: 0; padding: 6px 10px; border-radius: var(--r); background: var(--accent-soft); color: var(--accent); font-weight: 600; overflow-wrap: anywhere; }

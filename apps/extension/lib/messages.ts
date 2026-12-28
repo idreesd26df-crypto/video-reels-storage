@@ -1,4 +1,4 @@
-import type { AiSettings, Breakdown, ProfileSnapshot, ReadResult, TagKind } from '@vl/core';
+import type { AiSettings, Breakdown, ProductSource, ProfileSnapshot, ReadResult, TagKind } from '@vl/core';
 import type { BadgeMode } from './badge';
 import type { QuickPatch } from './quick-tag';
 
@@ -60,16 +60,32 @@ export type Msg =
   | { type: 'get-prefs' }
   | { type: 'set-prefs'; prefs: Partial<Prefs> }
   | { type: 'open-web'; path: string }
-  | { type: 'save-product'; request: ProductSaveRequest };
+  | { type: 'save-product'; request: ProductSaveRequest }
+  | { type: 'save-products'; request: ProductsSaveRequest };
 
 /** A product the page shows, to save in the default library (and link to the video on the page, saving it first if needed). */
+/** One product as a page shows it (or as typed by hand), ready for save_product. */
+export interface ProductInput { name: string; url: string | null; price_text?: string | null; price?: number | null; currency?: string | null; shop_name?: string | null }
 export interface ProductSaveRequest {
-  product: { name: string; url: string | null; price_text?: string | null; price?: number | null; currency?: string | null };
+  product: ProductInput;
+  /** How it was read (TikTok, YouTube or Instagram page, a YouTube description, or typed by hand). */
+  source?: ProductSource;
   /** The video on the page, saved first when it isn't in the library yet. */
   read?: ReadResult;
   video_id?: string;
   library_id?: string;
 }
+
+/** Several products ticked on one page: the video is saved (if needed) once, then each product is saved and linked. */
+export interface ProductsSaveRequest {
+  products: (ProductInput & { source?: ProductSource })[];
+  read?: ReadResult;
+  video_id?: string;
+  library_id?: string;
+}
+export type ProductsOutcome =
+  | { ok: true; libraryName: string; linked: boolean; note?: string; results: ({ ok: true; productId: string; created: boolean } | { ok: false; error: string })[] }
+  | { ok: false; error: string };
 
 export type ProductOutcome =
   | { ok: true; productId: string; created: boolean; linked: boolean; libraryName: string; note?: string }
@@ -102,6 +118,8 @@ export interface State {
   userId?: string;
   /** The name chosen in the web app, else the one from Google or sign-up. */
   displayName?: string;
+  /** How the signed-in account signs in: "google" or "email" (0.8.4). */
+  provider?: string;
   /** Signed out: who was signed in last and why (the sign-in screen says so). */
   lastAccount?: import('./account').LastAccount | null;
   defaultLibraryId?: string;

@@ -72,7 +72,8 @@ describe('Save product on a TikTok video', () => {
     prod.click();
     await tick(5);
     const sent = t.runtime.sendMessage.mock.calls.map((c: any[]) => c[0]).find((m: any) => m.type === 'save-product');
-    expect(sent.request.product).toEqual({ name: 'Made-up Mini Blender Bottle', url: 'https://www.tiktok.com/view/product/1729384756123456789', price_text: '$19.99', price: 19.99, currency: null });
+    expect(sent.request.product).toEqual({ name: 'Made-up Mini Blender Bottle', url: 'https://www.tiktok.com/view/product/1729384756123456789', price_text: '$19.99', price: 19.99, currency: null, shop_name: null });
+    expect(sent.request.source).toBe('tiktok_page');
     expect(sent.request.read).toMatchObject({ platform: 'tiktok', platform_id: '7300000000000000001' }); // the video is saved with it
     expect(prod.textContent).toMatch(/Saved to Products in Made Up Library, linked to this video/);
   });
@@ -85,20 +86,28 @@ describe('Save product on a TikTok video', () => {
     await tick(1100);
     expect(prod.hidden).toBe(false);
   });
-  it('lets you pick when the video shows several products', async () => {
+  it('lets you tick which ones to save when the video shows several products (0.8.4: Products (N))', async () => {
     document.body.innerHTML = PRODUCT_LINK + '<a href="/view/product/2222222222222222222">Made-up Desk Fan <b>A$24.95</b></a>';
-    const t = await start((m) => Promise.resolve(m.type === 'save-product' ? PRODUCT_SAVED : { ok: true, data: null }));
+    const many = { ok: true, data: { ok: true, libraryName: 'Made Up Library', linked: true, results: [{ ok: true, productId: 'p-2', created: true }] } };
+    const t = await start((m) => Promise.resolve(m.type === 'save-products' ? many : { ok: true, data: null }));
     const root = t.btn.getRootNode() as ShadowRoot;
     await tick(5);
-    root.querySelector<HTMLButtonElement>('.prodbtn')!.click();
-    const rows = root.querySelectorAll('.ppanel .prow');
+    const prod = root.querySelector<HTMLButtonElement>('.prodbtn')!;
+    expect(prod.textContent).toBe('Products (2)');
+    prod.click();
+    const rows = root.querySelectorAll<HTMLLabelElement>('.ppanel .pick');
     expect(rows).toHaveLength(2);
     expect(rows[1]!.textContent).toContain('A$24.95');
-    rows[1]!.querySelector<HTMLButtonElement>('.psave')!.click();
+    rows[0]!.querySelector<HTMLInputElement>('input')!.click(); // untick the first
+    const save = root.querySelector<HTMLButtonElement>('.ppanel .psave')!;
+    expect(save.textContent).toBe('Save 1 product');
+    save.click();
     await tick(5);
-    const sent = t.runtime.sendMessage.mock.calls.map((c: any[]) => c[0]).find((m: any) => m.type === 'save-product');
-    expect(sent.request.product).toMatchObject({ name: 'Made-up Desk Fan', currency: 'AUD', price: 24.95 });
-    expect(rows[1]!.querySelector('.pres')!.textContent).toMatch(/Saved to Products/);
+    const sent = t.runtime.sendMessage.mock.calls.map((c: any[]) => c[0]).find((m: any) => m.type === 'save-products');
+    expect(sent.request.products).toHaveLength(1);
+    expect(sent.request.products[0]).toMatchObject({ name: 'Made-up Desk Fan', currency: 'AUD', price: 24.95, source: 'tiktok_page' });
+    expect(sent.request.read).toMatchObject({ platform: 'tiktok' });
+    expect(root.querySelector('.ppanel .pres')!.textContent).toBe('Saved 1 product in Made Up Library, linked to this video');
   });
   it('turns off in Settings, in open tabs too, without a reload', async () => {
     document.body.innerHTML = PRODUCT_LINK;

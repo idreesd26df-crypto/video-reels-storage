@@ -1,4 +1,5 @@
 // Library search for the popup, kept free of chrome.* and of the client so it can be tested.
+import { cutText, tidyHashtags } from '@vl/core';
 
 /** At most this many results in the popup. */
 export const SEARCH_LIMIT = 20;
@@ -44,7 +45,7 @@ export function toHit(r: any): SearchHit {
   const title = (r.title ?? r.caption ?? null) as string | null;
   return {
     id: r.id, platform: r.platform, format: r.format, url: r.url,
-    title: title ? title.replace(/\s+/g, ' ').trim().slice(0, 140) : null,
+    title: title ? cutText(tidyHashtags(title), 140) : null,
     thumbnail_url: typeof r.thumbnail_url === 'string' && /^https:\/\//.test(r.thumbnail_url) ? r.thumbnail_url : null,
     creator: r.accounts ? (r.accounts.display_name ?? (r.accounts.handle?.startsWith('UC') ? null : `@${String(r.accounts.handle).replace(/^@/, '')}`)) : null,
     tags: (r.video_tags ?? []).flatMap((t: any) => (t.tags?.name ? [t.tags.name as string] : [])).slice(0, 4),

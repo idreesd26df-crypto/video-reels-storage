@@ -498,11 +498,15 @@ kbd { font: 500 11px/1 var(--mono); padding: 2px 5px; border-radius: 5px; backgr
 .paste-product { display: grid; gap: var(--s2); }
 .paste-product.card { padding: var(--s3) var(--s4); }
 .paste-product-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) 110px auto; gap: var(--s2); align-items: center; }
+/* 0.8.4: "Found in video" takes its own line under the link, name and price */
+.paste-product-row > input[aria-label="Found in video"] { grid-column: 1 / 4; }
+.paste-product-row > input[aria-label="Found in video"] + .btn { grid-column: 4; grid-row: 1; }
 .input-with-btn { position: relative; }
 .input-with-btn .input { padding-right: 70px; }
 .input-with-btn .btn { position: absolute; right: 3px; top: 50%; translate: 0 -50%; }
 .drawer .paste-product-row, .modal .paste-product-row { grid-template-columns: 1fr; }
-@media (max-width: 720px) { .paste-product-row { grid-template-columns: 1fr; } .paste-product-row .paste-price { max-width: none; } }
+.drawer .paste-product-row > *, .modal .paste-product-row > * { grid-column: auto !important; grid-row: auto !important; }
+@media (max-width: 720px) { .paste-product-row { grid-template-columns: 1fr; } .paste-product-row > * { grid-column: auto !important; grid-row: auto !important; } .paste-product-row .paste-price { max-width: none; } }
 @media (max-width: 720px) { .input-with-btn .input { height: 52px; } }
 /* Toasts never cover the bar or the sticky Save button they report on */
 @media (max-width: 720px) {
@@ -527,3 +531,7 @@ kbd { font: 500 11px/1 var(--mono); padding: 2px 5px; border-radius: 5px; backgr
 .account-actions.compact > .row { gap: 2px; flex-wrap: nowrap; }
 .account-warn { flex-basis: 100%; margin: 0; }
 .account-card .avatar { width: 40px; height: 40px; font-size: 16px; }
+
+/* 0.8.4: which library saves go to and which account is signed in */
+.saving-to { margin: 0 var(--s2) var(--s2); padding: 6px 10px; border-radius: var(--r, 8px); background: var(--accent-soft); color: var(--accent); font-weight: 600; overflow-wrap: anywhere; }
+.save-who { margin: 0; }
