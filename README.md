@@ -1,10 +1,12 @@
-# Video Library v0.8
+# Video Library v0.9
 
 Save competitor videos from YouTube, Shorts, TikTok and Instagram Reels into libraries you share with friends,
 then study them, track the creators and plan your own versions. Free to run: Supabase free tier, a free static
 host, and free AI (Chrome's built-in AI, a free Gemini key, or Ollama on your computer).
 
 Plan, architecture, changelog and schema notes are in [docs/](docs/README.md).
+
+Working on the code: start with [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) and [CLAUDE.md](CLAUDE.md). Every built version is in [releases/](releases/README.md).
 
 What's new in v0.8:
 - **Hook swipe file.** Tick hooks on the Hooks page (or use everything shown) and export them grouped by hook type:

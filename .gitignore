@@ -21,3 +21,9 @@ apps/android/build
 .idea
 dist-functions
 dist-sql
+release-out
+# Built release files kept on purpose (no keys inside; the signing keystore stays ignored)
+!releases/**/*.zip
+!releases/**/*.apk
+.dev.vars
+signing.keystore
