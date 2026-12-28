@@ -7,7 +7,8 @@ export function profilePage(href: string): AccountLink | null {
   // A video page is never a profile page, even where the address looks like one
   const path = u.pathname;
   if (u.searchParams.has('v') || /^\/(watch|embed\/|live\/|shorts\/[A-Za-z0-9_-]{6,})/.test(path) || /\/video\/\d/.test(path)
-    || /^\/([A-Za-z0-9._]+\/)?(reel|reels|p|tv)\//.test(path)) return null;
+    // A single Reel or post has a code after reel/, reels/, p/ or tv/; /<name>/reels/ alone is the profile's Reels tab
+    || /^\/([A-Za-z0-9._]+\/)?(reel|reels|p|tv)\/[A-Za-z0-9_-]{5,}/.test(path)) return null;
   return parseAccountLink(href);
 }
 

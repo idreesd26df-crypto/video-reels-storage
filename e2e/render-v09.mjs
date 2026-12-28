@@ -1,0 +1,355 @@
+// v0.9.0 render and behaviour check, in headless Chromium with every request stubbed (made-up data only):
+// 1. The extension's page script (the built content-scripts/video.js and feed.js) on made-up TikTok and Instagram
+//    profiles and a YouTube channel page, with chrome.* stubbed: only the Track pill and "Creator stats & sort" show,
+//    nothing is cut off at the window's edge (wide and narrow windows), the Instagram Reels tab offers Track, the Sort
+//    panel lists the loaded videos with the page's own numbers (TikTok's list answer read as the page fetched it), sorts
+//    with unknown values last, and its buttons send one message. The page's grid is never reordered.
+// 2. The web app (production build): the Library sort menu (fewest views, engagement…), YouTube Shorts filter, the
+//    Competitors cards (followers, videos, total likes or views, Top 5 / Lowest 5, "—" with a reason) and a creator's
+//    page sortable either way, at phone and desktop sizes in light and dark, with no sideways scroll.
+// Usage: CHROME=/path/to/chrome [ICU_DATA=/path/to/icu/data] node e2e/render-v09.mjs
+//   (needs `npm run build` first: apps/web/dist and apps/extension/.output/chrome-mv3)
+import http from 'node:http';
+import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { join, extname, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const dist = join(here, '..', 'apps', 'web', 'dist');
+const extDir = join(here, '..', 'apps', 'extension', '.output', 'chrome-mv3');
+const fixtures = join(here, '..', 'packages', 'core', 'test', 'fixtures');
+const out = join(here, 'out', 'v09'); mkdirSync(out, { recursive: true });
+const results = [];
+const check = (ok, what) => { results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'}: ${what}`); };
+const launch = () => chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-zygote', ...(process.env.CHROME_SUBPROCESS ? [`--browser-subprocess-path=${process.env.CHROME_SUBPROCESS}`] : [])] });
+
+// ---------- 1. Extension page script on made-up profile pages ----------
+const videoJs = readFileSync(process.env.VIDEO_JS ?? join(extDir, 'content-scripts', 'video.js'), 'utf8'); // VIDEO_JS: check an older build
+const feedJs = readFileSync(join(extDir, 'content-scripts', 'feed.js'), 'utf8');
+const ttList = { itemList: [
+  { id: '7400000000000000001', author: { uniqueId: 'made.up.kitchen' }, createTime: 1766000000, desc: 'Mini blender for dorm smoothies', isPinnedItem: true, stats: { playCount: 4200000, diggCount: 310000, commentCount: 1200, shareCount: 5400, collectCount: 22000 } },
+  { id: '7400000000000000002', author: { uniqueId: 'made.up.kitchen' }, createTime: 1766100000, desc: 'Egg cooker test', stats: { playCount: 12300, diggCount: 2100, commentCount: 40, shareCount: 12, collectCount: 300 } },
+  { id: '7400000000000000003', author: { uniqueId: 'made.up.kitchen' }, createTime: 1766200000, desc: 'Knife sharpener', statsV2: { playCount: '987', diggCount: '900', commentCount: '51', shareCount: '7', collectCount: '60' } },
+] };
+const ytInfo = { platform: 'youtube', handle: '@madeupchef', accountId: '00000000-0000-4000-8000-0000000000d2', tracked: true, libraryName: 'Kitchen gadgets swipe file', lastError: null,
+  stats: { followers: 1230000, following: null, total_likes: null, video_count: 340, total_views: 98000000, source: 'youtube_api', checked_at: new Date(Date.now() - 3 * 3600_000).toISOString() },
+  videos: [
+    { id: 'y1', platform_id: 'madeupV0001', url: 'https://www.youtube.com/watch?v=madeupV0001', title: 'I tested every made-up air fryer', caption: null, published_at: '2026-12-01T00:00:00Z', views: 2400000, likes: 51000, comments: 3100, shares: null, saves: null, checked_at: null },
+    { id: 'y2', platform_id: 'madeupV0002', url: 'https://www.youtube.com/watch?v=madeupV0002', title: 'Made-up knife skills in 60 seconds', caption: null, published_at: '2026-12-10T00:00:00Z', views: 88000, likes: null, comments: 410, shares: null, saves: null, checked_at: null },
+    { id: 'y3', platform_id: 'madeupV0003', url: 'https://www.youtube.com/watch?v=madeupV0003', title: 'Made-up pantry tour', caption: null, published_at: '2026-11-20T00:00:00Z', views: null, likes: null, comments: null, shares: null, saves: null, checked_at: null },
+  ] };
+
+async function profilePage(browser, { url, html, viewport, scheme = 'light', name }) {
+  const ctx = await browser.newContext({ viewport, colorScheme: scheme, serviceWorkers: 'block' });
+  await ctx.addInitScript(([info]) => {
+    window.__sent = [];
+    const answers = {
+      'get-prefs': { badge: 'both', quickPanel: true, trackButton: true, productButton: true },
+      'account-status': null, lookup: null, 'creator-info': info,
+      'creator-send': { ok: true, libraryName: 'Kitchen gadgets swipe file', accountId: '00000000-0000-4000-8000-0000000000d1', videos: 3, saved: 1, already: 0, tracked: true },
+    };
+    const listeners = [];
+    window.chrome = {
+      runtime: { id: 'madeupextensionid', getManifest: () => ({ version: '0.9.0' }), getURL: (p) => `chrome-extension://madeupextensionid/${p}`,
+        sendMessage: async (m) => { window.__sent.push(m); return { ok: true, data: answers[m.type] ?? null }; },
+        onMessage: { addListener: (l) => listeners.push(l), removeListener() {} } },
+      storage: { onChanged: { addListener() {}, removeListener() {} }, local: { get: async () => ({}) } },
+    };
+    window.browser = window.chrome;
+  }, [ytInfo]);
+  // The page-world list reader, as Chrome runs it: before the page's own scripts
+  await ctx.addInitScript({ content: feedJs });
+  await ctx.route('**/*', async (route) => {
+    const u = new URL(route.request().url());
+    if (u.pathname.startsWith('/api/post/item_list')) return route.fulfill({ json: ttList });
+    if (u.href.startsWith(url)) return route.fulfill({ contentType: 'text/html', body: html });
+    return route.fulfill({ status: 404, body: '' });
+  });
+  const page = await ctx.newPage();
+  const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(url);
+  await page.addScriptTag({ content: videoJs });
+  await page.waitForFunction(() => !!document.getElementById('vl-save-host') || !!document.querySelector('[data-vl-version]'), null, { timeout: 8000 }).catch(() => undefined);
+  await page.waitForTimeout(1500);
+  return { ctx, page, errors };
+}
+
+/** Every shown element of the page button inside the window (none cut off at an edge). */
+const inWindow = (page) => page.evaluate(() => {
+  const host = document.querySelector('[data-vl-version]');
+  const root = host?.shadowRoot;
+  if (!root) return { ok: false, why: 'no page button' };
+  const shown = [...Array.from(root.querySelectorAll('button.tagbtn, button.prodbtn, button.statsbtn, .cpanel')), ...Array.from(root.children).filter((e) => e.tagName === 'BUTTON')].filter((e) => getComputedStyle(e).display !== 'none');
+  const bad = shown.filter((e) => { const r = e.getBoundingClientRect(); return r.left < 0 || r.top < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5 || r.width === 0; });
+  return { ok: bad.length === 0 && shown.length > 0, shown: shown.map((e) => e.className || e.textContent.trim().slice(0, 20)), bad: bad.map((e) => `${e.className}:${JSON.stringify(e.getBoundingClientRect())}`) };
+});
+const shadow = (page, sel) => page.evaluate((s) => {
+  const root = document.querySelector('[data-vl-version]')?.shadowRoot;
+  // MAIN: the page button itself (the Save or Track pill), a direct child of the shadow root
+  const list = s === 'MAIN' ? Array.from(root?.children ?? []).filter((e) => e.tagName === 'BUTTON' && !e.className) : Array.from(root?.querySelectorAll(s) ?? []);
+  return list.map((e) => ({ text: e.textContent.trim(), shown: getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0, title: e.getAttribute('title') }));
+}, sel);
+const click = (page, sel, text) => page.evaluate(([s, t]) => {
+  const root = document.querySelector('[data-vl-version]')?.shadowRoot;
+  const el = Array.from(root?.querySelectorAll(s) ?? []).find((e) => !t || e.textContent.trim() === t);
+  el?.click(); return !!el;
+}, [sel, text]);
+
+const ttHtml = readFileSync(join(fixtures, 'tiktok-profile-stats.html'), 'utf8')
+  // The made-up page asks for its own video list after load, as TikTok does (the extension only reads the answer)
+  .replace('</body>', '<script>setTimeout(() => { const x = new XMLHttpRequest(); x.open("GET", "/api/post/item_list/?count=35&cursor=0"); x.send(); }, 300);</script></body>');
+const igHtml = readFileSync(join(fixtures, 'instagram-profile-reels.html'), 'utf8');
+const ytHtml = '<!doctype html><html><head><title>Made-up Chef - YouTube</title></head><body><ytd-app><div id="channel-header"><h1>Made-up Chef</h1></div></ytd-app></body></html>';
+
+if (!process.env.ONLY || process.env.ONLY.split(',').includes('extension')) {
+  const browser = await launch();
+  try {
+    for (const [vp, scheme] of [[{ width: 1280, height: 800 }, 'light'], [{ width: 700, height: 640 }, 'dark']]) {
+      const tag = `${vp.width}px ${scheme}`;
+      // TikTok profile
+      const tt = await profilePage(browser, { url: 'https://www.tiktok.com/@made.up.kitchen', html: ttHtml, viewport: vp, scheme });
+      const main = await shadow(tt.page, 'MAIN');
+      check(main.some((b) => b.text === 'Track @made.up.kitchen' && b.shown), `tiktok ${tag}: the Track pill shows ${JSON.stringify(main)}`);
+      check((await shadow(tt.page, '.statsbtn'))[0]?.shown === true, `tiktok ${tag}: "Creator stats & sort" shows`);
+      check(!(await shadow(tt.page, '.tagbtn'))[0]?.shown && !(await shadow(tt.page, '.prodbtn'))[0]?.shown, `tiktok ${tag}: "+ Tag & note" and the product button stay hidden on a profile (0.8 bug)`);
+      let w = await inWindow(tt.page);
+      check(w.ok, `tiktok ${tag}: every page button is fully inside the window ${w.bad?.length ? JSON.stringify(w.bad) : ''}`);
+      const gridBefore = await tt.page.evaluate(() => Array.from(document.querySelectorAll('[data-e2e="user-post-item"] a')).map((a) => a.getAttribute('href')).join());
+      await tt.page.screenshot({ path: join(out, `ext-tiktok-${vp.width}-${scheme}-buttons.png`) });
+      check(await click(tt.page, '.statsbtn'), `tiktok ${tag}: the stats button opens the panel`);
+      await tt.page.waitForTimeout(2600); // the panel reads the page again every 2 s
+      const kpi = (await shadow(tt.page, '.cpanel .kpi dd')).map((k) => k.text);
+      check(JSON.stringify(kpi) === JSON.stringify(['1.23M', '321', '98.8M', '456']), `tiktok ${tag}: followers, following, total likes and videos from the page's own data (${kpi})`);
+      const loaded = (await shadow(tt.page, '.cpanel .loaded'))[0]?.text ?? '';
+      check(/^3 videos loaded — scroll the page to load more/.test(loaded), `tiktok ${tag}: says how many are loaded and to scroll for more ("${loaded.slice(0, 60)}")`);
+      const rows = async () => (await shadow(tt.page, '.cpanel tbody td.cap')).map((c) => c.text);
+      check(JSON.stringify(await rows()) === JSON.stringify(['Mini blender for dorm smoothies', 'Egg cooker test', 'Knife sharpener']), `tiktok ${tag}: most views first`);
+      const likes = (await shadow(tt.page, '.cpanel tbody tr td:nth-child(5)')).map((c) => c.text);
+      check(JSON.stringify(likes) === JSON.stringify(['310K', '2.1K', '900']), `tiktok ${tag}: likes from TikTok's own list answer, read as the page fetched it (${likes})`);
+      check(await tt.page.evaluate(() => performance.getEntriesByType('resource').filter((r) => r.name.includes('/api/post/item_list')).length) === 1, `tiktok ${tag}: no request of the extension's own (only the page's one list request)`);
+      await tt.page.evaluate(() => { const root = document.querySelector('[data-vl-version]').shadowRoot; const s = root.querySelector('.cpanel select'); s.value = 'likes'; s.dispatchEvent(new Event('change')); root.querySelector('.cpanel .dir').click(); });
+      check(JSON.stringify(await rows()) === JSON.stringify(['Knife sharpener', 'Egg cooker test', 'Mini blender for dorm smoothies']), `tiktok ${tag}: fewest likes first`);
+      w = await inWindow(tt.page);
+      check(w.ok, `tiktok ${tag}: the panel is fully inside the window ${w.bad?.length ? JSON.stringify(w.bad) : ''}`);
+      check(await tt.page.evaluate(() => document.querySelector('[data-vl-version]').shadowRoot.querySelector('.cpanel').scrollWidth <= document.querySelector('[data-vl-version]').shadowRoot.querySelector('.cpanel').clientWidth + 1), `tiktok ${tag}: the panel has no sideways scroll (the table scrolls inside it)`);
+      await tt.page.screenshot({ path: join(out, `ext-tiktok-${vp.width}-${scheme}-panel.png`) });
+      await click(tt.page, '.cpanel .act', 'Send stats to Competitors');
+      await tt.page.waitForTimeout(300);
+      const sent = await tt.page.evaluate(() => window.__sent.filter((m) => m.type === 'creator-send'));
+      check(sent.length === 1 && sent[0].request.track === true && sent[0].request.items.length === 3 && sent[0].request.stats.followers === 1234567 && sent[0].request.items.find((i) => i.platform_id === '7400000000000000003').saves === 60,
+        `tiktok ${tag}: Send stats to Competitors sends one message with the totals and all loaded videos`);
+      check(/Sent @made.up.kitchen’s numbers and 3 videos to Competitors/.test((await shadow(tt.page, '.cpanel .msg'))[0]?.text ?? ''), `tiktok ${tag}: and says so`);
+      const gridAfter = await tt.page.evaluate(() => Array.from(document.querySelectorAll('[data-e2e="user-post-item"] a')).map((a) => a.getAttribute('href')).join());
+      check(gridBefore === gridAfter, `tiktok ${tag}: TikTok's own grid is never reordered`);
+      check(tt.errors.length === 0, `tiktok ${tag}: no page errors ${tt.errors[0] ?? ''}`);
+      await tt.ctx.close();
+
+      // Instagram profile, Reels tab (0.8: no Track button here)
+      const ig = await profilePage(browser, { url: 'https://www.instagram.com/made.up.travel/reels/', html: igHtml, viewport: vp, scheme });
+      const igMain = await shadow(ig.page, 'MAIN');
+      check(igMain.some((b) => b.text === 'Track @made.up.travel' && b.shown), `instagram ${tag}: the Reels tab of a profile offers Track @name (0.8 bug) ${JSON.stringify(igMain)}`);
+      check((await shadow(ig.page, '.statsbtn'))[0]?.shown === true && (await inWindow(ig.page)).ok, `instagram ${tag}: stats button shows, nothing cut off`);
+      await click(ig.page, '.statsbtn');
+      await ig.page.waitForTimeout(400);
+      const igk = (await shadow(ig.page, '.cpanel .kpi dd')).map((k) => k.text);
+      check(JSON.stringify(igk) === JSON.stringify(['266M', '151', '32.3K', '—']), `instagram ${tag}: followers (exact from the header), following, posts; total likes "—" (${igk})`);
+      check(/no account total/.test((await shadow(ig.page, '.cpanel .kpi .why'))[0]?.text ?? ''), `instagram ${tag}: with the reason`);
+      check(JSON.stringify((await shadow(ig.page, '.cpanel tbody td.cap')).length) === '3' && (await shadow(ig.page, '.cpanel tbody tr td:nth-child(4)')).map((c) => c.text).join() === '4.2M,18.6K,1.2K', `instagram ${tag}: Reels with the views their tiles show`);
+      await ig.page.screenshot({ path: join(out, `ext-instagram-${vp.width}-${scheme}-panel.png`) });
+      check(ig.errors.length === 0, `instagram ${tag}: no page errors ${ig.errors[0] ?? ''}`);
+      await ig.ctx.close();
+
+      // YouTube channel page: numbers from the library (YouTube's official API), never from the page
+      const yt = await profilePage(browser, { url: 'https://www.youtube.com/@madeupchef', html: ytHtml, viewport: vp, scheme });
+      check((await shadow(yt.page, '.statsbtn'))[0]?.shown === true && (await inWindow(yt.page)).ok, `youtube ${tag}: stats button shows on a channel page, nothing cut off`);
+      await click(yt.page, '.statsbtn');
+      await yt.page.waitForTimeout(500);
+      const ytk = (await shadow(yt.page, '.cpanel .kpi dd')).map((k) => k.text);
+      check(JSON.stringify(ytk) === JSON.stringify(['1.23M', '340', '98M', '—']), `youtube ${tag}: subscribers, videos and total views from the YouTube Data API (${ytk})`);
+      check(/From YouTube’s official API · checked 3 h ago/.test((await shadow(yt.page, '.cpanel .src'))[0]?.text ?? ''), `youtube ${tag}: says where the numbers came from`);
+      const ytRows = (await shadow(yt.page, '.cpanel tbody td.cap')).map((c) => c.text);
+      check(ytRows[0] === 'I tested every made-up air fryer' && ytRows[2] === 'Made-up pantry tour', `youtube ${tag}: top videos by views, unknown last`);
+      check((await shadow(yt.page, '.cpanel .act')).map((b) => b.text).join() === 'Check now,Open Competitors', `youtube ${tag}: Check now (no saving from the page)`);
+      check(await yt.page.evaluate(() => window.__sent.some((m) => m.type === 'creator-info')), `youtube ${tag}: asked the library, not the page`);
+      await yt.page.screenshot({ path: join(out, `ext-youtube-${vp.width}-${scheme}-panel.png`) });
+      check(yt.errors.length === 0, `youtube ${tag}: no page errors ${yt.errors[0] ?? ''}`);
+      await yt.ctx.close();
+    }
+  } finally { await browser.close(); }
+}
+
+// ---------- 2. Web app ----------
+if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extension')) {
+  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
+  const server = http.createServer((req, res) => {
+    const p = join(dist, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+    const file = existsSync(p) && !p.endsWith('/') ? p : join(dist, 'index.html');
+    res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }); res.end(readFileSync(file));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const APP = `http://127.0.0.1:${server.address().port}/`;
+  const SB = 'https://uscxrjuwvhhoufkdkpnf.supabase.co';
+  const LIB = '00000000-0000-4000-8000-0000000000aa';
+  const UID = '00000000-0000-4000-8000-000000000001';
+  const b64u = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const jwt = `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u({ sub: UID, role: 'authenticated', exp, email: 'alex.demo@example.com' })}.madeupsignature`;
+  const anon = `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u({ role: 'anon', iss: 'supabase' })}.madeupsig`;
+  const day = 86400_000; const now = Date.now(); const iso = (ms) => new Date(ms).toISOString();
+  const ACC = { tt: '00000000-0000-4000-8000-0000000000d1', yt: '00000000-0000-4000-8000-0000000000d2', ig: '00000000-0000-4000-8000-0000000000d3', ig2: '00000000-0000-4000-8000-0000000000d4' };
+  const accounts = [
+    { id: ACC.tt, platform: 'tiktok', handle: 'made.up.kitchen', display_name: 'Made-up Kitchen', url: 'https://www.tiktok.com/@made.up.kitchen', tracked: true, post_limit: 20, updated_at: iso(now), last_checked_at: null, last_error: null,
+      followers: 1234567, following: 321, total_likes: '98765432', video_count: 456, total_views: null, stats_source: 'tiktok_page', stats_checked_at: iso(now - 2 * 3600_000), account_snapshots: [{ followers: 1234567, taken_at: iso(now - 2 * 3600_000) }], videos: [{ count: 6 }] },
+    { id: ACC.yt, platform: 'youtube', handle: 'UCmadeupmadeupmadeup0001', display_name: 'Made-up Chef', url: 'https://www.youtube.com/@madeupchef', tracked: true, post_limit: 20, updated_at: iso(now), last_checked_at: iso(now - 3600_000), last_error: null,
+      followers: 1230000, following: null, total_likes: null, video_count: 340, total_views: 98000000, stats_source: 'youtube_api', stats_checked_at: iso(now - 3600_000), account_snapshots: [], videos: [{ count: 3 }] },
+    { id: ACC.ig, platform: 'instagram', handle: 'made.up.travel', display_name: null, url: 'https://www.instagram.com/made.up.travel/', tracked: true, post_limit: 20, updated_at: iso(now), last_checked_at: null, last_error: null,
+      followers: null, following: null, total_likes: null, video_count: null, total_views: null, stats_source: null, stats_checked_at: null, account_snapshots: [], videos: [{ count: 0 }] },
+    { id: ACC.ig2, platform: 'instagram', handle: 'made.up.cafe', display_name: 'Made-up Cafe', url: 'https://www.instagram.com/made.up.cafe/', tracked: false, post_limit: 20, updated_at: iso(now), last_checked_at: null, last_error: null,
+      followers: 5100, following: 151, total_likes: null, video_count: 320, total_views: null, stats_source: 'instagram_api', stats_checked_at: iso(now - day), account_snapshots: [], videos: [{ count: 1 }] },
+  ];
+  const vid = (i, o) => ({ id: `00000000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`, platform: 'tiktok', platform_id: `74000000000000001${String(i).padStart(2, '0')}`, format: 'short', source: 'saved',
+    url: `https://www.tiktok.com/@made.up.kitchen/video/74000000000000001${String(i).padStart(2, '0')}`, title: null, caption: `Made-up video ${i}`, notes: null, thumbnail_url: null,
+    published_at: iso(now - i * 2 * day), created_at: iso(now - i * day), folder_id: null, account_id: ACC.tt, in_inbox: false, archived_at: null, saved_via: 'extension',
+    accounts: { handle: 'made.up.kitchen', display_name: 'Made-up Kitchen' }, profiles: { display_name: 'Alex Demo' }, video_tags: [], alerts: null, video_products: [], breakdowns: null,
+    video_stats: [], views: null, likes: null, comments: null, shares: null, saves: null, counts_source: 'tiktok_page', counts_checked_at: iso(now - 2 * 3600_000), ...o });
+  const st = (views, likes, comments = null, shares = null) => [{ views, likes, comments, shares, taken_at: iso(now - 3600_000) }];
+  const videos = [
+    vid(1, { caption: 'Mini blender for dorm smoothies', video_stats: st(4200000, 310000, 1200, 5400), views: 4200000, likes: 310000, comments: 1200, shares: 5400, saves: 22000, alerts: { ratio: 6.2 } }),
+    vid(2, { caption: 'Egg cooker test', video_stats: st(12300, 2100, 40, 12), views: 12300, likes: 2100, comments: 40, shares: 12, saves: 300 }),
+    vid(3, { caption: 'Knife sharpener', video_stats: st(987, 900, 51, 7), views: 987, likes: 900, comments: 51, shares: 7, saves: 60 }),
+    vid(4, { caption: 'Made-up toaster (no numbers yet)', video_stats: [], counts_source: null, counts_checked_at: null }),
+    vid(5, { platform: 'youtube', platform_id: 'madeupS0005', format: 'short', url: 'https://www.youtube.com/shorts/madeupS0005', title: 'Made-up 30 second pasta', caption: null, account_id: ACC.yt, accounts: { handle: 'UCmadeupmadeupmadeup0001', display_name: 'Made-up Chef' },
+      video_stats: st(88000, 4000, 300), views: 88000, likes: 4000, comments: 300, counts_source: 'youtube_api', counts_checked_at: iso(now - 3600_000) }),
+    vid(6, { platform: 'youtube', platform_id: 'madeupL0006', format: 'long', url: 'https://www.youtube.com/watch?v=madeupL0006', title: 'I tested every made-up air fryer', caption: null, account_id: ACC.yt, accounts: { handle: 'UCmadeupmadeupmadeup0001', display_name: 'Made-up Chef' },
+      video_stats: st(2400000, 51000, 3100), views: 2400000, likes: 51000, comments: 3100, counts_source: 'youtube_api', counts_checked_at: iso(now - 3600_000) }),
+  ];
+  const top = (accId, kind) => {
+    const list = videos.filter((v) => v.account_id === accId && v.views != null).sort((a, b) => (kind === 'top' ? b.views - a.views : a.views - b.views)).slice(0, 5);
+    return list.map((v, i) => ({ account_id: accId, kind, rank: i + 1, id: v.id, platform: v.platform, format: v.format, url: v.url, title: v.title, caption: v.caption, thumbnail_url: null, published_at: v.published_at,
+      views: String(v.views), likes: v.likes, comments: v.comments, shares: v.shares, saves: v.saves, counts_source: v.counts_source, counts_checked_at: v.counts_checked_at }));
+  };
+
+  async function stub(page) {
+    await page.routeWebSocket(/.*/, (ws) => ws.close());
+    await page.route('**/*', async (route) => {
+      const u = new URL(route.request().url());
+      if (u.origin === new URL(APP).origin) return route.continue();
+      if (u.hostname.endsWith('workers.dev') && u.pathname === '/config') return route.fulfill({ json: { supabaseUrl: SB, anonKey: anon } });
+      if (u.origin !== SB) return route.abort();
+      const one = (route.request().headers()['accept'] ?? '').includes('vnd.pgrst.object');
+      const p = u.pathname;
+      if (p === '/auth/v1/settings') return route.fulfill({ json: { external: { google: true, email: true } } });
+      if (p.startsWith('/auth/v1/')) return route.fulfill({ status: 401, json: {} });
+      if (p === '/functions/v1/quick-save') return route.fulfill({ json: { vapidPublicKey: null, telegramBot: null } });
+      if (p === '/functions/v1/enrich-video') return route.fulfill({ json: { ok: true, videos: 3 } });
+      if (p === '/rest/v1/rpc/creator_top_videos') return route.fulfill({ json: [...Object.values(ACC).flatMap((a) => [...top(a, 'top'), ...top(a, 'low')])] });
+      if (p === '/rest/v1/rpc/library_people') return route.fulfill({ json: [{ user_id: UID, display_name: 'Alex Demo', role: 'owner' }] });
+      if (p.startsWith('/rest/v1/rpc/')) return route.fulfill({ json: null });
+      const table = p.replace('/rest/v1/', '');
+      const acc = u.searchParams.get('account_id')?.match(/^eq\.(.+)$/)?.[1];
+      const data = table === 'library_members' ? [{ role: 'owner', libraries: { id: LIB, name: 'Kitchen gadgets swipe file', outlier_threshold: 3 } }]
+        : table === 'profiles' ? [{ display_name: 'Alex Demo' }]
+        : table === 'videos' ? (acc ? videos.filter((v) => v.account_id === acc) : videos)
+        : table === 'accounts' ? accounts
+        : [];
+      return route.fulfill({ json: one ? (data[0] ?? null) : data });
+    });
+  }
+
+  const browser = await launch();
+  try {
+    for (const [name, viewport, mobile, scheme] of [['phone', { width: 390, height: 844 }, true, 'light'], ['small-phone', { width: 360, height: 740 }, true, 'dark'], ['desktop', { width: 1366, height: 900 }, false, 'light'], ['desktop-dark', { width: 1366, height: 900 }, false, 'dark']]
+      .filter(([n]) => !process.env.ONLY || process.env.ONLY.split(',').includes(n))) {
+      const ctx = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 1, serviceWorkers: 'block', colorScheme: scheme });
+      await ctx.addInitScript(([sb, a, token, uid, e]) => {
+        if (window.top !== window) return;
+        localStorage.setItem('vl-web-config', JSON.stringify({ supabaseUrl: sb, anonKey: a }));
+        localStorage.setItem('sb-uscxrjuwvhhoufkdkpnf-auth-token', JSON.stringify({ access_token: token, refresh_token: 'made-up-refresh', expires_at: e, expires_in: 3600, token_type: 'bearer',
+          user: { id: uid, email: 'alex.demo@example.com', aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-12-01T00:00:00Z' } }));
+      }, [SB, anon, jwt, UID, exp]);
+      const page = await ctx.newPage();
+      const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+      await stub(page);
+      const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+
+      // Library sort
+      await page.goto(`${APP}#/library`);
+      await page.getByText('Mini blender for dorm smoothies').first().waitFor({ timeout: 15000 });
+      const sort = page.getByLabel('Sort');
+      const opts = await sort.locator('option').allInnerTexts();
+      check(['Newest saves', 'Oldest saves', 'Most views', 'Fewest views', 'Most likes', 'Fewest likes', 'Most comments', 'Engagement % (calculated)', 'Outlier score'].every((o) => opts.includes(o)), `${name}: Library sort menu has most/fewest views and likes, comments, engagement, outlier, oldest`);
+      const titles = () => page.locator('.vcard-title').allInnerTexts();
+      await sort.selectOption('views_asc');
+      let t = await titles();
+      check(t[0] === 'Knife sharpener' && t[t.length - 1] === 'Made-up toaster (no numbers yet)', `${name}: fewest views first, a video with no views last (${t.join(' | ')})`);
+      check(await page.getByText(/1 has no view count, listed last/).isVisible(), `${name}: says how many have no view count`);
+      await sort.selectOption('views');
+      t = await titles();
+      check(t[0] === 'Mini blender for dorm smoothies' && t[t.length - 1] === 'Made-up toaster (no numbers yet)', `${name}: most views first, unknown still last`);
+      await sort.selectOption('engagement');
+      t = await titles();
+      check(t[0] === 'Knife sharpener', `${name}: engagement % (calculated) puts the most engaged first`);
+      check(await page.locator('.vcard-stats').first().innerText().then((s) => /eng\./.test(s)), `${name}: cards show engagement`);
+      await page.getByLabel('Platform').selectOption('shorts');
+      t = await titles();
+      check(t.length === 1 && t[0] === 'Made-up 30 second pasta', `${name}: YouTube Shorts filter`);
+      await page.getByLabel('Platform').selectOption('');
+      check(await fits(), `${name}: Library fits the width`);
+      await page.screenshot({ path: join(out, `${name}-library-sort.png`) });
+
+      // Competitors
+      await page.goto(`${APP}#/accounts`);
+      await page.locator('.creator-card').first().waitFor({ timeout: 10000 });
+      check(await page.locator('.creator-card').count() === 4, `${name}: one card per creator`);
+      const ttCard = page.locator('.creator-card').filter({ hasText: 'Made-up Kitchen' });
+      check(/Followers\s*1\.23M/i.test(await ttCard.locator('.creator-stats').innerText()) && /Videos\s*456/i.test(await ttCard.locator('.creator-stats').innerText()) && /Total likes\s*98\.8M/i.test(await ttCard.locator('.creator-stats').innerText()),
+        `${name}: TikTok card shows followers, videos uploaded and total likes`);
+      check(/from the TikTok page \(extension\)/.test(await ttCard.innerText()), `${name}: and where they came from, with when`);
+      const ytCard = page.locator('.creator-card').filter({ hasText: 'Made-up Chef' });
+      check(/Subscribers\s*1\.23M/i.test(await ytCard.locator('.creator-stats').innerText()) && /Total views\s*98M/i.test(await ytCard.locator('.creator-stats').innerText()) && /YouTube Data API/.test(await ytCard.innerText()),
+        `${name}: YouTube card shows subscribers, videos and total views from the YouTube Data API`);
+      const igCard = page.locator('.creator-card').filter({ hasText: '@made.up.travel' });
+      check(/Followers\s*—/i.test(await igCard.locator('.creator-stats').innerText()) && /Waiting for the first check/.test(await igCard.innerText()), `${name}: unknown numbers show "—" with a reason, never 0`);
+      const topNames = await ttCard.locator('.top-list a').allInnerTexts();
+      check(topNames[0] === 'Mini blender for dorm smoothies' && topNames.length === 3, `${name}: Top 5 by views (${topNames.join(' | ')})`);
+      await ttCard.getByRole('tab', { name: 'Lowest 5' }).click();
+      const lowNames = await ttCard.locator('.top-list a').allInnerTexts();
+      check(lowNames[0] === 'Knife sharpener', `${name}: Lowest 5 toggle (${lowNames.join(' | ')})`);
+      check(await fits(), `${name}: Competitors fits the width`);
+      const small = await page.evaluate(() => Array.from(document.querySelectorAll('.creator-foot button, .creator-foot a, .creator-foot select, .segmented-sm button')).filter((e) => e.getBoundingClientRect().width > 0)
+        .filter((e) => e.getBoundingClientRect().height < 32).length);
+      check(!mobile || small === 0, `${name}: card buttons are big enough to tap (${small} small)`);
+      await page.screenshot({ path: join(out, `${name}-competitors.png`), fullPage: true });
+
+      // Creator page
+      await ttCard.getByRole('link', { name: /All 6 videos/ }).click();
+      await page.locator('.creator-table tbody tr').first().waitFor({ timeout: 10000 });
+      const rowTitles = () => page.locator('.creator-table td.creator-video .ellipsis').allInnerTexts();
+      let r = await rowTitles();
+      check(r[0] === 'Mini blender for dorm smoothies' && r[r.length - 1] === 'Made-up toaster (no numbers yet)', `${name}: a creator's page lists their videos, most views first, unknown last`);
+      await page.getByRole('tab', { name: 'Fewest first' }).click();
+      r = await rowTitles();
+      check(r[0] === 'Knife sharpener' && r[r.length - 1] === 'Made-up toaster (no numbers yet)', `${name}: fewest first, unknown still last`);
+      await page.getByLabel('Sort by').selectOption('comments');
+      await page.getByRole('tab', { name: 'Most first' }).click();
+      r = await rowTitles();
+      check(r[0] === 'Mini blender for dorm smoothies' && r[1] === 'Knife sharpener', `${name}: sort by comments`);
+      check(await page.locator('.creator-table th').allInnerTexts().then((h) => /saves/i.test(h.join(' '))), `${name}: TikTok shows shares and saves columns`);
+      check(await page.getByText(/calculated by Video Library/).first().isVisible(), `${name}: engagement is labelled as calculated by Video Library`);
+      check(await fits(), `${name}: creator page fits the width (table scrolls inside its card)`);
+      await page.screenshot({ path: join(out, `${name}-creator.png`), fullPage: true });
+      await page.goto(`${APP}#/accounts/${ACC.yt}`);
+      await page.locator('.creator-table tbody tr').first().waitFor({ timeout: 10000 });
+      check(!/saves/i.test((await page.locator('.creator-table th').allInnerTexts()).join(' ')) && await page.getByText(/YouTube Data API/).first().isVisible(), `${name}: YouTube creator page: no shares/saves columns, YouTube Data API named`);
+      await page.getByLabel('Format').selectOption('short');
+      check((await rowTitles()).join() === 'Made-up 30 second pasta', `${name}: Shorts only on a channel`);
+      check(errors.length === 0, `${name}: no page errors ${errors[0] ?? ''}`);
+      await ctx.close();
+    }
+  } finally { await browser.close(); server.close(); }
+}
+
+const failed = results.filter((x) => !x).length;
+console.log(failed ? `${failed} OF ${results.length} RENDER CHECKS FAILED` : `ALL ${results.length} RENDER CHECKS PASSED`);
+process.exit(failed ? 1 : 0);

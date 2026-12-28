@@ -5,8 +5,10 @@ import { enrichVideo, formatRecheckQuery, missingDetailsQuery } from '../_shared
 import { appLink, pushToUsers } from '../_shared/push-run.ts';
 import {
   alertMessage, channelLookup, formatCorrection, formatFromSignals, igDiscoveryUrl, igErrorMessage, IG_MEDIA_FIELDS, parseChannel, parseIgDiscovery,
-  parsePlaylistVideoIds, parseSubscriberCount, parseYouTubeVideos, uploadsPlaylistId, youtubeUrl, YT_VIDEO_PARTS,
+  parsePlaylistVideoIds, parseYouTubeVideos, youtubeUrl, YT_VIDEO_PARTS,
 } from '../_shared/enrich.ts';
+import { parseIgCounts, uploadsToRead } from '../_shared/creator.ts';
+import { readYouTubeChannel, refreshOldYouTubeCounts, storeInstagram, storeYouTubeChannel } from '../_shared/creator-run.ts';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -36,7 +38,7 @@ Deno.serve(async (req) => {
     return r.json();
   };
 
-  const report = { channels: 0, instagram: 0, posts: 0, imported: 0, detailsFilled: 0, formatsFixed: 0, errors: [] as string[], alertsSent: 0, pushesSent: 0 };
+  const report = { channels: 0, youtubeUnits: 0, refreshed: 0, expired: null as unknown, instagram: 0, posts: 0, imported: 0, detailsFilled: 0, formatsFixed: 0, errors: [] as string[], alertsSent: 0, pushesSent: 0 };
   const now = () => new Date().toISOString();
   const status = (ids: string[], error: string | null) =>
     ids.length ? db.update('accounts', `id=in.(${ids.join(',')})`, { last_checked_at: now(), last_error: error?.slice(0, 300) ?? null }).catch(() => undefined) : undefined;
@@ -53,37 +55,21 @@ Deno.serve(async (req) => {
         await db.rpc('resolve_youtube_account', { acc: a.id, channel_id: ch.id, title: ch.title ?? null });
       } catch (e) { report.errors.push(`${a.handle}: ${(e as Error).message}`); }
     }
-    const accounts: any[] = await db.select('accounts', 'tracked=eq.true&platform=eq.youtube&select=id,library_id,platform_account_id,post_limit');
+    // 0.9.0 columns first (uploads_scanned_at), else the older shape before the migration is run
+    const accounts: any[] = await db.select('accounts', 'tracked=eq.true&platform=eq.youtube&select=id,library_id,platform_account_id,post_limit,uploads_scanned_at')
+      .catch(() => db.select('accounts', 'tracked=eq.true&platform=eq.youtube&select=id,library_id,platform_account_id,post_limit'));
     // One API read per channel even if several libraries track it
     const byChannel = new Map<string, any[]>();
     for (const a of accounts) if (a.platform_account_id) byChannel.set(a.platform_account_id, [...(byChannel.get(a.platform_account_id) ?? []), a]);
     for (const [channelId, accs] of byChannel) {
       try {
-        const playlist = uploadsPlaylistId(channelId);
-        if (!playlist) continue;
-        const limit = Math.max(...accs.map((a) => a.post_limit ?? 20));
-        const ids = parsePlaylistVideoIds(await yt('playlistItems', { part: 'contentDetails', playlistId: playlist, maxResults: String(Math.min(limit, 50)) }));
-        const videos = ids.length ? parseYouTubeVideos(await yt('videos', { ...YT_VIDEO_PARTS, id: ids.join(',') })) : [];
-        const subs = parseSubscriberCount(await yt('channels', { part: 'statistics', id: channelId }));
-        report.channels++;
-        await status(accs.map((a) => a.id), null);
-        for (const a of accs) {
-          if (subs !== undefined) await db.insert('account_snapshots', { library_id: a.library_id, account_id: a.id, followers: subs, source: 'api' });
-          // Oldest first, so each post's outlier check compares it with the posts before it
-          for (const v of [...videos].sort((x, y) => (x.published_at ?? '').localeCompare(y.published_at ?? ''))) {
-            // Short or long from the player's shape, never from length alone
-            const format = formatFromSignals(v).format;
-            const videoId: string = await db.rpc('upsert_tracked_video', { p: {
-              library_id: a.library_id, account_id: a.id, platform: 'youtube', platform_id: v.id, format,
-              url: youtubeUrl(v.id, format),
-              title: v.title ?? null, published_at: v.published_at ?? null, thumbnail_url: v.thumbnail_url ?? null,
-            } });
-            if (videoId && Object.keys(v.stats).length) {
-              await db.insert('video_stats', { library_id: a.library_id, video_id: videoId, ...v.stats, source: 'api' });
-              report.posts++;
-            }
-          }
-        }
+        // Totals every day; the newest 200 uploads (for top videos) once a week, else the newest post_limit (3 units a day)
+        const oldest = accs.map((a) => a.uploads_scanned_at ?? null).sort()[0] ?? null;
+        const plan = uploadsToRead(accs.some((a) => !a.uploads_scanned_at) ? null : oldest, Math.max(...accs.map((a) => a.post_limit ?? 20)));
+        const read = await readYouTubeChannel(yt, channelId, plan.count);
+        report.channels++; report.youtubeUnits += read.units;
+        await status(accs.map((a) => a.id), read.stats ? null : 'YouTube has no channel with this ID');
+        report.posts += await storeYouTubeChannel(db, accs, read, plan.full);
       } catch (e) {
         report.errors.push(`${channelId}: ${(e as Error).message}`);
         await status(accs.map((a) => a.id), (e as Error).message);
@@ -141,21 +127,7 @@ Deno.serve(async (req) => {
         }
         report.instagram++;
         await status(ids, null);
-        for (const a of accs) {
-          if (p.name) await db.update('accounts', `id=eq.${a.id}`, { display_name: p.name });
-          if (p.followers !== undefined) await db.insert('account_snapshots', { library_id: a.library_id, account_id: a.id, followers: p.followers, source: 'api' });
-          for (const post of [...p.posts].sort((x, y) => (x.published_at ?? '').localeCompare(y.published_at ?? ''))) {
-            const videoId: string = await db.rpc('upsert_tracked_video', { p: {
-              library_id: a.library_id, account_id: a.id, platform: 'instagram', platform_id: post.platform_id, format: 'short', url: post.url,
-              title: null, published_at: post.published_at ?? null, thumbnail_url: post.thumbnail_url ?? null,
-            } });
-            if (post.caption) await db.update('videos', `id=eq.${videoId}&caption=is.null`, { caption: post.caption });
-            if (videoId && (post.views !== undefined || post.likes !== undefined)) {
-              await db.insert('video_stats', { library_id: a.library_id, video_id: videoId, views: post.views ?? null, likes: post.likes ?? null, comments: post.comments ?? null, source: 'api' });
-              report.posts++;
-            }
-          }
-        }
+        report.posts += await storeInstagram(db, accs, p, parseIgCounts(body));
       } catch (e) {
         report.errors.push(`@${name}: ${(e as Error).message}`);
         await status(ids, (e as Error).message);
@@ -180,6 +152,13 @@ Deno.serve(async (req) => {
       }
     } catch (e) { report.errors.push(`format check: ${(e as Error).message}`); }
   }
+
+  // YouTube API numbers are kept 30 days at most (YouTube API policy): refresh those 25+ days old (1 unit per 50 videos),
+  // then drop whatever couldn't be refreshed
+  if (ytKey) {
+    try { report.refreshed = await refreshOldYouTubeCounts(db, yt, 500); } catch (e) { report.errors.push(`YouTube refresh: ${(e as Error).message}`); }
+  }
+  report.expired = await db.rpc('expire_old_youtube_stats', {}).catch(() => null);
 
   // Saved videos whose details never arrived (saved before the YouTube key was set, or a lookup failed):
   // retry up to 25 a day, 3 tries each, so it stays far inside the free YouTube quota

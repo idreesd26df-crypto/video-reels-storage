@@ -99,3 +99,9 @@ html.options-page, body.options { width: auto; min-height: 100vh; background: va
 
 /* 0.8.4: which account and library a save goes to */
 .who { margin: 0; padding: 6px 10px; border-radius: var(--r); background: var(--accent-soft); color: var(--accent); font-weight: 600; overflow-wrap: anywhere; }
+/* 0.9.0 Creator stats card */
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.kpi { padding: 6px 8px; border-radius: 8px; background: var(--surface-2, rgba(127, 127, 160, .1)); min-width: 0; }
+.kpi dt { font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; opacity: .7; }
+.kpi dd { margin: 1px 0 0; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.kpi .why { display: block; font-size: 10px; opacity: .65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

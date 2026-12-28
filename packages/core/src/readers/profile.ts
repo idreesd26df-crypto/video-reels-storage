@@ -2,10 +2,13 @@ import { parseCount } from '../metrics';
 import { get, jsonScript, num, text } from './common';
 
 export interface ProfileSnapshot {
-  platform: 'tiktok';
+  platform: 'tiktok' | 'instagram';
   handle: string;
   followers?: number;
-  items: { platform_id: string; url: string; views?: number }[];
+  /** 0.9.0: the creator's totals as the page shows them (unknown ones null). */
+  stats?: { followers: number | null; following: number | null; total_likes: number | null; video_count: number | null } | null;
+  items: { platform_id: string; url: string; views?: number | null; likes?: number | null; comments?: number | null; shares?: number | null; saves?: number | null;
+    caption?: string; published_at?: string; thumbnail_url?: string }[];
 }
 
 export function tiktokProfileHandle(url: URL): string | null {

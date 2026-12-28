@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, Flame, FolderPlus, Puzzle, GraduationCap, ExternalLink, Copy, Archive, FolderInput, KanbanSquare, Tag as TagIcon, X, CheckSquare, Keyboard, RefreshCw, Download, Share2 } from 'lucide-react';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
-import { accountLabel, applyFilters, bestStats, emptyFilters, formatCount, hookOf, LIBRARY_SELECT, moveCursor, outlier, tagKey, type Filters, type VideoRow, shownAsShort } from '../lib/model';
+import { engagementRate, percent } from '@vl/core';
+import { accountLabel, applyFilters, bestStats, emptyFilters, formatCount, hookOf, LIBRARY_SELECT, LIBRARY_SORTS, moveCursor, outlier, sortValueOf, tagKey, type Filters, type VideoRow, shownAsShort } from '../lib/model';
 import { canEdit, useSession } from '../lib/session';
 import { go } from '../lib/router';
 import { Empty, Modal, Notice, PlatformBadge, Thumb, useToast } from '../ui/kit';
@@ -171,7 +172,7 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
           <input ref={searchRef} className="input" type="search" placeholder="Search titles, captions, hooks, notes, creators, tags  ( / )" value={filters.search} onChange={(e) => set('search', e.target.value)} aria-label="Search" />
         </div>
         <select className="select w-auto" value={filters.platform} onChange={(e) => set('platform', e.target.value as Filters['platform'])} aria-label="Platform">
-          <option value="">All platforms</option><option value="youtube">YouTube</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option>
+          <option value="">All platforms</option><option value="youtube">YouTube</option><option value="shorts">YouTube Shorts</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option>
         </select>
         <select className="select w-auto" value={filters.format} onChange={(e) => set('format', e.target.value as Filters['format'])} aria-label="Format">
           <option value="">Short and long</option><option value="short">Short</option><option value="long">Long</option>
@@ -193,7 +194,7 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
           </select>
         )}
         <select className="select w-auto" value={filters.sort} onChange={(e) => set('sort', e.target.value as Filters['sort'])} aria-label="Sort">
-          <option value="newest">Newest saves</option><option value="views">Most views</option><option value="likes">Most likes</option><option value="outlier">Biggest outliers</option>
+          {LIBRARY_SORTS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
         </select>
       </section>
 
@@ -237,7 +238,7 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
         )
       ) : (
         <>
-          <p className="faint small">{shown.length === rows.length ? plural(shown.length) : `${shown.length} of ${plural(rows.length)}`}</p>
+          <p className="faint small">{shown.length === rows.length ? plural(shown.length) : `${shown.length} of ${plural(rows.length)}`}{unknownNote(shown, filters.sort)}</p>
           {truncated && <Notice kind="info">Showing the newest {rows.length} of {videos.data!.total}. Search and filters look at these; archive old saves or turn off tracked posts to see older ones.</Notice>}
           <ul className="grid" ref={gridRef}>{shown.map((v, i) => (
             <VideoCard key={v.id} v={v} focused={i === cursor} selectable={editable} selected={selected.includes(v.id)} selecting={selected.length > 0}
@@ -267,12 +268,31 @@ async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
 }
 
+/** "· 12 have no view count (listed last)" when sorting by a number some videos don't have. */
+function unknownNote(rows: VideoRow[], sort: Filters['sort']): string {
+  if (sort === 'newest' || sort === 'oldest' || sort === 'outlier') return '';
+  const n = rows.filter((v) => sortValueOf(v, sort) == null).length;
+  if (!n) return '';
+  const what = sort.startsWith('views') ? 'view count' : sort.startsWith('likes') ? 'like count' : sort === 'comments' ? 'comment count' : 'engagement (needs views and likes)';
+  return ` · ${n} ${n === 1 ? 'has' : 'have'} no ${what}, listed last`;
+}
+
+/** The numbers on a card in full, where they came from, and why one is missing. */
+function statsTitle(platform: VideoRow['platform'], s: ReturnType<typeof bestStats>): string {
+  const full = (n: number | null, what: string) => (n == null ? `${what}: — (not known yet)` : `${what}: ${n.toLocaleString()}`);
+  const eng = engagementRate(s);
+  return [full(s.views, 'Views'), full(s.likes, 'Likes'), full(s.comments, 'Comments'),
+    eng != null ? `Engagement: ${percent(eng)} (calculated by Video Library)` : '',
+    platform === 'youtube' ? 'YouTube numbers from the YouTube Data API, refreshed within 30 days' : platform === 'instagram' ? 'Instagram gives views for Reels only' : ''].filter(Boolean).join('\n');
+}
+
 function VideoCard({ v, onOpen, focused, selectable, selected, selecting, onToggle, onCopied, onRefresh }: {
   v: VideoRow; onOpen: () => void; focused: boolean; selectable: boolean; selected: boolean; selecting: boolean; onToggle: () => void; onCopied: (what: string) => void;
   onRefresh?: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const s = bestStats(v);
+  const eng = engagementRate(s);
   const o = outlier(v);
   const hook = hookOf(v);
   const who = v.accounts ? accountLabel({ platform: v.platform, handle: v.accounts.handle, display_name: v.accounts.display_name }) : null;
@@ -293,7 +313,10 @@ function VideoCard({ v, onOpen, focused, selectable, selected, selecting, onTogg
         <div className="vcard-body">
           <p className="vcard-title">{v.title ?? v.caption ?? v.platform_id}</p>
           {who && <p className="faint small ellipsis">{who}</p>}
-          <p className="small tabular vcard-stats"><strong>{formatCount(s.views)}</strong> views · <strong>{formatCount(s.likes)}</strong> likes</p>
+          <p className="small tabular vcard-stats" title={statsTitle(v.platform, s)}>
+            <strong>{formatCount(s.views)}</strong> views · <strong>{formatCount(s.likes)}</strong> likes{s.comments != null && <> · <strong>{formatCount(s.comments)}</strong> comments</>}
+            {eng != null && <span className="faint"> · {percent(eng)} eng.</span>}
+          </p>
           {v.video_tags.length > 0 && (
             <div className="row wrap tags">{v.video_tags.slice(0, 4).map((t) => t.tags && <span key={t.tags.id} className={`chip ${t.added_by === 'ai' ? 'chip-ai' : ''}`}>{t.tags.name}</span>)}</div>
           )}

@@ -207,7 +207,8 @@ export function parseAccountLink(raw: string | null | undefined): AccountLink | 
     return m ? { platform: 'tiktok', handle: m[1]!.toLowerCase(), url: `https://www.tiktok.com/@${m[1]!.toLowerCase()}` } : null;
   }
   if (h === 'instagram.com') {
-    const m = u.pathname.match(/^\/([A-Za-z0-9._]{1,30})\/?$/);
+    // Any tab of a profile: /name/, /name/reels/, /name/tagged/ …
+    const m = u.pathname.match(/^\/([A-Za-z0-9._]{1,30})(?:\/(?:reels|tagged|saved|featured|guides|posts))?\/?$/);
     if (!m || IG_RESERVED.has(m[1]!.toLowerCase())) return null;
     return { platform: 'instagram', handle: m[1]!.toLowerCase(), url: `https://www.instagram.com/${m[1]!.toLowerCase()}/` };
   }

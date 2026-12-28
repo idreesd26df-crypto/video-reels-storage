@@ -1,5 +1,70 @@
 # Video Library changelog
 
+## 0.9.0 (web app, extension and Android app), December 2026
+
+Creator stats and sorting:
+- **Creator stats on profiles.** On a TikTok profile, an Instagram profile and a YouTube channel page the extension shows
+  **Creator stats & sort** above the Track button. It shows followers (subscribers on YouTube), following, total likes
+  (TikTok), videos uploaded (posts on Instagram) and total views (YouTube). The popup shows the same numbers on a profile.
+- **Sort a creator's videos.** The panel lists the videos the page has loaded, with views, likes, comments, shares, saves,
+  engagement % and upload date. Sort by any column, most or fewest first, and set a minimum number of views. It says "47
+  videos loaded — scroll the page to load more" and grows as you scroll. TikTok's own grid is never reordered.
+- **Keep what you find.** **Save selected to Inbox**, **Save top 10** (the 10 highest by the column you sorted), and
+  **Send stats to Competitors** (the creator's numbers and every loaded video, in one go; it also tracks the creator).
+  Loaded videos are kept as the creator's tracked videos: they don't fill your Library, only the ones you pick go to the
+  Inbox.
+- **Competitors page.** Each creator is a card: followers or subscribers, videos, total likes (TikTok), total views
+  (YouTube) or following (Instagram), when it was checked and where the numbers came from, and their **Top 5** or
+  **Lowest 5** videos by views. **All videos** opens a page with every known video of that creator, sortable by views,
+  likes, comments, shares, saves (TikTok), engagement or date, either way; YouTube channels can show Shorts or long videos
+  only.
+- **Library sorting.** Newest or oldest saves, most or fewest views, most or fewest likes, most comments, engagement %
+  (calculated) and outlier score. Videos with no number yet always go last, whichever way you sort, and the Library says
+  how many. Cards also show comments and engagement. New **YouTube Shorts** filter.
+- **YouTube channels** now get subscribers, videos and total views every day from YouTube's official API, plus their
+  newest 200 uploads once a week (for Top videos) and the newest ones on other days. **Check now** does the same at once.
+  **Instagram** Business and Creator accounts get followers, posts, and each recent video's likes, comments and (Reels
+  only) views.
+
+What each platform gives for free, and what it doesn't:
+- **YouTube** (official Data API, with the existing key): subscribers (rounded by YouTube, hidden when the owner hides
+  them), public videos, channel views, and each video's views, likes and comments. No shares, saves or total likes.
+  Numbers are refreshed within 30 days and anything older isn't shown, as YouTube's rules ask. YouTube pages are never
+  read for numbers.
+- **Instagram** (official Graph API, Business and Creator accounts only): followers, posts, and each video's likes and
+  comments; views for Reels only. There is no account total of likes or views. On a profile page the extension reads
+  what the page shows (followers, following, posts, the views on the Reels tab, and likes and comments as the page loads
+  them).
+- **TikTok** has no free API for other creators. Numbers come only from the profile page you have open: followers,
+  following, total likes, videos, and each loaded video's views, likes, comments, shares and saves. There is no total
+  views figure.
+- Nothing is crawled or scrolled for you: the extension reads only what the open page has already loaded, including the
+  video lists the page itself fetched as you scrolled. A number that isn't known shows "—" with the reason, never 0.
+  Engagement % = (likes + comments + shares + saves) ÷ views, calculated by Video Library.
+
+Fixed:
+- **"+ Tag & note" cut off at the right edge on TikTok profiles.** The page button's hidden buttons were never really
+  hidden (their own style beat the hidden attribute), so "+ Tag & note" and an empty product button showed on profiles.
+  Hidden now means hidden, every page button fits the window (at most the window's width less 40 px), and profiles show
+  only the Track pill and **Creator stats & sort**.
+- **No Track button on an Instagram profile's Reels tab** (instagram.com/name/reels/). That address was taken for a
+  video page. A Reel or post has a code after reel/, reels/, p/ or tv/; /name/, /name/reels/ and /name/tagged/ are the
+  profile. Pasting a /name/reels/ link on the Competitors page works too.
+
+Deploy, in this order:
+1. Run `20270101000011_v090_creator_stats.sql` in the Supabase SQL editor (safe to run twice). It adds the totals and
+   counts columns, the trigger that keeps each video's latest counts, `record_creator_stats`, `creator_top_videos`, and
+   two functions for the daily run only (`upsert_tracked_videos`, `expire_old_youtube_stats`). It fills the new columns
+   from the numbers you already have.
+2. Deploy the functions from the 0.9.0 folder: `track-accounts.js` and `enrich-video.js` (JWT checking stays off for
+   track-accounts as before).
+3. Upload the web build (`video-library-web-0.9.0.zip`) to Pages; `/download` then has the 0.9.0 extension and APK.
+4. Load the new extension (unzip over the old folder, press reload on `chrome://extensions`, then reload open TikTok,
+   Instagram and YouTube tabs; the new page-world reader starts with the page). The Android app has no changes besides
+   its version (0.9.0, versionCode 12, same signing key); installing it is optional.
+Before step 1, the Competitors page shows followers only and says the update is needed, and the extension's Send buttons
+say so too; everything else keeps working.
+
 ## 0.8.4 (web app, extension and Android app), December 2026
 
 Products from YouTube and Instagram:

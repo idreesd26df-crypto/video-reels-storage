@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Search, Inbox, Radar, Check, ExternalLink } from 'lucide-react';
-import type { AccountStatus, State, TrackOutcome } from '../../lib/messages';
+import { orFallback, type CreatorStats } from '@vl/core';
+import type { AccountStatus, CreatorInfo, State, TrackOutcome } from '../../lib/messages';
+import { kpis, type PanelData } from '../../lib/creator-panel';
 import type { SearchHit } from '../../lib/search';
 import { cleanQuery } from '../../lib/search';
 import { profilePage, trackLabel } from '../../lib/profile-page';
@@ -93,13 +95,69 @@ export function InboxLink({ state }: { state: State }) {
 }
 
 /** On a creator's profile page: track them for outlier alerts, or see that they're already tracked. */
-export function TrackCard({ url }: { url: string }) {
+export function TrackCard({ url, tabId }: { url: string; tabId?: number }) {
   const p = profilePage(url);
   const [status, setStatus] = useState<AccountStatus | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<TrackOutcome | null>(null);
   useEffect(() => { if (p) void ask<AccountStatus | null>({ type: 'account-status', url }).then(setStatus).catch(() => setStatus(null)); }, [url]);
   if (!p) return null;
+  return (
+    <>
+      <CreatorStatsCard url={url} tabId={tabId} platform={p.platform} handle={p.handle} />
+      <TrackSection p={p} url={url} status={status} busy={busy} setBusy={setBusy} result={result} setResult={setResult} />
+    </>
+  );
+}
+
+/**
+ * 0.9.0: the creator's totals in the popup. TikTok and Instagram: read from the open page; YouTube: what the library
+ * has from YouTube's official API. "Sort videos on the page" opens the Sort panel there.
+ */
+function CreatorStatsCard({ url, tabId, platform, handle }: { url: string; tabId?: number; platform: 'youtube' | 'tiktok' | 'instagram'; handle: string }) {
+  const [d, setD] = useState<(PanelData & { loaded: number }) | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      if (platform === 'youtube') {
+        const info = await ask<CreatorInfo | null>({ type: 'creator-info', url }).catch(() => null);
+        if (!live) return;
+        setD({ platform, handle, feedSeen: true, items: [], loaded: info?.videos.length ?? 0, tracked: info?.tracked, accountId: info?.accountId, note: info?.note,
+          stats: info?.stats ? { followers: info.stats.followers, following: null, total_likes: null, video_count: info.stats.video_count, total_views: info.stats.total_views, checked_at: info.stats.checked_at } : null });
+        return;
+      }
+      if (tabId == null) { setD(null); return; }
+      const res = await orFallback(Promise.resolve(chrome.tabs.sendMessage(tabId, { type: 'read-creator' })).catch(() => null), 2500, null) as
+        { ok?: boolean; data?: { stats: CreatorStats | null; loaded: number; feedSeen: boolean; handle: string } | null } | null;
+      if (!live) return;
+      const r = res?.ok ? res.data : null;
+      setD(r ? { platform, handle: r.handle, name: r.stats?.name, stats: r.stats, items: [], feedSeen: r.feedSeen, loaded: r.loaded } : null);
+    })();
+    return () => { live = false; };
+  }, [url, tabId]);
+  if (d === undefined) return <section className="card card-pad"><div className="skeleton" style={{ height: 52 }} /></section>;
+  if (d === null) return null;
+  const open = async () => {
+    if (tabId == null) return;
+    const r = await orFallback(Promise.resolve(chrome.tabs.sendMessage(tabId, { type: 'open-creator-panel' })).catch(() => null), 2000, null) as { ok?: boolean } | null;
+    if (r?.ok) window.close();
+  };
+  return (
+    <section className="card card-pad stack-sm" aria-label="Creator stats">
+      <div className="row-between"><strong>Creator stats</strong><span className="muted small">{d.name ? `${d.name} · ` : ''}{platform === 'youtube' && !handle.startsWith('@') ? 'channel' : `@${handle.replace(/^@/, '')}`}</span></div>
+      <dl className="kpis">
+        {kpis(d).map((k) => <div key={k.label} className="kpi" title={k.why || undefined}><dt>{k.label}</dt><dd>{k.value}</dd>{k.why && <span className="why">{k.why}</span>}</div>)}
+      </dl>
+      <p className="muted small">{platform === 'youtube'
+        ? (d.stats?.checked_at ? `From YouTube’s official API · ${d.loaded} videos known` : d.note ?? (d.tracked ? 'Waiting for the first check through YouTube’s official API.' : 'Track this channel to get its numbers from YouTube’s official API.'))
+        : `${d.loaded} videos loaded on the page — scroll it to load more.`}</p>
+      {tabId != null && <button type="button" className="btn btn-sm" onClick={open}>Sort videos on the page</button>}
+    </section>
+  );
+}
+
+function TrackSection({ p, url, status, busy, setBusy, result, setResult }: { p: NonNullable<ReturnType<typeof profilePage>>; url: string; status: AccountStatus | null | undefined;
+  busy: boolean; setBusy: (b: boolean) => void; result: TrackOutcome | null; setResult: (r: TrackOutcome | null) => void }) {
   const tracked = status?.tracked || (result?.ok ?? false);
   return (
     <section className="card card-pad stack-sm" aria-label="Track this creator">

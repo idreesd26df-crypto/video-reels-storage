@@ -438,5 +438,88 @@ select pg_temp.check((select source = 'youtube_description' and source_video_id 
 delete from libraries where id in ('11111111-1111-1111-1111-11111111184a', '11111111-1111-1111-1111-11111111184b');
 reset role;
 
+-- v0.9.0: creator stats from an open profile, latest counts on videos, top and lowest videos, YouTube expiry. Made-up only.
+reset role;
+revoke execute on function expire_old_youtube_stats() from authenticated;
+revoke execute on function upsert_tracked_videos(jsonb) from authenticated;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into libraries (id, name, owner_id) values ('11111111-1111-1111-1111-11111111190a', 'stats 0.9', '00000000-0000-0000-0000-00000000000a');
+reset role;
+insert into library_members (library_id, user_id, role) values ('11111111-1111-1111-1111-11111111190a', '00000000-0000-0000-0000-00000000000b', 'editor'),
+  ('11111111-1111-1111-1111-11111111190a', '00000000-0000-0000-0000-00000000000c', 'viewer');
+create temp table r90 (r jsonb);
+grant select, insert on r90 to authenticated;
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+insert into r90 select record_creator_stats('{"library_id":"11111111-1111-1111-1111-11111111190a","platform":"tiktok","handle":"@Made.Up.Kitchen","display_name":"Made-up Kitchen","track":true,
+  "stats":{"followers":1234567,"following":321,"total_likes":98765432,"video_count":456},
+  "items":[{"platform_id":"7400000000000000901","caption":"Mini blender","published_at":"2026-12-01T10:00:00Z","views":4200000,"likes":310000,"comments":1200,"shares":5400,"saves":22000},
+           {"platform_id":"7400000000000000902","published_at":"2026-12-02T10:00:00Z","views":12300},
+           {"platform_id":"7400000000000000903","views":987,"likes":null},
+           {"platform_id":"javascript:alert(1)","views":5},
+           {"platform_id":"7400000000000000904","thumbnail_url":"javascript:alert(1)"}],
+  "save_ids":["7400000000000000902"]}');
+select pg_temp.check((select (r->>'videos')::int from r90) = 4, 'v0.9.0: an editor sends a profile''s loaded videos in one call (a bad id is skipped)');
+select pg_temp.check((select followers = 1234567 and following = 321 and total_likes = 98765432 and video_count = 456 and total_views is null and stats_source = 'tiktok_page' and stats_checked_at is not null and tracked
+  from accounts where library_id = '11111111-1111-1111-1111-11111111190a' and handle = 'made.up.kitchen'), 'v0.9.0: the creator''s totals are kept, unknown total views stays null');
+select pg_temp.check((select count(*) from account_snapshots s join accounts a on a.id = s.account_id where a.handle = 'made.up.kitchen' and s.total_likes = 98765432 and s.detail_source = 'tiktok_page') = 1, 'v0.9.0: and a history row');
+select pg_temp.check((select views = 4200000 and likes = 310000 and comments = 1200 and shares = 5400 and saves = 22000 and counts_source = 'tiktok_page' from videos where platform_id = '7400000000000000901'), 'v0.9.0: a video keeps its latest counts');
+select pg_temp.check((select views = 987 and likes is null from videos where platform_id = '7400000000000000903'), 'v0.9.0: an unknown like count stays null, not 0');
+select pg_temp.check((select url from videos where platform_id = '7400000000000000901') = 'https://www.tiktok.com/@made.up.kitchen/video/7400000000000000901', 'v0.9.0: the link is built from the handle and id');
+select pg_temp.check((select thumbnail_url is null from videos where platform_id = '7400000000000000904'), 'v0.9.0: a javascript: picture link is dropped');
+select pg_temp.check((select source = 'tracked' and not in_inbox from videos where platform_id = '7400000000000000901'), 'v0.9.0: loaded videos are tracked rows, not in the Library or Inbox');
+select pg_temp.check((select source = 'saved' and in_inbox and saved_by = auth.uid() from videos where platform_id = '7400000000000000902'), 'v0.9.0: a picked video joins the library in the Inbox');
+select pg_temp.check((select (r->>'saved')::int = 1 from r90), 'v0.9.0: the answer counts it');
+select pg_temp.check((select count(*) from video_stats s join videos v on v.id = s.video_id where v.platform_id = '7400000000000000901') = 1, 'v0.9.0: one reading per video');
+select record_creator_stats('{"library_id":"11111111-1111-1111-1111-11111111190a","platform":"tiktok","handle":"made.up.kitchen","items":[{"platform_id":"7400000000000000901","views":4200000,"likes":310000}],"save_ids":["7400000000000000902"]}');
+select pg_temp.check((select count(*) from video_stats s join videos v on v.id = s.video_id where v.platform_id = '7400000000000000901') = 1, 'v0.9.0: the same numbers again within 30 minutes add no reading');
+select pg_temp.check((select (record_creator_stats('{"library_id":"11111111-1111-1111-1111-11111111190a","platform":"tiktok","handle":"made.up.kitchen","items":[{"platform_id":"7400000000000000902"}],"save_ids":["7400000000000000902"]}')->>'already')::int) = 1, 'v0.9.0: saving it again says already there');
+select pg_temp.check((select followers from accounts where handle = 'made.up.kitchen' and library_id = '11111111-1111-1111-1111-11111111190a') = 1234567, 'v0.9.0: a call without totals keeps the known ones');
+select pg_temp.check((record_creator_stats('{"library_id":"11111111-1111-1111-1111-11111111190a","platform":"instagram","handle":"made.up.unknown","only_tracked":true,"items":[{"platform_id":"CmadeUp0901","views":10}]}')->>'skipped') = 'not tracked', 'v0.9.0: the automatic send skips creators nobody tracks');
+select pg_temp.check((select count(*) from accounts where handle = 'made.up.unknown') = 0, 'v0.9.0: and adds no account');
+select pg_temp.refused($$select record_creator_stats('{"library_id":"11111111-1111-1111-1111-11111111190a","platform":"youtube","handle":"@madeup","items":[]}')$$, 'v0.9.0: YouTube numbers from a page');
+select pg_temp.refused($$select record_creator_stats('{"library_id":"11111111-1111-1111-1111-11111111190a","platform":"tiktok","handle":"bad handle!","items":[]}')$$, 'v0.9.0: a bad profile name');
+select pg_temp.check((select count(*) from creator_top_videos('11111111-1111-1111-1111-11111111190a', 2) where kind = 'top') = 2, 'v0.9.0: top videos by views');
+select pg_temp.check((select array_agg(views order by rank) from creator_top_videos('11111111-1111-1111-1111-11111111190a', 2) where kind = 'top') = '{4200000,12300}', 'v0.9.0: most viewed first');
+select pg_temp.check((select array_agg(views order by rank) from creator_top_videos('11111111-1111-1111-1111-11111111190a', 2) where kind = 'low') = '{987,12300}', 'v0.9.0: lowest first, videos with no views left out');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select pg_temp.refused($$select record_creator_stats('{"library_id":"11111111-1111-1111-1111-11111111190a","platform":"tiktok","handle":"made.up.kitchen","stats":{"followers":1}}')$$, 'v0.9.0: a viewer sending stats');
+select pg_temp.check((select count(*) from creator_top_videos('11111111-1111-1111-1111-11111111190a', 5)) > 0, 'v0.9.0: a viewer can read top videos');
+select pg_temp.refused($$select expire_old_youtube_stats()$$, 'v0.9.0: a member running the YouTube expiry');
+select pg_temp.refused($$select upsert_tracked_videos('[]')$$, 'v0.9.0: a member using the daily run''s batch write');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000d';
+select pg_temp.refused($$select record_creator_stats('{"library_id":"11111111-1111-1111-1111-11111111190a","platform":"tiktok","handle":"made.up.kitchen","stats":{"followers":1}}')$$, 'v0.9.0: an outsider sending stats');
+select pg_temp.check((select count(*) from creator_top_videos('11111111-1111-1111-1111-11111111190a', 5)) = 0, 'v0.9.0: an outsider sees no top videos');
+select pg_temp.check((select count(*) from accounts where library_id = '11111111-1111-1111-1111-11111111190a') = 0, 'v0.9.0: or the creator');
+reset role;
+-- YouTube API numbers: kept as the latest counts, then dropped after 30 days by the daily run
+insert into accounts (id, library_id, platform, handle, url, tracked, followers, video_count, total_views, stats_source, stats_checked_at)
+values ('55555555-5555-5555-5555-55555555590a', '11111111-1111-1111-1111-11111111190a', 'youtube', 'UCmadeupmadeupmadeup9001', 'https://www.youtube.com/channel/UCmadeupmadeupmadeup9001', true, 1230000, 340, 98000000, 'youtube_api', now() - interval '31 days');
+insert into videos (id, library_id, account_id, platform, platform_id, format, url, source, client_id)
+values ('66666666-6666-6666-6666-66666666690a', '11111111-1111-1111-1111-11111111190a', '55555555-5555-5555-5555-55555555590a', 'youtube', 'madeupYT901', 'long', 'https://www.youtube.com/watch?v=madeupYT901', 'tracked', gen_random_uuid()),
+       ('66666666-6666-6666-6666-66666666690b', '11111111-1111-1111-1111-11111111190a', '55555555-5555-5555-5555-55555555590a', 'youtube', 'madeupYT902', 'long', 'https://www.youtube.com/watch?v=madeupYT902', 'tracked', gen_random_uuid());
+insert into video_stats (library_id, video_id, views, likes, comments, source, taken_at) values
+  ('11111111-1111-1111-1111-11111111190a', '66666666-6666-6666-6666-66666666690a', 500, 50, 5, 'api', now() - interval '40 days'),
+  ('11111111-1111-1111-1111-11111111190a', '66666666-6666-6666-6666-66666666690b', 900, null, 9, 'api', now() - interval '2 days');
+select pg_temp.check((select views = 900 and likes is null and counts_source = 'youtube_api' from videos where id = '66666666-6666-6666-6666-66666666690b'), 'v0.9.0: an API answer is taken as is (no likes means hidden)');
+insert into video_stats (library_id, video_id, views, source, taken_at) values ('11111111-1111-1111-1111-11111111190a', '66666666-6666-6666-6666-66666666690b', 100, 'api', now() - interval '5 days');
+select pg_temp.check((select views from videos where id = '66666666-6666-6666-6666-66666666690b') = 900, 'v0.9.0: an older reading never overwrites a newer one');
+select pg_temp.check((select count(*) from creator_top_videos('11111111-1111-1111-1111-11111111190a', 5) where platform = 'youtube') = 2, 'v0.9.0: a YouTube video read within 30 days is listed (top and lowest)');
+select pg_temp.check(upsert_tracked_videos(jsonb_build_array(
+  jsonb_build_object('library_id', '11111111-1111-1111-1111-11111111190a', 'account_id', '55555555-5555-5555-5555-55555555590a', 'platform', 'youtube', 'platform_id', 'madeupYT903', 'format', 'short',
+    'url', 'https://www.youtube.com/shorts/madeupYT903', 'title', 'Made-up short', 'published_at', '2026-12-20T00:00:00Z', 'caption', 'Made-up description', 'stats', jsonb_build_object('views', 7000, 'likes', 70, 'comments', null)),
+  jsonb_build_object('library_id', '11111111-1111-1111-1111-11111111190a', 'account_id', '55555555-5555-5555-5555-55555555590a', 'platform', 'youtube', 'platform_id', 'madeupYT902', 'format', 'long',
+    'url', 'https://www.youtube.com/watch?v=madeupYT902', 'title', 'Made-up long', 'stats', jsonb_build_object('views', 950)))) = 2, 'v0.9.0: the daily run writes a channel''s videos in one call');
+select pg_temp.check((select views = 7000 and likes = 70 and caption = 'Made-up description' and source = 'tracked' from videos where platform_id = 'madeupYT903'), 'v0.9.0: with their counts and description');
+select pg_temp.check((select views from videos where platform_id = 'madeupYT902') = 950, 'v0.9.0: and new counts for videos it had');
+select pg_temp.check((select (expire_old_youtube_stats()->>'videos')::int) = 1, 'v0.9.0: the daily run drops YouTube counts older than 30 days');
+select pg_temp.check((select views is null and counts_source is null from videos where id = '66666666-6666-6666-6666-66666666690a'), 'v0.9.0: that video''s counts are gone');
+select pg_temp.check((select views = 950 from videos where id = '66666666-6666-6666-6666-66666666690b'), 'v0.9.0: a fresh one stays');
+select pg_temp.check((select followers is null and total_views is null and stats_source is null from accounts where id = '55555555-5555-5555-5555-55555555590a'), 'v0.9.0: channel totals older than 30 days are gone too');
+select pg_temp.check((select count(*) from video_stats where video_id = '66666666-6666-6666-6666-66666666690a') = 0, 'v0.9.0: and the old readings');
+select pg_temp.check((select followers from accounts where handle = 'made.up.kitchen' and library_id = '11111111-1111-1111-1111-11111111190a') = 1234567, 'v0.9.0: TikTok page numbers are not touched');
+delete from libraries where id = '11111111-1111-1111-1111-11111111190a';
+
 select 'ALL ROLE TESTS PASSED' as result;
 

@@ -22,7 +22,7 @@ describe('bug: huge counts on library cards', () => {
   });
   it('reads counts that come back from the database as text and still sorts them as numbers', () => {
     const s = bestStats(v({ video_stats: stats('6283456789', '32500000') }));
-    expect(s).toEqual({ views: 6283456789, likes: 32500000, comments: null });
+    expect(s).toEqual({ views: 6283456789, likes: 32500000, comments: null, shares: null });
     expect(typeof s.views).toBe('number');
   });
 });

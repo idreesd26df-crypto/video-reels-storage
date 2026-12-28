@@ -1,5 +1,8 @@
-import { readPage, pickReader, youtubeLiveTitle, youtubeId, youtubeCaptionTrack, json3Url, parseJson3, readTikTokProfile, tiktokProfileHandle, orFallback, readPageProducts, readTikTokProducts, tiktokProductId, type ProductRead } from '@vl/core';
-import type { AccountStatus, Folder, KnownVideo, Prefs, ProductOutcome, ProductsOutcome, ProductsSaveRequest, SaveOutcome, Tag, TrackOutcome } from '../lib/messages';
+import { readPage, pickReader, youtubeLiveTitle, youtubeId, youtubeCaptionTrack, json3Url, parseJson3, orFallback, readPageProducts, readTikTokProducts, tiktokProductId, type ProductRead,
+  instagramProfileName, mergeFeedItems, readInstagramCreator, readInstagramTiles, readTikTokCreator, readTikTokTiles, tiktokProfileName, type CreatorStats, type FeedItem } from '@vl/core';
+import { FeedStore } from '../lib/feed-hook';
+import { CREATOR_CSS, openCreatorPanel, type PanelData, type SendKind } from '../lib/creator-panel';
+import type { AccountStatus, CreatorInfo, CreatorSendOutcome, Folder, KnownVideo, Prefs, ProductOutcome, ProductsOutcome, ProductsSaveRequest, SaveOutcome, Tag, TrackOutcome } from '../lib/messages';
 import { BAG_ICON, openPickPanel, openProductPanel, PRODUCT_CSS, productButtonLabel, productResultText, productsButtonLabel } from '../lib/product-page';
 import { openQuickPanel, PANEL_CSS } from '../lib/page-panel';
 import { profilePage, trackLabel } from '../lib/profile-page';
@@ -14,6 +17,7 @@ const CLOCK = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" strok
 /** Longest the button waits for the extension's answer (the background has its own limits; this is the last guard). */
 const ANSWER_MS = 30000;
 const RADAR = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M19.07 4.93A10 10 0 1 1 12 2"/><path d="M16.24 7.76A6 6 0 1 1 12 6"/><circle cx="12" cy="12" r="2"/><path d="m13.4 10.6 6-6"/></svg>';
+const CHART = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M8 17V11M13 17V7M18 17v-4"/></svg>';
 const ALERT = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>';
 
 export default defineContentScript({
@@ -42,9 +46,11 @@ export default defineContentScript({
     root.innerHTML = `
       <style>
         :host { all: initial; }
+        /* The buttons set their own display, which would beat the hidden attribute: hidden must always hide (0.9.0 fix) */
+        [hidden] { display: none !important; }
         button { all: initial; box-sizing: border-box; position: fixed; z-index: 2147483647;
           top: var(--vl-top, auto); left: var(--vl-left, auto); right: var(--vl-right, 20px); bottom: var(--vl-bottom, 96px);
-          display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 12px; max-width: 320px;
+          display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 12px; max-width: min(320px, calc(100vw - 40px));
           font: 600 13px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: .01em;
           color: #fff; background: linear-gradient(135deg, #5b4cf0, #9a4cf0); border-radius: 999px; cursor: pointer;
           box-shadow: 0 6px 20px rgba(60, 40, 200, .35), 0 1px 2px rgba(0,0,0,.2), inset 0 0 0 1px rgba(255,255,255,.15);
@@ -67,6 +73,7 @@ export default defineContentScript({
         @media (prefers-reduced-motion: reduce) { button { transition: none; } .spin { animation: none; } }
         ${PANEL_CSS}
         ${PRODUCT_CSS}
+        ${CREATOR_CSS}
         /* On YouTube watch pages the buttons sit on the player (see place()); elsewhere bottom right as before */
         .tagbtn { top: var(--vl-tag-top, auto); left: var(--vl-left, auto); right: var(--vl-right, 20px); bottom: var(--vl-tag-bottom, 144px); }
         .panel { top: var(--vl-panel-top, auto); left: var(--vl-left, auto); right: var(--vl-right, 20px); bottom: var(--vl-panel-bottom, 144px);
@@ -75,10 +82,15 @@ export default defineContentScript({
       </style>
       <button type="button" aria-label="Save this video to your library" title="Save to your library (Alt+Shift+S)"></button>
       <button type="button" class="tagbtn" hidden aria-label="Add tags, a note or a folder to this video">＋ Tag &amp; note</button>
-      <button type="button" class="prodbtn" hidden></button>`;
+      <button type="button" class="prodbtn" hidden></button>
+      <button type="button" class="statsbtn" hidden aria-label="Creator stats and sort the videos this page loaded"></button>`;
     const btn = root.querySelector('button')!;
     const tagBtn = root.querySelector<HTMLButtonElement>('.tagbtn')!;
     const prodBtn = root.querySelector<HTMLButtonElement>('.prodbtn')!;
+    const statsBtn = root.querySelector<HTMLButtonElement>('.statsbtn')!;
+    statsBtn.innerHTML = `${CHART}<span>Creator stats &amp; sort</span>`;
+    // 0.9.0: the video lists TikTok or Instagram fetched for this page (read by the page-world script, passed by message)
+    const feed = /(^|\.)tiktok\.com$/.test(location.hostname) ? new FeedStore('tiktok') : /(^|\.)instagram\.com$/.test(location.hostname) ? new FeedStore('instagram') : null;
     /** save: on a video page. track: on a creator's profile page. product: on a TikTok product page. */
     let mode: 'save' | 'track' | 'product' = 'save';
     /** TikTok Shop products the page shows right now (read from the page only; nothing is fetched). */
@@ -163,7 +175,107 @@ export default defineContentScript({
     const syncTagBtn = () => {
       tagBtn.hidden = !(mode === 'save' && inLibrary && prefs.quickPanel && !orphaned && btn.dataset.state !== 'busy' && btn.dataset.state !== 'err');
       syncProdBtn();
+      syncStatsBtn();
     };
+    /** On a creator's profile: only the Track pill and, above it, "Creator stats & sort" (nothing else, so nothing is cut off). */
+    function syncStatsBtn() {
+      statsBtn.hidden = !(mode === 'track' && !orphaned);
+      if (mode === 'track') { tagBtn.hidden = true; prodBtn.hidden = true; }
+      if (statsBtn.hidden) root.querySelector('.cpanel')?.remove();
+    }
+    /** The creator profile open now, if any: platform and handle. */
+    function creatorHere(): { platform: 'tiktok' | 'instagram' | 'youtube'; handle: string } | null {
+      const url = new URL(location.href);
+      const t = tiktokProfileName(url); if (t) return { platform: 'tiktok', handle: t };
+      const i = instagramProfileName(url); if (i) return { platform: 'instagram', handle: i };
+      const p = profilePage(location.href);
+      return p?.platform === 'youtube' ? { platform: 'youtube', handle: p.handle } : null;
+    }
+    /** What this page shows about its creator: totals and the videos loaded so far (tiles joined with the page's own lists). */
+    function readCreatorPage(): { stats: CreatorStats | null; items: FeedItem[]; feedSeen: boolean; reelsTab: boolean } | null {
+      const c = creatorHere();
+      if (!c || c.platform === 'youtube') return null;
+      const url = new URL(location.href);
+      const stats = c.platform === 'tiktok' ? readTikTokCreator(document, url) : readInstagramCreator(document, url);
+      const tiles = c.platform === 'tiktok' ? readTikTokTiles(document, c.handle) : readInstagramTiles(document, c.handle);
+      const items = mergeFeedItems(tiles, feed?.forHandle(c.handle) ?? []);
+      return { stats, items, feedSeen: !!feed?.seen, reelsTab: /\/reels\/?$/.test(url.pathname) };
+    }
+    async function creatorPanelData(): Promise<PanelData> {
+      const c = creatorHere();
+      if (!c) throw new Error('This page is not a creator profile');
+      if (c.platform === 'youtube') {
+        // YouTube numbers come only from YouTube's official API, through the library (never from this page)
+        const r = await ask<{ ok: boolean; data?: CreatorInfo | null; error?: string }>({ type: 'creator-info', url: location.href }, 15000);
+        if (r.kind === 'orphaned') { markOrphaned(); throw new Error('The extension was updated; reload the page'); }
+        const info = r.kind === 'answer' && r.value?.ok ? r.value.data ?? null : null;
+        if (r.kind === 'answer' && !r.value?.ok) throw new Error(r.value?.error ?? 'No answer from the extension');
+        return { platform: 'youtube', handle: c.handle, name: undefined, feedSeen: true, tracked: !!info?.tracked, accountId: info?.accountId ?? null,
+          note: info?.note ?? (info ? undefined : 'Sign in to the extension to see this channel’s numbers'),
+          stats: info?.stats ? { followers: info.stats.followers, following: null, total_likes: null, video_count: info.stats.video_count, total_views: info.stats.total_views, source: info.stats.source, checked_at: info.stats.checked_at } : null,
+          items: (info?.videos ?? []).map((v) => ({ platform_id: v.platform_id, url: v.url, title: v.title, caption: v.caption, published_at: v.published_at,
+            views: v.views, likes: v.likes, comments: v.comments, shares: null, saves: null, from: 'api' as const })) };
+      }
+      const r = readCreatorPage()!;
+      return { platform: c.platform, handle: c.handle, name: r.stats?.name, stats: r.stats, items: r.items, feedSeen: r.feedSeen, reelsTab: r.reelsTab };
+    }
+    /** The Sort panel's three buttons: one call to the library with the totals and loaded videos (and which to save). */
+    async function sendCreator(kind: SendKind, saveIds: string[], d: PanelData): Promise<{ ok: boolean; text: string }> {
+      if (d.platform === 'youtube') return { ok: false, text: 'YouTube numbers come from YouTube’s official API' };
+      if (kind !== 'stats' && !saveIds.length) return { ok: false, text: 'Pick at least one video first' };
+      const s = d.stats;
+      const r = await ask<{ ok: boolean; data?: CreatorSendOutcome; error?: string }>({ type: 'creator-send', request: {
+        platform: d.platform, handle: d.handle, display_name: d.name,
+        stats: s ? { followers: s.followers, following: s.following, total_likes: s.total_likes, video_count: s.video_count } : null,
+        items: d.items.slice(0, 300).map((i) => ({ platform_id: i.platform_id, caption: i.caption ?? undefined, published_at: i.published_at ?? undefined,
+          views: i.views, likes: i.likes, comments: i.comments, shares: i.shares, saves: i.saves })),
+        save_ids: saveIds, track: kind === 'stats',
+      } }, ANSWER_MS);
+      if (r.kind === 'orphaned') { markOrphaned(); return { ok: false, text: 'The extension was updated; reload the page' }; }
+      const out: CreatorSendOutcome = r.kind === 'answer' && r.value?.ok && r.value.data ? r.value.data
+        : { ok: false, error: r.kind === 'timeout' ? NO_ANSWER : r.kind === 'error' ? r.error : r.value?.error ?? 'No answer from the extension' };
+      if (!out.ok) return { ok: false, text: out.error };
+      if (kind === 'stats') {
+        profile = { url: location.href, status: { platform: d.platform, handle: d.handle, accountId: out.accountId, tracked: true, lastError: null } };
+        if (!btn.dataset.state || btn.dataset.state === 'known') idle();
+        return { ok: true, text: `Sent @${d.handle}’s numbers and ${out.videos} videos to Competitors in ${out.libraryName}.` };
+      }
+      const already = out.already ? ` (${out.already} ${out.already === 1 ? 'was' : 'were'} already in the library)` : '';
+      return { ok: true, text: `Saved ${out.saved} to the Inbox in ${out.libraryName}${already}.` };
+    }
+    function openStats() {
+      if (orphaned || !ctx.isValid) return;
+      const c = creatorHere();
+      if (!c) return;
+      if (!host.isConnected) document.documentElement.appendChild(host);
+      openCreatorPanel(root, {
+        load: creatorPanelData,
+        live: c.platform !== 'youtube',
+        send: c.platform === 'youtube' ? undefined : sendCreator,
+        check: async () => {
+          const id = profile?.status?.accountId;
+          if (!id) return { ok: false, text: 'Track this channel first' };
+          const r = await ask<{ ok: boolean; data?: { ok: boolean; note?: string; videos?: number }; error?: string }>({ type: 'creator-check', accountId: id }, 35000);
+          const d = r.kind === 'answer' && r.value?.ok ? r.value.data : null;
+          return d?.ok ? { ok: true, text: d.note ?? `Checked through YouTube’s official API${d.videos ? `: ${d.videos} videos` : ''}.` }
+            : { ok: false, text: d?.note ?? (r.kind === 'timeout' ? NO_ANSWER : 'Could not check right now') };
+        },
+        track: async () => {
+          const r = await ask<{ ok: boolean; data?: TrackOutcome; error?: string }>({ type: 'track-account', url: location.href }, ANSWER_MS);
+          const t: TrackOutcome = r.kind === 'answer' && r.value?.ok && r.value.data ? r.value.data : { ok: false, error: r.kind === 'timeout' ? NO_ANSWER : 'No answer from the extension' };
+          if (t.ok) showTrack(t);
+          return t.ok ? { ok: true, text: `Tracking in ${t.libraryName}. Numbers arrive from YouTube’s official API in a moment.` } : { ok: false, text: t.error };
+        },
+        openCompetitors: () => { void ask({ type: 'open-web', path: '#/accounts' }, 5000); },
+      });
+    }
+    statsBtn.addEventListener('click', () => { if (root.querySelector('.cpanel')) root.querySelector('.cpanel')!.remove(); else openStats(); });
+    // The page-world script's messages: only from this window, checked again by the store
+    const onFeed = (e: MessageEvent) => {
+      if (e.source !== window || !feed) return;
+      try { feed.accept(e.data, creatorHere()?.handle ?? null); } catch { /* not ours */ }
+    };
+    if (feed) window.addEventListener('message', onFeed);
     /** "Save product" above the Save button on TikTok videos that show a TikTok Shop product. */
     function syncProdBtn() {
       const show = mode === 'save' && products.length > 0 && !orphaned && prefs.productButton !== false;
@@ -232,7 +344,7 @@ export default defineContentScript({
       if (orphaned) return;
       orphaned = true;
       clearTimeout(resetTimer); clearTimeout(guardTimer);
-      tagBtn.hidden = true; prodBtn.hidden = true; root.querySelector('.panel')?.remove(); delete btn.dataset.mode;
+      tagBtn.hidden = true; prodBtn.hidden = true; statsBtn.hidden = true; root.querySelector('.panel')?.remove(); root.querySelector('.cpanel')?.remove(); delete btn.dataset.mode;
       btn.dataset.state = 'updated'; setLabel(ALERT, UPDATED, 'The extension was updated. Reload this page to use it here.');
       // The extension's timers are gone with it; a plain one keeps the reload button on video pages only, until a newer copy takes over
       const watch = window.setInterval(() => {
@@ -418,6 +530,14 @@ export default defineContentScript({
 
     const onMessage = (msg: any, _s: unknown, reply: (r: unknown) => void) => {
       if (msg?.type === 'read-page') { reply({ ok: true, data: readPage(document, new URL(location.href)) }); return; }
+      // The popup's Creator stats card (0.9.0): what this profile page shows, read fresh
+      if (msg?.type === 'read-creator') {
+        const c = creatorHere(); let r: ReturnType<typeof readCreatorPage> = null;
+        try { r = readCreatorPage(); } catch { /* none */ }
+        reply({ ok: true, data: c ? { platform: c.platform, handle: c.handle, stats: r?.stats ?? null, loaded: r?.items.length ?? 0, feedSeen: r?.feedSeen ?? false } : null });
+        return;
+      }
+      if (msg?.type === 'open-creator-panel') { const ok = !orphaned && mode === 'track' && creatorHere() !== null; if (ok) openStats(); reply({ ok }); return; }
       // The popup's Products section: what this page shows now (read fresh, nothing fetched)
       if (msg?.type === 'read-products') { let list: ProductRead[] = []; try { list = readProductsNow(); } catch { /* none */ } reply({ ok: true, data: list }); return; }
       // The popup's "Products" button: the same panel on the page
@@ -435,13 +555,21 @@ export default defineContentScript({
 
     // TikTok profiles: send visible posts and views to libraries that track this creator (the background limits this to every 6 hours)
     let snapTimer: number | undefined;
+    // 0.9.0: Instagram profiles too, with totals and every loaded video's counts (the library skips creators nobody tracks)
     function maybeSnapshot() {
       clearTimeout(snapTimer);
-      const url = new URL(location.href);
-      if (!tiktokProfileHandle(url)) return;
+      const c = creatorHere();
+      if (!c || c.platform === 'youtube') return;
       snapTimer = ctx.setTimeout(() => {
-        const snap = readTikTokProfile(document, new URL(location.href));
-        if (snap && snap.items.length > 0) void ask({ type: 'profile-snapshot', snapshot: snap }, 15000);
+        const now = creatorHere();
+        if (!now || now.handle !== c.handle) return;
+        const r = readCreatorPage();
+        if (!r || r.items.length === 0) return;
+        const s = r.stats;
+        void ask({ type: 'profile-snapshot', snapshot: { platform: c.platform, handle: c.handle, ...(s?.followers != null ? { followers: s.followers } : {}),
+          stats: s ? { followers: s.followers, following: s.following, total_likes: s.total_likes, video_count: s.video_count } : null,
+          items: r.items.slice(0, 300).map((i) => ({ platform_id: i.platform_id, url: i.url, views: i.views, likes: i.likes, comments: i.comments, shares: i.shares, saves: i.saves,
+            ...(i.caption ? { caption: i.caption } : {}), ...(i.published_at ? { published_at: i.published_at } : {}) })) } }, 15000);
       }, 4000);
     }
 
@@ -459,8 +587,8 @@ export default defineContentScript({
       mode = onProfile ? 'track' : onProduct ? 'product' : 'save';
       if (mode === 'save') delete btn.dataset.mode;
       if (was !== mode) { clearTimeout(resetTimer); delete btn.dataset.state; }
-      root.querySelector('.panel')?.remove();
-      navAt = Date.now(); products = []; delete prodBtn.dataset.state; syncProdBtn();
+      root.querySelector('.panel')?.remove(); root.querySelector('.cpanel')?.remove();
+      navAt = Date.now(); products = []; delete prodBtn.dataset.state; syncProdBtn(); syncStatsBtn();
       if ((onVideo || onProfile || onProduct) && !host.isConnected) document.documentElement.appendChild(host);
       if (!onVideo && !onProfile && !onProduct && host.isConnected) host.remove();
       if (onProduct) idle();
@@ -519,6 +647,7 @@ export default defineContentScript({
     // Cut off (the extension was reloaded, updated or removed) or replaced by a newer copy of this script
     ctx.onInvalidated(() => {
       try { chrome.runtime.onMessage.removeListener(onMessage); chrome.storage.onChanged.removeListener(onStorage); } catch { /* already cut off */ }
+      window.removeEventListener('message', onFeed);
       clearTimeout(snapTimer);
       // Wait a moment: a newer copy claims the page right after it starts
       window.setTimeout(() => {

@@ -11,7 +11,7 @@ import { claimUnowned, counts, enqueue, flush, ownedBy, PermanentError, type Que
 import { ACCOUNT_KEY, LAST_ACCOUNT_KEY, memberFrom, sessionStorageKey, storedMember, type LastAccount, type Member } from './account';
 import { friendlyError, SIGNED_OUT, UNREACHABLE } from './errors';
 import { memoryKV, type KV } from './storage';
-import type { AccountStatus, AlertItem, Folder, KnownVideo, Library, LinkOutcome, Msg, Prefs, ProductOutcome, ProductSaveRequest, ProductsOutcome, ProductsSaveRequest, RecentItem, SaveOutcome, SaveRequest, State, Tag, TrackOutcome } from './messages';
+import type { AccountStatus, AlertItem, CreatorInfo, CreatorItemIn, CreatorSendOutcome, CreatorSendRequest, Folder, KnownVideo, Library, LinkOutcome, Msg, Prefs, ProductOutcome, ProductSaveRequest, ProductsOutcome, ProductsSaveRequest, RecentItem, SaveOutcome, SaveRequest, State, Tag, TrackOutcome } from './messages';
 
 const AI_KEY = 'vl-ai';
 const SNAP_KEY = 'vl-snapshots';
@@ -36,6 +36,36 @@ export const NOTIFIED_KEY = 'vl-notified';
 const NAME_FRESH_MS = 10 * 60_000;
 
 /** Time limits for every wait in a save, so the Save button never spins forever. */
+/** 0.9.0: most loaded videos one Sort panel send carries (the database takes 300 per call). */
+export const CREATOR_SEND_MAX = 300;
+const COUNT_RE = /^\d{1,15}$/;
+/** A count from a page script as a plain number, or null (never 0 for unknown). */
+const countIn = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e15 ? Math.round(v) : typeof v === 'string' && COUNT_RE.test(v) ? Number(v) : null);
+/** Is this error the library saying the 0.9.0 database update isn't in yet? */
+const needsUpdate = (e: { code?: string; message?: string } | null | undefined) => !!e && (e.code === 'PGRST202' || e.code === 'PGRST204' || e.code === '42703' || e.code === '42883' || /could not find the (function|column)|does not exist/i.test(e.message ?? ''));
+const NEEDS_090 = 'Your library needs the 0.9.0 database update before creator stats can be kept (ask the library owner).';
+const YT_MAX_AGE_MS = 30 * 86400_000;
+
+/** The videos a page sends, checked: ids in the platform's form, counts as numbers or null, nothing else kept. */
+export function cleanCreatorItems(platform: 'tiktok' | 'instagram', items: unknown, max = CREATOR_SEND_MAX): CreatorItemIn[] {
+  if (!Array.isArray(items)) return [];
+  const idRe = platform === 'tiktok' ? /^\d{8,25}$/ : /^[A-Za-z0-9_-]{5,40}$/;
+  const seen = new Set<string>(); const out: CreatorItemIn[] = [];
+  for (const raw of items) {
+    const i = (raw ?? {}) as Record<string, unknown>;
+    const id = typeof i.platform_id === 'string' ? i.platform_id : '';
+    if (!idRe.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    const cap = typeof i.caption === 'string' ? i.caption.replace(/\s+/g, ' ').trim().slice(0, 2000) : '';
+    const pub = typeof i.published_at === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(i.published_at) ? i.published_at : undefined;
+    const th = typeof i.thumbnail_url === 'string' && /^https:\/\/[^\s"'<>]{1,2040}$/.test(i.thumbnail_url) ? i.thumbnail_url : undefined;
+    out.push({ platform_id: id, ...(cap ? { caption: cap } : {}), ...(pub ? { published_at: pub } : {}), ...(th ? { thumbnail_url: th } : {}),
+      views: countIn(i.views), likes: countIn(i.likes), comments: countIn(i.comments), shares: countIn(i.shares), saves: countIn(i.saves) });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 export const TIMEOUTS = { session: 4000, libraries: 4000, save: 12000, lookup: 4000, transcript: 8000, recent: 5000 };
 /** Most links one paste saves (the same limit as the web app's paste box). */
 export const MAX_PASTE = 50;
@@ -740,12 +770,108 @@ export class Service {
     const libs = (await this.libraries()).filter((l) => l.role !== 'viewer');
     let stored = 0;
     for (const l of libs) {
-      const { data, error } = await sb.rpc('record_profile_snapshot', { p: { ...snap, library_id: l.id, items: snap.items.slice(0, 60) } });
+      // 0.9.0: totals and every loaded video's counts, for creators this library tracks (others are skipped by the database)
+      const items = cleanCreatorItems(snap.platform, snap.items);
+      const stats = snap.stats ?? (snap.followers != null ? { followers: snap.followers, following: null, total_likes: null, video_count: null } : null);
+      const r = await sb.rpc('record_creator_stats', { p: { library_id: l.id, platform: snap.platform, handle: snap.handle, stats, items, only_tracked: true } });
+      if (!r.error) { stored += Number((r.data as { videos?: number } | null)?.videos ?? 0); continue; }
+      if (!needsUpdate(r.error)) continue;
+      // Before the 0.9.0 database update: the older call (views only, 60 videos)
+      const { data, error } = await sb.rpc('record_profile_snapshot', { p: { platform: snap.platform, handle: snap.handle, followers: snap.followers, library_id: l.id,
+        items: snap.items.slice(0, 60).map((i) => ({ platform_id: i.platform_id, url: i.url, views: i.views ?? undefined })) } });
       if (!error) stored += Number(data ?? 0);
     }
     seen[key] = Date.now();
     await this.kv.set(SNAP_KEY, JSON.stringify(seen));
     return stored;
+  }
+
+  /**
+   * 0.9.0: what the default library knows about the creator behind a profile link (Competitors): totals with where
+   * they came from, and their known videos with counts. YouTube numbers come only from the YouTube Data API (the daily
+   * run and "Check now"), and any older than 30 days are not shown as current.
+   */
+  async creatorInfo(url: string): Promise<CreatorInfo | null> {
+    const a = parseAccountLink(url);
+    const lib = a ? await this.libraryNow() : null;
+    if (!a || !lib) return null;
+    const sb = await this.sb();
+    const libraryName = (await this.libraries().catch(() => [] as Library[])).find((l) => l.id === lib)?.name ?? 'your library';
+    const base = 'id, tracked, display_name, last_error, url, handle';
+    const find = (cols: string, col: 'handle' | 'url', value: string) => withTimeout(sb.from('accounts').select(cols)
+      .eq('library_id', lib).eq('platform', a.platform).eq(col, value).order('tracked', { ascending: false }).limit(1), TIMEOUTS.lookup);
+    const look = async (cols: string) => {
+      let r = await find(cols, 'handle', a.handle);
+      if (!r.error && !(r.data as unknown[] | null)?.length && a.platform === 'youtube' && a.handle.startsWith('@')) r = await find(cols, 'url', a.url);
+      return r;
+    };
+    let note: string | undefined;
+    let r = await look(`${base}, followers, following, total_likes, video_count, total_views, stats_source, stats_checked_at`);
+    if (r.error && needsUpdate(r.error)) { note = NEEDS_090; r = await look(base); }
+    if (r.error) throw new Error(r.error.message);
+    const row = (r.data as any[] | null)?.[0];
+    const empty: CreatorInfo = { platform: a.platform, handle: a.handle, accountId: null, tracked: false, libraryName, lastError: null, stats: null, videos: [], note };
+    if (!row) return empty;
+    const old = (at: string | null | undefined, source: string | null | undefined) => source === 'youtube_api' && (!at || Date.now() - Date.parse(at) > YT_MAX_AGE_MS);
+    const stats = row.stats_checked_at && !old(row.stats_checked_at, row.stats_source) ? {
+      followers: countIn(row.followers), following: countIn(row.following), total_likes: countIn(row.total_likes), video_count: countIn(row.video_count),
+      total_views: countIn(row.total_views), source: row.stats_source ?? null, checked_at: row.stats_checked_at ?? null } : null;
+    let videos: CreatorInfo['videos'] = [];
+    if (!note) {
+      const v = await withTimeout(sb.from('videos').select('id, platform_id, url, title, caption, published_at, views, likes, comments, shares, saves, counts_source, counts_checked_at')
+        .eq('account_id', row.id).is('archived_at', null).order('views', { ascending: false, nullsFirst: false }).limit(300), TIMEOUTS.recent);
+      if (!v.error) videos = ((v.data ?? []) as any[]).map((x) => {
+        const stale = old(x.counts_checked_at, x.counts_source);
+        const c = (k: string) => (stale ? null : countIn(x[k]));
+        return { id: x.id, platform_id: x.platform_id, url: x.url, title: x.title ?? null, caption: x.caption ? cutText(x.caption, 200) : null, published_at: x.published_at ?? null,
+          views: c('views'), likes: c('likes'), comments: c('comments'), shares: c('shares'), saves: c('saves'), checked_at: stale ? null : x.counts_checked_at ?? null };
+      });
+    }
+    return { ...empty, accountId: row.id, tracked: !!row.tracked, lastError: row.last_error ?? null, stats, videos };
+  }
+
+  /**
+   * 0.9.0 "Send stats to Competitors", "Save selected to Inbox", "Save top 10": the creator's totals and the videos the
+   * open page has loaded go to the default library in one call. Loaded videos are kept as the creator's tracked videos
+   * (they stay out of the Library); only the picked ones join the Inbox.
+   */
+  async sendCreatorStats(req: CreatorSendRequest): Promise<CreatorSendOutcome> {
+    if (req?.platform !== 'tiktok' && req?.platform !== 'instagram') return { ok: false, error: 'Only TikTok and Instagram pages send numbers; YouTube numbers come from YouTube’s official API' };
+    const handle = String(req.handle ?? '').replace(/^@/, '').toLowerCase();
+    if (!/^[a-z0-9._]{1,30}$/.test(handle)) return { ok: false, error: 'This page is not a creator profile' };
+    const items = cleanCreatorItems(req.platform, req.items);
+    const saveIds = (Array.isArray(req.save_ids) ? req.save_ids : []).filter((id) => typeof id === 'string' && items.some((i) => i.platform_id === id)).slice(0, CREATOR_SEND_MAX);
+    if (!items.length && !req.stats) return { ok: false, error: 'Nothing loaded yet: scroll the profile so its videos load' };
+    const target = await this.saveTarget(req.library_id);
+    if ('error' in target) return { ok: false, error: target.error };
+    const st = req.stats ? { followers: countIn(req.stats.followers), following: countIn(req.stats.following), total_likes: countIn(req.stats.total_likes), video_count: countIn(req.stats.video_count) } : null;
+    try {
+      const sb = await this.sb();
+      const { data, error } = await withTimeout(sb.rpc('record_creator_stats', { p: {
+        library_id: target.library_id, platform: req.platform, handle,
+        display_name: typeof req.display_name === 'string' ? req.display_name.slice(0, 100) : null,
+        stats: st, items, save_ids: saveIds, track: req.track === true,
+      } }), 20000, SLOW);
+      if (error) return { ok: false, error: needsUpdate(error) ? NEEDS_090 : friendlyError(error.message) };
+      const d = data as { account_id: string; library_name?: string; videos: number; saved: number; already: number; tracked: boolean; saved_video_ids?: string[] };
+      // Titles and pictures for the videos that joined the Inbox (TikTok's public oEmbed, through the server), a few at a time
+      const ids = (d.saved_video_ids ?? []).slice(0, 10);
+      if (ids.length) void Promise.all(ids.map((videoId) => sb.functions.invoke('enrich-video', { body: { videoId } }).catch(() => null)));
+      return { ok: true, libraryName: d.library_name ?? target.lib?.name ?? 'your library', accountId: d.account_id, videos: Number(d.videos ?? 0),
+        saved: Number(d.saved ?? 0), already: Number(d.already ?? 0), tracked: !!d.tracked };
+    } catch (e) {
+      return { ok: false, error: e instanceof TimeoutError ? SLOW : friendlyError(e instanceof Error ? e.message : String(e)) };
+    }
+  }
+
+  /** "Check now" on a tracked YouTube channel or Instagram account: the server asks the official API once. */
+  async creatorCheck(accountId: string): Promise<{ ok: boolean; note?: string; videos?: number }> {
+    if (!/^[0-9a-f-]{36}$/i.test(accountId)) return { ok: false, note: 'Not a creator in your library' };
+    const sb = await this.sb();
+    const r = await withTimeout(sb.functions.invoke('enrich-video', { body: { accountId } }), 30000, SLOW).catch((e: Error) => ({ data: null, error: e }));
+    if (r.error) return { ok: false, note: friendlyError(r.error.message) };
+    const d = (r.data ?? {}) as { ok?: boolean; note?: string; videos?: number };
+    return { ok: d.ok !== false, note: d.note ? String(d.note).slice(0, 160) : undefined, videos: d.videos };
   }
 
   async getAi(): Promise<AiSettings> {
@@ -1049,6 +1175,9 @@ export class Service {
       case 'set-prefs': return this.setPrefs(msg.prefs);
       case 'save-product': return this.saveProduct(msg.request);
       case 'save-products': return this.saveProducts(msg.request);
+      case 'creator-info': return this.creatorInfo(msg.url);
+      case 'creator-send': return this.sendCreatorStats(msg.request);
+      case 'creator-check': return this.creatorCheck(msg.accountId);
       default: throw new Error('Unknown message');
     }
   }

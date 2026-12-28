@@ -61,7 +61,48 @@ export type Msg =
   | { type: 'set-prefs'; prefs: Partial<Prefs> }
   | { type: 'open-web'; path: string }
   | { type: 'save-product'; request: ProductSaveRequest }
-  | { type: 'save-products'; request: ProductsSaveRequest };
+  | { type: 'save-products'; request: ProductsSaveRequest }
+  | { type: 'creator-info'; url: string }
+  | { type: 'creator-send'; request: CreatorSendRequest }
+  | { type: 'creator-check'; accountId: string };
+
+/** 0.9.0: one video a creator's page has loaded, as the page showed it (unknown numbers are null, never 0). */
+export interface CreatorItemIn {
+  platform_id: string; caption?: string; published_at?: string; thumbnail_url?: string;
+  views: number | null; likes: number | null; comments: number | null; shares: number | null; saves: number | null;
+}
+/** What the Sort panel sends: the creator's totals and loaded videos (to Competitors), and which ones to save to the Inbox. */
+export interface CreatorSendRequest {
+  platform: 'tiktok' | 'instagram';
+  handle: string;
+  display_name?: string;
+  stats?: { followers: number | null; following: number | null; total_likes: number | null; video_count: number | null } | null;
+  items: CreatorItemIn[];
+  /** Videos to save to the Inbox (by their platform id). */
+  save_ids?: string[];
+  /** Track the creator in Competitors too. */
+  track?: boolean;
+  library_id?: string;
+}
+export type CreatorSendOutcome =
+  | { ok: true; libraryName: string; accountId: string; videos: number; saved: number; already: number; tracked: boolean }
+  | { ok: false; error: string };
+
+/** A creator as the default library knows them (Competitors), for the Sort panel on YouTube channel pages and the popup. */
+export interface CreatorInfo {
+  platform: 'youtube' | 'tiktok' | 'instagram';
+  handle: string;
+  accountId: string | null;
+  tracked: boolean;
+  libraryName: string;
+  lastError: string | null;
+  /** Null when nothing is known yet (or YouTube numbers are older than 30 days). */
+  stats: { followers: number | null; following: number | null; total_likes: number | null; video_count: number | null; total_views: number | null; source: string | null; checked_at: string | null } | null;
+  videos: { id: string; platform_id: string; url: string; title: string | null; caption: string | null; published_at: string | null;
+    views: number | null; likes: number | null; comments: number | null; shares: number | null; saves: number | null; checked_at: string | null }[];
+  /** Why there are no numbers (no database update yet, not tracked, …). */
+  note?: string;
+}
 
 /** A product the page shows, to save in the default library (and link to the video on the page, saving it first if needed). */
 /** One product as a page shows it (or as typed by hand), ready for save_product. */

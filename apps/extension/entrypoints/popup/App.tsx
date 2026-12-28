@@ -186,7 +186,7 @@ function SaveTab({ state }: { state: State }) {
       {/* Which account and library a save goes to, together (two accounts with a library each were easy to mix up) */}
       <p className="who small" title={state.email ?? undefined}>{savingLine({ libraryName: lib?.name, name: state.displayName, email: state.email, provider: state.provider })}</p>
       <InboxLink state={state} />
-      {read === null && tabRead?.url && <TrackCard url={tabRead.url} />}
+      {read === null && tabRead?.url && <TrackCard url={tabRead.url} tabId={tabRead.tabId} />}
       {read === undefined && <div className="preview"><div className="preview-thumb skeleton" /><div className="grow stack-sm"><div className="skeleton" style={{ height: 14 }} /><div className="skeleton" style={{ height: 12, width: '60%' }} /></div></div>}
       {read === null && <Anywhere state={state} libs={libs} libraryId={libraryId} setLibraryId={pick} />}
       {read && (

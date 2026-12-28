@@ -27,6 +27,7 @@ const HooksPage = page(() => import('./pages/Hooks'), 'HooksPage');
 const SharedFolderPage = page(() => import('./pages/Share'), 'SharedFolderPage');
 const LibraryPage = page(() => import('./pages/Library'), 'LibraryPage');
 const AccountsPage = page(() => import('./pages/Accounts'), 'AccountsPage');
+const CreatorPage = page(() => import('./pages/Accounts'), 'CreatorPage');
 const AlertsPage = page(() => import('./pages/Alerts'), 'AlertsPage');
 const PipelinePage = page(() => import('./pages/Pipeline'), 'PipelinePage');
 const CalendarPage = page(() => import('./pages/Calendar'), 'CalendarPage');
@@ -295,7 +296,7 @@ function Shell() {
           page === 'import' ? <ImportPage key={library.id} /> :
           page === 'phone-setup' ? <PhoneSetupPage /> :
           page === 'library' || page === 'video' ? <LibraryPage key={library.id} openVideo={page === 'video' ? route[1] : undefined} /> :
-          page === 'accounts' ? <AccountsPage key={library.id} /> :
+          page === 'accounts' ? (route[1] ? <CreatorPage key={`${library.id}-${route[1]}`} id={route[1]} /> : <AccountsPage key={library.id} />) :
           page === 'alerts' ? <AlertsPage key={library.id} /> :
           page === 'week' ? <WeekPage key={library.id} /> :
           page === 'pipeline' ? <PipelinePage key={library.id} /> :

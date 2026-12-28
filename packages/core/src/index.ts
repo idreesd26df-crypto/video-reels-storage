@@ -12,3 +12,4 @@ export * from './page-products';
 export * from './errors';
 export { tidyTitle, tidyHashtags, cutText, stripTrailingTags } from '../../../supabase/functions/_shared/titles';
 export * from './account-label';
+export * from './creator-stats';

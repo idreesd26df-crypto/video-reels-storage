@@ -1,4 +1,4 @@
-import { formatCount as coreFormatCount, toCount, type Platform, type TagKind } from '@vl/core';
+import { engagementRate, formatCount as coreFormatCount, toCount, type Platform, type TagKind } from '@vl/core';
 
 export type Role = 'owner' | 'editor' | 'viewer';
 export interface Library { id: string; name: string; role: Role; outlier_threshold: number }
@@ -23,7 +23,7 @@ export interface VideoRow {
   account_id: string | null;
   accounts: { handle: string; display_name: string | null } | null;
   profiles: { display_name: string } | null;
-  video_stats: { views: number | null; likes: number | null; comments: number | null; taken_at: string }[];
+  video_stats: { views: number | null; likes: number | null; comments: number | null; shares?: number | null; taken_at: string }[];
   video_tags: { added_by: 'member' | 'ai'; tags: { id: string; kind: TagKind; name: string } | null }[];
   /** One alert per video at most, so the API returns an object or null (older shapes: an array). */
   alerts: { ratio: number } | { ratio: number }[] | null;
@@ -33,7 +33,7 @@ export interface VideoRow {
 }
 
 export const VIDEO_SELECT = 'id, platform, platform_id, format, source, url, title, caption, notes, thumbnail_url, published_at, created_at, folder_id, account_id, in_inbox, archived_at, saved_via, ' +
-  'accounts(handle, display_name), profiles(display_name), video_stats(views, likes, comments, taken_at), ' +
+  'accounts(handle, display_name), profiles(display_name), video_stats(views, likes, comments, shares, taken_at), ' +
   'video_tags(added_by, tags(id, kind, name)), alerts(ratio), video_products(products(id, name))';
 
 /** The Library page also reads each video's kept AI hook, for search and Copy hook. */
@@ -58,7 +58,8 @@ export function shownAsShort(v: { platform: Platform; format: 'long' | 'short'; 
 
 export interface Filters {
   search: string;
-  platform: Platform | '';
+  /** A platform, or 'shorts' for YouTube Shorts only. */
+  platform: Platform | 'shorts' | '';
   format: 'long' | 'short' | '';
   tag: string; // "kind:name"
   folder: string;
@@ -69,8 +70,17 @@ export interface Filters {
   savedBy?: string;
   /** Only saves from the last N days ('' = any time). */
   since?: '' | '1' | '7' | '30' | '90';
-  sort: 'newest' | 'views' | 'likes' | 'outlier';
+  sort: LibrarySort;
 }
+
+/** Library order (0.9.0: fewest-first, comments, engagement and oldest too). Unknown counts always go last. */
+export type LibrarySort = 'newest' | 'oldest' | 'views' | 'views_asc' | 'likes' | 'likes_asc' | 'comments' | 'engagement' | 'outlier';
+export const LIBRARY_SORTS: { id: LibrarySort; label: string }[] = [
+  { id: 'newest', label: 'Newest saves' }, { id: 'oldest', label: 'Oldest saves' }, { id: 'views', label: 'Most views' }, { id: 'views_asc', label: 'Fewest views' },
+  { id: 'likes', label: 'Most likes' }, { id: 'likes_asc', label: 'Fewest likes' }, { id: 'comments', label: 'Most comments' },
+  { id: 'engagement', label: 'Engagement % (calculated)' }, { id: 'outlier', label: 'Outlier score' },
+];
+export const isLibrarySort = (v: unknown): v is LibrarySort => LIBRARY_SORTS.some((s) => s.id === v);
 
 export const emptyFilters: Filters = { search: '', platform: '', format: '', tag: '', folder: '', product: '', includeTracked: false, savedBy: '', since: '', sort: 'newest' };
 
@@ -91,12 +101,46 @@ export function matchesSearch(hay: string, query: string): boolean {
   return words.every((w) => hay.includes(w.replace(/^[#@]/, '')));
 }
 
-/** Latest known value of each count, even if the newest reading left it empty. */
-export function bestStats(v: Pick<VideoRow, 'video_stats'>) {
-  const sorted = [...v.video_stats].sort((a, b) => b.taken_at.localeCompare(a.taken_at));
+/** YouTube API numbers are shown as current for 30 days at most (YouTube API policy); the daily run refreshes them. */
+export const YOUTUBE_STATS_MAX_DAYS = 30;
+
+/** Latest known value of each count, even if the newest reading left it empty (YouTube readings older than 30 days are left out). */
+export function bestStats(v: Pick<VideoRow, 'video_stats'> & { platform?: Platform }, now = Date.now()) {
+  const sorted = [...(v.video_stats ?? [])].sort((a, b) => b.taken_at.localeCompare(a.taken_at))
+    .filter((s) => v.platform !== 'youtube' || now - Date.parse(s.taken_at) <= YOUTUBE_STATS_MAX_DAYS * 86400_000);
   // Counts can arrive as text (bigint columns): always hand back plain numbers so sorting and sums work
-  const pick = (k: 'views' | 'likes' | 'comments') => { for (const s of sorted) { const n = toCount(s[k]); if (n != null) return n; } return null; };
-  return { views: pick('views'), likes: pick('likes'), comments: pick('comments') };
+  const pick = (k: 'views' | 'likes' | 'comments' | 'shares') => { for (const s of sorted) { const n = toCount(s[k]); if (n != null) return n; } return null; };
+  return { views: pick('views'), likes: pick('likes'), comments: pick('comments'), shares: pick('shares') };
+}
+
+/** (likes + comments + shares) ÷ views, calculated by Video Library; null without views or likes. */
+export function engagementOf(v: Pick<VideoRow, 'video_stats'> & { platform?: Platform }, now = Date.now()): number | null {
+  return engagementRate(bestStats(v, now));
+}
+
+/** A row's value for a Library order; null when unknown (sorted last whichever way). */
+export function sortValueOf(v: VideoRow, sort: LibrarySort, now = Date.now()): number | null {
+  switch (sort) {
+    case 'views': case 'views_asc': return bestStats(v, now).views;
+    case 'likes': case 'likes_asc': return bestStats(v, now).likes;
+    case 'comments': return bestStats(v, now).comments;
+    case 'engagement': return engagementOf(v, now);
+    case 'outlier': return outlier(v);
+    default: return Date.parse(v.created_at);
+  }
+}
+
+/** Sorts in place for a Library order: unknown values always last, then newest saves first. */
+export function sortRows(rows: VideoRow[], sort: LibrarySort, now = Date.now()): VideoRow[] {
+  const asc = sort === 'views_asc' || sort === 'likes_asc' || sort === 'oldest';
+  const vals = new Map(rows.map((r) => [r, sortValueOf(r, sort, now)]));
+  return rows.sort((a, b) => {
+    const x = vals.get(a)!, y = vals.get(b)!;
+    if (x == null && y == null) return b.created_at.localeCompare(a.created_at);
+    if (x == null) return 1;
+    if (y == null) return -1;
+    return (asc ? x - y : y - x) || b.created_at.localeCompare(a.created_at);
+  });
 }
 
 export function outlier(v: Pick<VideoRow, 'alerts'>): number | null {
@@ -117,7 +161,7 @@ export function applyFilters(rows: VideoRow[], f: Filters, now = Date.now()): Vi
     if (after != null && Date.parse(v.created_at) < after) return false;
     if (!f.includeTracked && v.source === 'tracked') return false;
     if (!f.showArchived && v.archived_at) return false;
-    if (f.platform && v.platform !== f.platform) return false;
+    if (f.platform === 'shorts' ? !(v.platform === 'youtube' && shownAsShort(v)) : f.platform && v.platform !== f.platform) return false;
     if (f.format && (shownAsShort(v) ? 'short' : 'long') !== f.format) return false;
     if (f.folder && v.folder_id !== f.folder) return false;
     if (f.product && !v.video_products.some((p) => p.products?.id === f.product)) return false;
@@ -125,12 +169,7 @@ export function applyFilters(rows: VideoRow[], f: Filters, now = Date.now()): Vi
     if (q && !matchesSearch(searchText(v), q)) return false;
     return true;
   });
-  const val = (v: VideoRow, k: 'views' | 'likes') => bestStats(v)[k] ?? -1;
-  if (f.sort === 'views') out.sort((a, b) => val(b, 'views') - val(a, 'views'));
-  else if (f.sort === 'likes') out.sort((a, b) => val(b, 'likes') - val(a, 'likes'));
-  else if (f.sort === 'outlier') out.sort((a, b) => (outlier(b) ?? 0) - (outlier(a) ?? 0) || b.created_at.localeCompare(a.created_at));
-  else out.sort((a, b) => b.created_at.localeCompare(a.created_at));
-  return out;
+  return sortRows(out, isLibrarySort(f.sort) ? f.sort : 'newest', now);
 }
 
 /** Short counts for cards (12.3K, 32.5M, 6.28B); numbers that arrive as text still read right. */

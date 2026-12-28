@@ -9,7 +9,7 @@ import type { ReadResult } from '@vl/core';
 const LIB = '11111111-1111-4111-8111-111111111111';
 const read: ReadResult = { platform: 'tiktok', platform_id: '7300000000000000001', format: 'short', url: 'https://www.tiktok.com/@madeup/video/7300000000000000001', caption: 'made-up' };
 
-function fakeClient(opts: { role?: string; rpc?: () => Promise<{ data: unknown; error: { code?: string; message: string } | null }> } = {}) {
+function fakeClient(opts: { role?: string; rpc?: (fn: string, args?: unknown) => Promise<{ data: unknown; error: { code?: string; message: string } | null }> } = {}) {
   const invoke = vi.fn().mockResolvedValue({ data: {}, error: null });
   const rpc = vi.fn(opts.rpc ?? (async () => ({ data: 'video-1', error: null })));
   const client: any = {
@@ -94,14 +94,24 @@ describe('v0.2 background features', () => {
     expect(f.rpc).toHaveBeenCalledWith('save_video_transcript', { v: 'video-1', t: 'made-up words' });
   });
 
-  it('sends a TikTok profile snapshot to each library it can edit, then waits 6 hours', async () => {
-    const f = fakeClient({ rpc: async () => ({ data: 3, error: null }) });
+  it('sends a TikTok profile snapshot to each library it can edit, then waits 6 hours (0.9.0: totals and counts in one call)', async () => {
+    const f = fakeClient({ rpc: async () => ({ data: { videos: 3 }, error: null }) });
     const s = new Service(kv, db, () => f.client);
-    const snap = { platform: 'tiktok' as const, handle: 'madeupcreator', followers: 1000, items: [{ platform_id: '7300000000000000009', url: 'https://www.tiktok.com/@madeupcreator/video/7300000000000000009', views: 50 }] };
+    const snap = { platform: 'tiktok' as const, handle: 'madeupcreator', followers: 1000, items: [{ platform_id: '7300000000000000009', url: 'https://www.tiktok.com/@madeupcreator/video/7300000000000000009', views: 50, likes: 7 }] };
     expect(await s.profileSnapshot(snap)).toBe(3);
-    expect(f.rpc).toHaveBeenCalledWith('record_profile_snapshot', { p: expect.objectContaining({ library_id: LIB, handle: 'madeupcreator' }) });
+    expect(f.rpc).toHaveBeenCalledWith('record_creator_stats', { p: expect.objectContaining({ library_id: LIB, handle: 'madeupcreator', only_tracked: true,
+      stats: { followers: 1000, following: null, total_likes: null, video_count: null },
+      items: [{ platform_id: '7300000000000000009', views: 50, likes: 7, comments: null, shares: null, saves: null }] }) });
     expect(await s.profileSnapshot(snap)).toBe(0);
     expect(f.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to the older snapshot call before the 0.9.0 database update', async () => {
+    const f = fakeClient({ rpc: async (fn: string) => (fn === 'record_creator_stats' ? { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } } : { data: 2, error: null }) });
+    const s = new Service(kv, db, () => f.client);
+    const snap = { platform: 'tiktok' as const, handle: 'madeupcreator2', items: [{ platform_id: '7300000000000000008', url: 'https://www.tiktok.com/@madeupcreator2/video/7300000000000000008', views: 5 }] };
+    expect(await s.profileSnapshot(snap)).toBe(2);
+    expect(f.rpc).toHaveBeenCalledWith('record_profile_snapshot', { p: expect.objectContaining({ handle: 'madeupcreator2', items: [{ platform_id: '7300000000000000008', url: 'https://www.tiktok.com/@madeupcreator2/video/7300000000000000008', views: 5 }] }) });
   });
 
   it('does not send snapshots for a viewer-only library', async () => {

@@ -463,7 +463,7 @@ if (existsSync(join(extDir, 'popup.html')) && (!process.env.ONLY || process.env.
   });
   await new Promise((r) => extServer.listen(0, '127.0.0.1', r));
   const EXT = `http://127.0.0.1:${extServer.address().port}/`;
-  const browser2 = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-zygote'] });
+  const browser2 = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-zygote', ...(process.env.CHROME_SUBPROCESS ? [`--browser-subprocess-path=${process.env.CHROME_SUBPROCESS}`] : [])] });
   try {
     for (const scheme of ['light', 'dark']) {
       const ctx = await browser2.newContext({ viewport: { width: 380, height: 640 }, colorScheme: scheme, serviceWorkers: 'block' });

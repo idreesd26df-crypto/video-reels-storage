@@ -44,7 +44,7 @@ describe('helpers', () => {
     expect(bestStats(v({ video_stats: [
       { views: 100, likes: 10, comments: null, taken_at: '2026-12-01T00:00:00Z' },
       { views: 300, likes: null, comments: null, taken_at: '2026-12-02T00:00:00Z' },
-    ] }))).toEqual({ views: 300, likes: 10, comments: null });
+    ] }))).toEqual({ views: 300, likes: 10, comments: null, shares: null });
   });
   it.each([[null, '—'], [999, '999'], [1500, '1.5K'], [2000000, '2M'], [3100000000, '3.1B']])('formatCount %s', (n, s) => expect(formatCount(n as number | null)).toBe(s));
   it('timeAgo and initials', () => {

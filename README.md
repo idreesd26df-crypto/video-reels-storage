@@ -67,13 +67,13 @@ What's in v0.2:
    each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.8.4.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.9.0.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.8.4.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.9.0.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
@@ -203,6 +203,53 @@ Every build talks to one library only, so nobody pastes a Project URL or key, an
   is ignored and removed from the address).
 - Your own copy: put your Project URL and config worker address in `apps/web/.env.production`, `apps/extension/.env.production`
   (also `WXT_WEB_APP_URL`) and the `SUPABASE_URL` / `CONFIG_URL` defaults in `apps/android/build.sh`, then build.
+
+## Creator stats and sorting (v0.9.0)
+- **Reading what the page shows** (`packages/core/src/creator-stats.ts`, no fetching): `readTikTokCreator` reads TikTok's
+  `__UNIVERSAL_DATA_FOR_REHYDRATION__` → `webapp.user-detail.userInfo` (`stats`/`statsV2`: followerCount, followingCount,
+  heartCount, videoCount; only when `user.uniqueId` is the open profile) with the header as fallback;
+  `readInstagramCreator` reads the profile header ("32,325 posts 266m followers", exact followers from its `title`) or the
+  page description when `og:url` is this profile; `readTikTokTiles` / `readInstagramTiles` read the grid tiles (views on
+  TikTok tiles and on Instagram's Reels tab). `parseCompactCount` reads "4.2m", "1.2M views", "12,345", "4,2M".
+- **The page's own lists** (`apps/extension/entrypoints/feed.content.ts`, `lib/feed-hook.ts`): a MAIN-world script at
+  `document_start` wraps `fetch` and `XMLHttpRequest` and reads a copy of the answers the page itself asked for
+  (TikTok `/api/post/item_list`; Instagram GraphQL / clips / feed lists, only while a profile is open) with
+  `parseTikTokItemList` / `parseInstagramFeed`. It never sends, repeats or schedules a request, never scrolls and never
+  reloads; it posts only parsed ids and numbers to the page script, which checks them again (`FeedStore`). If the
+  extension was loaded after the page, likes and comments appear once the page loads more as you scroll (or after a reload you do).
+- **Extension UI** (`lib/creator-panel.ts`): on profiles the page button shows only the Track pill and **Creator stats &
+  sort** (the shadow root now has `[hidden] { display: none !important }`: the buttons' own `display` used to beat the
+  hidden attribute, which showed "+ Tag & note" on profiles). The panel shows the totals with "—" and a reason where
+  unknown, "N videos loaded — scroll the page to load more", a table sortable by views, likes, comments, shares, saves,
+  engagement % and date (most or fewest first, unknown always last), a minimum-views filter, and **Save selected to
+  Inbox**, **Save top 10**, **Send stats to Competitors** (one `creator-send` message → one `record_creator_stats` call).
+  YouTube channel pages show what the library has from the YouTube Data API (`creator-info`) with **Check now**. The popup's
+  profile card shows the same totals and **Sort videos on the page**. `profilePage` / `parseAccountLink` treat
+  `/<name>/reels/`, `/<name>/tagged/` … as profiles; a code after `reel/`, `reels/`, `p/` or `tv/` is a video.
+- **Database** (migration 11): `accounts.followers, following, total_likes, video_count, total_views, stats_source,
+  stats_checked_at, uploads_scanned_at`; `account_snapshots` gets the same counts; `video_stats.saves`; `videos.views,
+  likes, comments, shares, saves, counts_source, counts_checked_at` kept by the `keep_latest_counts` trigger (an API answer
+  is taken as is; a page reading never replaces a known number with an unknown one). `record_creator_stats(p)` (security
+  invoker, can_write) stores totals and up to 300 loaded videos as tracked rows (links built from handle and id) and moves
+  only `save_ids` to the Inbox; `only_tracked` skips creators nobody tracks (the automatic send on profile visits).
+  `creator_top_videos(lib, n)` gives each creator's top and lowest videos by views. `upsert_tracked_videos` and
+  `expire_old_youtube_stats` are for the service key only.
+- **Server** (`_shared/creator.ts`, `_shared/creator-run.ts`): a tracked YouTube channel costs `channels.list` (1 unit)
+  plus the uploads playlist and `videos.list` (1 unit per 50 each): the newest 200 once a week (9 units), the newest
+  `post_limit` other days (3 units). `search.list` is never used. Instagram's Business Discovery call adds `media_count`.
+  The daily run refreshes YouTube numbers 25+ days old (`videos.list` statistics, 1 unit per 50, up to 500 a day) and then
+  drops YouTube API numbers older than 30 days (YouTube API policy). "Check now" (`enrich-video` with `accountId`) reads
+  the channel the same way, totals only when pressed again within 10 minutes.
+- **Web app:** Library orders (newest/oldest, most/fewest views and likes, most comments, engagement %, outlier score;
+  unknown last) and a YouTube Shorts filter; Competitors cards with totals, source and time, Top 5 / Lowest 5; a creator's
+  page (`#/accounts/<id>`) with every known video sortable either way. Engagement and anything added up are labelled
+  "calculated by Video Library". Before migration 11 the Competitors page falls back to followers only.
+- Free data limits: TikTok has no free API for other creators (page only, no total views); Instagram's API gives views
+  for Reels only and no account totals of likes or views, and only for Business/Creator accounts; YouTube rounds
+  subscribers, hides them when the owner does, and has no shares or saves.
+- Deploy: migration `20270101000011_v090_creator_stats.sql`; functions `enrich-video` and `track-accounts`; the web build;
+  the extension (new page-world script, so reload open TikTok and Instagram tabs). Android 0.9.0 (code 12) has no code
+  changes (same signing key).
 
 ## Products from YouTube and Instagram, and fixes (v0.8.4)
 - **Reading products from the page** (`packages/core/src/page-products.ts`): `readYouTubeProducts` reads the product shelf,

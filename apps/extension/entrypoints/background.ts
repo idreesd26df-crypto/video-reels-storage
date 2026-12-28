@@ -38,7 +38,7 @@ export default defineBackground(() => {
         reply({ ok: true, data });
         if (msg.type === 'alerts' && Array.isArray(data)) void refreshBadge(false, data.length);
         // Anything that changes what the count shows refreshes it
-        if (['mark-alerts-read', 'sign-in', 'sign-in-google', 'profile-snapshot', 'save', 'save-urls', 'save-url', 'save-product', 'save-products', 'set-default-library', 'set-prefs'].includes(msg.type)) void refreshBadge(false);
+        if (['mark-alerts-read', 'sign-in', 'sign-in-google', 'profile-snapshot', 'save', 'save-urls', 'save-url', 'save-product', 'save-products', 'creator-send', 'set-default-library', 'set-prefs'].includes(msg.type)) void refreshBadge(false);
         if (msg.type === 'sign-out') void clearBadge();
       })
       .catch(failed);
