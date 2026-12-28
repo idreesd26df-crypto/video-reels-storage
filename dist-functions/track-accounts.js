@@ -7,6 +7,10 @@ var Rest = class {
     this.auth = auth;
     this.timeoutMs = timeoutMs;
   }
+  base;
+  apikey;
+  auth;
+  timeoutMs;
   async call(method, path, body, prefer) {
     const res = await fetch(`${this.base}/rest/v1/${path}`, {
       method,
@@ -50,6 +54,43 @@ var Rest = class {
   }
 };
 
+// supabase/functions/_shared/titles.ts
+var WORD = "[\\p{L}\\p{N}_]";
+function tidyHashtags(raw) {
+  let t = raw.replace(/\s+/g, " ");
+  t = t.replace(new RegExp(`#(${WORD}+)#(?=\\1${WORD})`, "giu"), "#");
+  t = t.replace(new RegExp(`(#${WORD}+)(?=#${WORD})`, "gu"), "$1 ");
+  t = t.replace(/(^|\s)[#@]+(?=\s|$)/g, "$1");
+  const seen = /* @__PURE__ */ new Set();
+  t = t.replace(new RegExp(`(^|\\s)#(${WORD}+)(?=\\s|$)`, "gu"), (whole, lead, tag) => {
+    const k = tag.toLowerCase();
+    if (seen.has(k)) return lead;
+    seen.add(k);
+    return whole;
+  });
+  return t.replace(/\s+/g, " ").trim();
+}
+function cutText(raw, max) {
+  const s2 = raw.replace(/\s+/g, " ").trim();
+  if (s2.length <= max) return s2;
+  const room = Math.max(1, max - 1);
+  let cut = s2.slice(0, room);
+  const nextIsSpace = s2.charAt(room) === " ";
+  if (!nextIsSpace) {
+    const space = cut.lastIndexOf(" ");
+    if (space > 0) cut = cut.slice(0, space);
+  }
+  const trimmed = cut.replace(new RegExp(`(\\s+[#@]${WORD}*)+$`, "u"), "");
+  if (trimmed.trim()) cut = trimmed;
+  return `${cut.replace(/[\s,;:\-–—|]+$/, "")}\u2026`;
+}
+function tidyTitle(raw, max = 300) {
+  if (typeof raw !== "string") return void 0;
+  const t = tidyHashtags(raw);
+  if (!t) return void 0;
+  return cutText(t, max);
+}
+
 // supabase/functions/_shared/enrich.ts
 var obj = (v) => v && typeof v === "object" ? v : {};
 var s = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
@@ -78,7 +119,7 @@ function parseYouTubeVideo(body) {
   const put = (k, v) => {
     if (v !== void 0) out[k] = v;
   };
-  put("title", s(sn.title));
+  put("title", tidyTitle(s(sn.title)));
   put("caption", s(sn.description));
   put("published_at", s(sn.publishedAt));
   put("thumbnail_url", httpUrl(obj(th.high).url) ?? httpUrl(obj(th.medium).url) ?? httpUrl(obj(th.default).url));
@@ -96,7 +137,7 @@ function parseYouTubeVideo(body) {
 function parseTikTokOembed(body) {
   const b = obj(body);
   const out = {};
-  const t = s(b.title), a = s(b.author_unique_id), th = httpUrl(b.thumbnail_url);
+  const t = tidyTitle(s(b.title)), a = s(b.author_unique_id), th = httpUrl(b.thumbnail_url);
   if (t) out.title = t;
   if (a) out.author_handle = a;
   if (th) out.thumbnail_url = th;
@@ -140,7 +181,7 @@ function formatCorrection(v, yt) {
 }
 function alertMessage(a) {
   const who = a.account ?? "A tracked account";
-  const what = a.title ? `"${a.title.slice(0, 120)}"` : "A post";
+  const what = a.title ? `"${cutText(a.title, 120)}"` : "A post";
   return `${a.library}: ${what} by ${who} has ${a.ratio}x its usual views.
 ${a.url}`;
 }
@@ -266,34 +307,58 @@ async function enrichVideo(db, video) {
         filled.push("stats");
       }
     } else if (video.platform === "tiktok") {
-      const api = new URL(env("TIKTOK_OEMBED_URL") ?? "https://www.tiktok.com/oembed");
-      api.searchParams.set("url", video.url);
-      const res = await fetch(api, { signal: AbortSignal.timeout(8e3) });
-      if (!res.ok) return { filled, note: `TikTok oEmbed answered ${res.status}` };
-      const o = parseTikTokOembed(await res.json());
+      const o = await tiktokOembed(video);
+      if ("note" in o) return { filled, note: o.note };
       const patch = {};
       if (!video.title && o.title) patch.title = o.title;
       if (!video.thumbnail_url && o.thumbnail_url) patch.thumbnail_url = o.thumbnail_url;
       if (!video.account_id && o.author_handle && /^[A-Za-z0-9._]{1,40}$/.test(o.author_handle)) {
-        const [acc] = await db.upsert("accounts", {
-          library_id: video.library_id,
-          platform: "tiktok",
-          handle: o.author_handle,
-          url: `https://www.tiktok.com/@${o.author_handle}`,
-          updated_at: (/* @__PURE__ */ new Date()).toISOString()
-        }, "library_id,platform,handle");
-        if (acc) patch.account_id = acc.id;
+        try {
+          const [acc] = await db.upsert("accounts", {
+            library_id: video.library_id,
+            platform: "tiktok",
+            handle: o.author_handle,
+            url: `https://www.tiktok.com/@${o.author_handle}`,
+            updated_at: (/* @__PURE__ */ new Date()).toISOString()
+          }, "library_id,platform,handle");
+          if (acc) patch.account_id = acc.id;
+        } catch {
+        }
         if (/\/@\/video\/|\/share\/video\/|\/embed\//.test(video.url)) patch.url = `https://www.tiktok.com/@${o.author_handle}/video/${video.platform_id}`;
       }
       if (Object.keys(patch).length) {
         await db.update("videos", `id=eq.${video.id}`, { ...patch, updated_at: (/* @__PURE__ */ new Date()).toISOString() });
         filled.push(...Object.keys(patch));
-      }
+      } else if (!o.title && !o.thumbnail_url) return { filled, note: "TikTok oEmbed gave no title or thumbnail for this video" };
     }
     return { filled };
   } catch (e) {
     return { filled, note: `lookup failed: ${e.message}` };
   }
+}
+function tiktokOembedTarget(video) {
+  try {
+    const u = new URL(String(video.url ?? ""));
+    const m = u.pathname.match(/^\/@([^/]*)\/video\/(\d+)/);
+    if (/(^|\.)tiktok\.com$/.test(u.hostname) && m && m[2] === video.platform_id) return `https://www.tiktok.com/@${m[1]}/video/${m[2]}`;
+  } catch {
+  }
+  return `https://www.tiktok.com/@/video/${video.platform_id}`;
+}
+async function tiktokOembed(video, f = fetch) {
+  const api = new URL(env("TIKTOK_OEMBED_URL") ?? "https://www.tiktok.com/oembed");
+  api.searchParams.set("url", tiktokOembedTarget(video));
+  const res = await f(api, { headers: { Accept: "application/json", "User-Agent": "Mozilla/5.0 (compatible; VideoLibrary/0.8; oEmbed)" }, signal: AbortSignal.timeout(8e3) });
+  if (!res.ok) return { note: `TikTok oEmbed answered ${res.status}` };
+  let body;
+  try {
+    body = await res.json();
+  } catch {
+    return { note: "TikTok oEmbed did not answer with JSON" };
+  }
+  const b = body && typeof body === "object" ? body : {};
+  if (!("title" in b) && !("thumbnail_url" in b) && ("code" in b || "message" in b || "status_msg" in b)) return { note: `TikTok oEmbed: ${String(b.message ?? b.status_msg ?? b.code).slice(0, 120)}` };
+  return parseTikTokOembed(body);
 }
 
 // supabase/functions/_shared/webpush.ts
