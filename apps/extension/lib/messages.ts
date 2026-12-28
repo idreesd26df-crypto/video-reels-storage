@@ -31,6 +31,8 @@ export type Msg =
   | { type: 'libraries' }
   | { type: 'create-library'; name: string }
   | { type: 'set-default-library'; library_id: string }
+  | { type: 'current-library'; fresh?: boolean }
+  | { type: 'video-brief'; video_id: string }
   | { type: 'library-extras'; library_id: string; fresh?: boolean }
   | { type: 'save'; request: SaveRequest }
   | { type: 'save-url'; url: string; library_id?: string }
@@ -38,8 +40,8 @@ export type Msg =
   | { type: 'recent' }
   | { type: 'dismiss-queued'; client_id: string }
   | { type: 'save-transcript'; video_id: string; transcript: string }
-  | { type: 'lookup'; platform: string; platform_id: string }
-  | { type: 'open-video'; video_id: string; url?: string }
+  | { type: 'lookup'; platform: string; platform_id: string; fresh?: boolean }
+  | { type: 'open-video'; video_id: string; url?: string; library_id?: string }
   | { type: 'read-page' }
   | { type: 'alerts' }
   | { type: 'mark-alerts-read'; ids: string[] }
@@ -109,7 +111,7 @@ export type SaveOutcome =
 export type Reply<T> = { ok: true; data: T } | { ok: false; error: string };
 
 /** A video already in the default library: shown on the page's Save button as "Saved by …". */
-export interface KnownVideo { videoId: string; libraryId: string; libraryName: string; savedBy: string | null; savedAt: string; mine: boolean }
+export interface KnownVideo { videoId: string; libraryId: string; libraryName: string; savedBy: string | null; savedAt: string; mine: boolean; title?: string | null }
 
 /** One pasted link and what became of it. */
 export interface LinkOutcome { url: string; outcome: SaveOutcome }
@@ -125,6 +127,7 @@ export interface RecentItem {
   detail?: string;
   /** Set once it's in the library (opens its page in the web app). */
   videoId?: string;
+  libraryId?: string;
   libraryName?: string;
   at: string;
 }

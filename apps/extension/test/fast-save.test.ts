@@ -73,7 +73,7 @@ describe('"Saved by …" on the page', () => {
     const f = client({ answer: (t) => (t === 'videos' ? { data: [{ id: 'video-9', library_id: LIB, created_at: '2026-12-26T10:00:00Z', saved_by: 'user-2', profiles: { display_name: 'Sam Demo' }, libraries: { name: 'Made Up Library' } }], error: null } : { data: [], error: null }) });
     const s = new Service(kv, db, () => f.c);
     const k = await s.lookup('youtube', 'madeupid001');
-    expect(k).toEqual({ videoId: 'video-9', libraryId: LIB, libraryName: 'Made Up Library', savedBy: 'Sam Demo', savedAt: '2026-12-26T10:00:00Z', mine: false });
+    expect(k).toEqual({ videoId: 'video-9', libraryId: LIB, libraryName: 'Made Up Library', savedBy: 'Sam Demo', savedAt: '2026-12-26T10:00:00Z', mine: false, title: null });
     expect(knownLabel(k!)).toBe('Saved by Sam Demo');
     await s.lookup('youtube', 'madeupid001');
     expect(f.from.mock.calls.filter(([t]) => t === 'videos')).toHaveLength(1);

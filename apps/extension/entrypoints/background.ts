@@ -1,6 +1,6 @@
 import { Service } from '../lib/service';
 import { QueueDB } from '../lib/queue';
-import { chromeKV } from '../lib/storage';
+import { chromeKV, chromeSessionKV } from '../lib/storage';
 import { makeClient } from '../lib/supabase';
 import { SOURCE } from '../lib/built-in';
 import type { Msg, SaveOutcome } from '../lib/messages';
@@ -10,6 +10,7 @@ import { readTabOf } from '../lib/detect';
 import { chromeTabs, injectIntoOpenTabs } from '../lib/inject';
 import { badgeFor } from '../lib/badge';
 import { ensureAlarms } from '../lib/alarms';
+import { videoPageLink } from '../lib/placement';
 
 export default defineBackground(() => {
   const service = new Service(chromeKV, new QueueDB(), makeClient, undefined, {
@@ -19,10 +20,10 @@ export default defineBackground(() => {
       if (!done) throw new Error('cancelled');
       return done;
     },
-  }, undefined, SOURCE);
+  }, undefined, SOURCE, chromeSessionKV());
 
   chrome.runtime.onMessage.addListener((msg: Msg, _sender, reply) => {
-    if (msg.type === 'open-video') { void openVideo(msg.video_id, msg.url).then(() => reply({ ok: true, data: null })); return true; }
+    if (msg.type === 'open-video') { void openVideo(msg.video_id, msg.url, msg.library_id).then(() => reply({ ok: true, data: null })); return true; }
     if (msg.type === 'open-web') { void openWeb(msg.path).then(() => reply({ ok: true, data: null })); return true; }
     service.handle(msg)
       .then((data) => {
@@ -94,15 +95,16 @@ export default defineBackground(() => {
     const state = await service.state().catch(() => null);
     const list = await service.alerts().catch(() => []);
     const a = list.find((x) => x.id === alertId);
-    const url = state?.webAppUrl && a?.video ? `${state.webAppUrl.replace(/\/$/, '')}/#/video/${a.video.id}` : a?.video?.url;
+    const url = (a?.video ? videoPageLink(state?.webAppUrl ?? SOURCE.webAppUrl, a.video.id, a.library_id) : null) ?? a?.video?.url;
     if (url && /^https?:\/\//.test(url)) await chrome.tabs.create({ url });
     chrome.notifications.clear(id);
   });
 
   /** Opens a saved video in the web app (or the original page when no web app address is set). */
-  async function openVideo(videoId: string, original?: string) {
+  async function openVideo(videoId: string, original?: string, libraryId?: string) {
     const state = await service.state().catch(() => null);
-    const url = state?.webAppUrl ? `${state.webAppUrl.replace(/\/$/, '')}/#/video/${encodeURIComponent(videoId)}` : original;
+    // The link names the video's library, so the web app opens that library (it showed "gone" from another one)
+    const url = videoPageLink(state?.webAppUrl ?? SOURCE.webAppUrl, videoId, libraryId) ?? original;
     if (url && /^https?:\/\//.test(url)) await chrome.tabs.create({ url });
   }
 
@@ -180,7 +182,8 @@ export default defineBackground(() => {
 
   // Retry saves made while offline.
   chrome.alarms.onAlarm.addListener((a) => {
-    if (a.name === 'vl-flush') service.flush().catch(() => undefined);
+    // Also details requests the worker didn't finish (Chrome may stop it right after a save)
+    if (a.name === 'vl-flush') void service.flush().catch(() => undefined).then(() => service.retryEnrich()).catch(() => undefined);
     if (a.name === 'vl-alerts') void checkAlerts(true);
   });
 });

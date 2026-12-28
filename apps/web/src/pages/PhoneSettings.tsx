@@ -148,7 +148,7 @@ function PhoneDefaults() {
   if (writable.length < 2 || lib === null) return null;
   return (
     <section className="card stack">
-      <Field label="Shortcuts, the Android app and Telegram save into" hint="Used when the save doesn't pick a library.">
+      <Field label="Shortcuts, the Android app and Telegram save into" hint="This follows the library you pick at the top of the app (the extension does too). Change it here to set it on its own.">
         <select className="select" value={lib} onChange={async (e) => {
           setLib(e.target.value);
           const { error } = await sb().from('profiles').update({ default_library_id: e.target.value || null }).eq('id', userId);

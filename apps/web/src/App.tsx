@@ -2,7 +2,8 @@ import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Bell, CalendarDays, Clapperboard, KanbanSquare, LogOut, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu, Trophy, AlertCircle, Quote, CalendarRange } from 'lucide-react';
 import { connectBuiltIn, googleEnabled, loadWebConfig, refreshBuiltIn, rememberInvite, sb, takeRememberedInvite } from './lib/client';
-import { go, useRoute } from './lib/router';
+import { go, parseHash, useRoute } from './lib/router';
+import { libraryForVideo } from './lib/current-library';
 import { SessionProvider, useSession } from './lib/session';
 import { Field, GoogleMark, Logo, Notice, OfflineBanner, PageBoundary, Spinner, ToastProvider, useToast, Avatar } from './ui/kit';
 import { isShareToken } from './lib/share-token';
@@ -191,6 +192,26 @@ function Shell() {
   useEffect(() => { if (shared) go('save'); }, []);
   // The outbox sends saves in the background: now, when the connection is back and when the app comes to the front
   useEffect(() => startOutbox(), []);
+
+  // A video link (from the extension, a phone or an alert) opens the library the video is in: the one the link names
+  // (#/video/<id>?lib=<library>), else the one the library says it's in. It used to open in whatever library was
+  // showing and say "This video is gone".
+  const linkLib = page === 'video' ? parseHash(location.hash).query.lib : undefined;
+  useEffect(() => {
+    const id = route[1];
+    if (page !== 'video' || !id || !libraries?.length) return;
+    const current = library?.id ?? null;
+    const named = libraryForVideo({ named: linkLib, libraries, current });
+    if (named) { setLibraryId(named); return; }
+    if (linkLib && libraries.some((l) => l.id === linkLib)) return; // already showing it
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return;
+    let live = true;
+    void Promise.resolve(sb().from('videos').select('library_id').eq('id', id).maybeSingle()).then(({ data }) => {
+      const to = live ? libraryForVideo({ found: (data as { library_id?: string } | null)?.library_id, libraries, current }) : null;
+      if (to) { setLibraryId(to); toast(`Opened in ${libraries.find((l) => l.id === to)?.name ?? 'its library'}`, 'info'); }
+    }, () => undefined);
+    return () => { live = false; };
+  }, [page, route[1], linkLib, libraries]);
 
   // An invite link opened before a Google sign-in
   useEffect(() => { const code = takeRememberedInvite(); if (code && route[0] !== 'invite') go(`invite/${code}`); }, []);

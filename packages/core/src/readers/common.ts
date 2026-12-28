@@ -16,7 +16,7 @@ export function headIsFor(doc: Document, id: string): boolean {
   return !named || named.includes(id);
 }
 
-export function text(doc: Document, selector: string): string | undefined {
+export function text(doc: ParentNode, selector: string): string | undefined {
   const v = doc.querySelector(selector)?.textContent?.trim();
   return v ? v : undefined;
 }

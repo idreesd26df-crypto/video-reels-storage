@@ -135,7 +135,7 @@ describe('every wait ends', () => {
     t.btn.click();
     await tick(5);
     expect(t.btn.dataset.state).toBe('ok');
-    expect(t.label()).toBe('Saved to Made Up Library');
+    expect(t.label()).toBe('Saved to Made Up Library · Open');
     const sent = t.runtime.sendMessage.mock.calls.find((c: any[]) => c[0].type === 'save')![0];
     expect(sent.request.read).toMatchObject({ platform: 'youtube', platform_id: 'NMmadeup0Ab' });
   });

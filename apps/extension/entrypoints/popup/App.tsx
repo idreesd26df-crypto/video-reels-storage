@@ -6,6 +6,7 @@ import { knownLabel } from '../../lib/menus';
 import { extractVideoLinks, type TabRead } from '../../lib/detect';
 import { SOURCE } from '../../lib/built-in';
 import { ago, pasteSummary } from '../../lib/popup-text';
+import { videoPageLink } from '../../lib/placement';
 import { ask, readActiveTab, readTranscript } from './api';
 import { TagField } from './TagField';
 import { Notice } from './ui';
@@ -18,7 +19,31 @@ const platformLabel = (p: string, short?: boolean) => (p === 'youtube' ? (short 
 const glyph = (p: string) => (p === 'youtube' ? '▶' : p === 'tiktok' ? '♪' : '◎');
 /** The web app's address: the one set in Settings, else the one built in. */
 const webBase = (state: State) => (state.webAppUrl ?? SOURCE.webAppUrl)?.replace(/\/$/, '');
-const videoLink = (state: State, id: string) => { const b = webBase(state); return b ? `${b}/#/video/${encodeURIComponent(id)}` : null; };
+/** The video's page in the web app, naming its library so the app opens that library. */
+const videoLink = (state: State, id: string, libraryId?: string) => videoPageLink(webBase(state), id, libraryId);
+type Brief = { videoId: string; title: string | null; thumbnail_url: string | null; libraryId: string; libraryName: string };
+
+/**
+ * A saved video read back from the library until the server has filled its title (a few seconds after saving),
+ * so the popup shows the title instead of the video's id.
+ */
+function useBrief(videoId: string | undefined, have: boolean): Brief | null {
+  const [brief, setBrief] = useState<Brief | null>(null);
+  useEffect(() => {
+    setBrief(null);
+    if (!videoId || have) return;
+    let live = true; let tries = 0; let timer: number | undefined;
+    const look = async () => {
+      const b = await ask<Brief | null>({ type: 'video-brief', video_id: videoId }).catch(() => null);
+      if (!live) return;
+      if (b) setBrief(b);
+      if (!b?.title && ++tries < 8) timer = window.setTimeout(look, 2000);
+    };
+    void look();
+    return () => { live = false; clearTimeout(timer); };
+  }, [videoId, have]);
+  return brief;
+}
 
 /** Thumbnail with a branded fallback when there is none or it fails to load. */
 function Thumb({ src, platform }: { src: string | null | undefined; platform: string }) {
@@ -157,21 +182,36 @@ function SaveTab({ state }: { state: State }) {
   const [known, setKnown] = useState<KnownVideo | null>(null);
 
   useEffect(() => {
+    // The current library first (the one picked in the web app, unless another was picked here this session), so the
+    // "already saved" check below looks in the library a save would go to
+    const current = ask<{ libraryId: string | null }>({ type: 'current-library', fresh: true }).catch(() => null);
     void readActiveTab().then((t) => {
       setTabRead(t);
       const r = t.read;
-      if (r) void ask<KnownVideo | null>({ type: 'lookup', platform: r.platform, platform_id: r.platform_id }).then(setKnown).catch(() => undefined);
+      if (r) void current.then(() => ask<KnownVideo | null>({ type: 'lookup', platform: r.platform, platform_id: r.platform_id })).then(setKnown).catch(() => undefined);
     });
-    ask<Library[]>({ type: 'libraries' }).then((l) => {
+    Promise.all([ask<Library[]>({ type: 'libraries' }), current]).then(([l, cur]) => {
       setLibs(l);
-      if (!l.some((x) => x.id === libraryId) && l[0]) setLibraryId(l.find((x) => x.role !== 'viewer')?.id ?? l[0].id);
+      const want = cur?.libraryId && l.some((x) => x.id === cur.libraryId) ? cur.libraryId : libraryId;
+      setLibraryId(l.some((x) => x.id === want) ? want : l.find((x) => x.role !== 'viewer')?.id ?? l[0]?.id ?? '');
     }).catch((e) => setError(e.message));
   }, []);
   useEffect(() => {
     if (!libraryId) return;
-    void ask({ type: 'set-default-library', library_id: libraryId });
     ask<{ folders: Folder[]; tags: Tag[] }>({ type: 'library-extras', library_id: libraryId }).then(setExtras).catch(() => undefined);
   }, [libraryId]);
+  /** A library picked here: saves go there until the browser closes (then the web app's library again). */
+  const pick = (id: string) => {
+    setLibraryId(id); setFolderId(''); setKnown(null);
+    const r = tabRead?.read;
+    // Then check again whether the video is already in the library now picked
+    void ask({ type: 'set-default-library', library_id: id })
+      .then(() => (r ? ask<KnownVideo | null>({ type: 'lookup', platform: r.platform, platform_id: r.platform_id }).then(setKnown) : undefined))
+      .catch(() => undefined);
+  };
+  const pageTitle = read ? read.title ?? read.caption?.slice(0, 120) ?? known?.title ?? undefined : undefined;
+  const brief = useBrief(known?.videoId, !!pageTitle);
+  const shownTitle = pageTitle ?? brief?.title ?? undefined;
 
   const lib = libs?.find((l) => l.id === libraryId);
   if (libs === null) return error ? <Notice kind="error">{error}</Notice> : <span className="row muted"><span className="spinner" /> Loading…</span>;
@@ -186,7 +226,7 @@ function SaveTab({ state }: { state: State }) {
       {error && <Notice kind="error">{error}</Notice>}
     </form>
   );
-  if (result?.ok && result.status === 'saved') return <Saved result={result} state={state} onAnother={() => setResult(null)} />;
+  if (result?.ok && result.status === 'saved') return <Saved result={result} state={state} title={shownTitle} onAnother={() => setResult(null)} />;
 
   return (
     <>
@@ -194,15 +234,20 @@ function SaveTab({ state }: { state: State }) {
       <InboxLink state={state} />
       {read === null && tabRead?.url && <TrackCard url={tabRead.url} />}
       {read === undefined && <div className="preview"><div className="preview-thumb skeleton" /><div className="grow stack-sm"><div className="skeleton" style={{ height: 14 }} /><div className="skeleton" style={{ height: 12, width: '60%' }} /></div></div>}
-      {read === null && <Anywhere state={state} libs={libs} libraryId={libraryId} setLibraryId={setLibraryId} />}
+      {read === null && <Anywhere state={state} libs={libs} libraryId={libraryId} setLibraryId={pick} />}
       {read && (
         <section className="preview" aria-label="Video on this page">
-          <Thumb src={read.thumbnail_url} platform={read.platform} />
+          <Thumb src={read.thumbnail_url ?? brief?.thumbnail_url} platform={read.platform} />
           <div className="grow stack-sm" style={{ minWidth: 0 }}>
             <div className="row"><span className={`badge badge-${read.platform}`}>{platformLabel(read.platform, read.format === 'short')}</span>{read.author_handle && <span className="faint small ellipsis">@{read.author_handle.replace(/^@/, '')}</span>}</div>
-            <p className="preview-title">{read.title ?? read.caption?.slice(0, 120) ?? read.platform_id}</p>
-            {known && <span className="badge badge-success"><Check size={12} /> {knownLabel(known)}{known.libraryName ? ` in ${known.libraryName}` : ''}</span>}
-            {tabRead?.via === 'url' && <span className="faint small">Title and views fill in after saving.</span>}
+            {shownTitle ? <p className="preview-title">{shownTitle}</p> : <p className="preview-title muted">{known ? 'Getting the title…' : 'Video on this page'}</p>}
+            {known && (
+              <span className="row wrap">
+                <span className="badge badge-success"><Check size={12} /> {knownLabel(known)}{known.libraryName ? ` in ${known.libraryName}` : ''}</span>
+                {videoLink(state, known.videoId, known.libraryId) && <a className="link-btn small" href={videoLink(state, known.videoId, known.libraryId)!} target="_blank" rel="noreferrer">Open</a>}
+              </span>
+            )}
+            {!shownTitle && !known && <span className="faint small">Title and views fill in after saving.</span>}
             {read.stats && <div className="stat-row"><span><strong>{fmt(read.stats.views)}</strong> views</span><span><strong>{fmt(read.stats.likes)}</strong> likes</span>{read.stats.comments != null && <span><strong>{fmt(read.stats.comments)}</strong> comments</span>}</div>}
           </div>
         </section>
@@ -222,7 +267,7 @@ function SaveTab({ state }: { state: State }) {
         }}>
           <div className={extras.folders.length ? 'sel-2' : ''}>
             <label className="field"><span className="label">Library</span>
-              <select className="select" value={libraryId} onChange={(e) => setLibraryId(e.target.value)}>
+              <select className="select" value={libraryId} onChange={(e) => pick(e.target.value)}>
                 {libs.map((l) => <option key={l.id} value={l.id}>{l.name}{l.role === 'viewer' ? ' (view only)' : ''}</option>)}
               </select>
             </label>
@@ -331,7 +376,7 @@ function Recent({ state, round }: { state: State; round: number }) {
       <span className="label">Recent saves</span>
       <ul className="alist">
         {items.map((it) => {
-          const href = it.videoId ? videoLink(state, it.videoId) ?? it.url : it.url;
+          const href = it.videoId ? videoLink(state, it.videoId, it.libraryId) ?? it.url : it.url;
           return (
             <li key={it.key} className="ritem">
               <span className={`rglyph ${it.platform}`} aria-hidden>{glyph(it.platform)}</span>
@@ -355,12 +400,14 @@ function Recent({ state, round }: { state: State; round: number }) {
   );
 }
 
-function Saved({ result, state, onAnother }: { result: Extract<SaveOutcome, { status: 'saved' }>; state: State; onAnother: () => void }) {
+function Saved({ result, state, title, onAnother }: { result: Extract<SaveOutcome, { status: 'saved' }>; state: State; title?: string; onAnother: () => void }) {
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<{ breakdown: Breakdown; provider: string } | null>(null);
   const [error, setError] = useState('');
   const [kept, setKept] = useState(false);
-  const webLink = videoLink(state, result.videoId);
+  const webLink = videoLink(state, result.videoId, result.libraryId);
+  const brief = useBrief(result.videoId, !!title);
+  const name = title ?? brief?.title;
 
   async function run() {
     setBusy(true); setError('');
@@ -378,7 +425,8 @@ function Saved({ result, state, onAnother }: { result: Extract<SaveOutcome, { st
 
   return (
     <div className="stack">
-      <div className="result"><div className="row"><CheckCircle2 color="var(--success)" size={20} /><strong>Saved to {result.libraryName}</strong></div>
+      <div className="result"><div className="row"><CheckCircle2 color="var(--success)" size={20} /><strong>{result.existed ? 'Already in' : 'Saved to'} {result.libraryName}</strong></div>
+        <p className="small ellipsis" title={name ?? undefined}>{name ?? <span className="faint">Getting the title…</span>}</p>
         <div className="row wrap">
           {webLink && <a className="btn btn-secondary btn-sm" href={webLink} target="_blank" rel="noreferrer"><ExternalLink /> Open in library</a>}
           <button className="btn btn-ghost btn-sm" onClick={onAnother}>Back</button>
@@ -421,7 +469,7 @@ function AlertsTab({ state, alerts, reload }: { state: State; alerts: AlertItem[
   );
   const open = async (a: AlertItem) => {
     await ask({ type: 'mark-alerts-read', ids: [a.id] }).catch(() => undefined);
-    const url = state.webAppUrl && a.video ? `${state.webAppUrl.replace(/\/$/, '')}/#/video/${a.video.id}` : a.video?.url;
+    const url = (a.video ? videoLink(state, a.video.id, a.library_id) : null) ?? a.video?.url;
     if (url && /^https?:\/\//.test(url)) await chrome.tabs.create({ url });
     reload();
   };

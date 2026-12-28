@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { startLibrary } from './current-library';
 import { sb } from './client';
 import type { Library } from './model';
 
@@ -24,6 +25,9 @@ export function SessionProvider({ userId, email, children }: { userId: string; e
   const [libraries, setLibraries] = useState<Library[] | null>(null);
   const [libraryId, setLibraryIdState] = useState(() => localStorage.getItem('vl-web-library') ?? '');
   const [displayName, setDisplayName] = useState('');
+  /** The account's current library (profiles.default_library_id), shared with the extension and the phone; undefined until read. */
+  const [account, setAccount] = useState<string | null | undefined>(undefined);
+  const started = useRef(false);
 
   const reloadLibraries = useCallback(async () => {
     const { data, error } = await sb().from('library_members').select('role, libraries(id, name, outlier_threshold)').eq('user_id', userId);
@@ -35,8 +39,9 @@ export function SessionProvider({ userId, email, children }: { userId: string; e
   }, [userId]);
 
   const reloadProfile = useCallback(async () => {
-    const { data } = await sb().from('profiles').select('display_name').eq('id', userId).maybeSingle();
+    const { data, error } = await sb().from('profiles').select('display_name, default_library_id').eq('id', userId).maybeSingle();
     setDisplayName(data?.display_name ?? email);
+    setAccount(error ? null : (data?.default_library_id ?? null));
   }, [userId, email]);
 
   useEffect(() => { void reloadLibraries(); void reloadProfile(); }, [reloadLibraries, reloadProfile]);
@@ -49,9 +54,28 @@ export function SessionProvider({ userId, email, children }: { userId: string; e
   }, [userId, reloadLibraries]);
   useEffect(() => { if (libraryId) localStorage.setItem('vl-web-library', libraryId); }, [libraryId]);
 
+  /** Keeps the account's current library in step, so the extension and the phone save where this app shows. */
+  const remember = useCallback((id: string) => {
+    setAccount(id);
+    void Promise.resolve(sb().from('profiles').update({ default_library_id: id }).eq('id', userId)).catch(() => undefined);
+  }, [userId]);
+  // On start: open the account's current library (picked here or on another device); with none yet, make this one it
+  useEffect(() => {
+    if (started.current || !libraries || account === undefined) return;
+    started.current = true;
+    const id = startLibrary({ account, stored: libraryId, libraries });
+    if (id && id !== libraryId) setLibraryIdState(id);
+    if (id && id !== account && libraries.some((l) => l.id === id && l.role !== 'viewer')) remember(id);
+  }, [libraries, account]);
+  /** Switching library here switches it for the extension and the phone too. */
+  const setLibraryId = useCallback((id: string) => {
+    setLibraryIdState(id);
+    if (id && id !== account && (libraries ?? []).some((l) => l.id === id && l.role !== 'viewer')) remember(id);
+  }, [account, libraries, remember]);
+
   const library = libraries?.find((l) => l.id === libraryId) ?? null;
   return (
-    <SessionCtx.Provider value={{ userId, email, displayName, libraries, library, setLibraryId: setLibraryIdState, reloadLibraries, reloadProfile }}>
+    <SessionCtx.Provider value={{ userId, email, displayName, libraries, library, setLibraryId, reloadLibraries, reloadProfile }}>
       {children}
     </SessionCtx.Provider>
   );

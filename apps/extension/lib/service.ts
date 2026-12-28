@@ -8,7 +8,7 @@ import { fetchBuiltInConfig, isBuiltInProject } from '@vl/core';
 import type { LibrarySource } from './built-in';
 import { loadConfig, saveConfig, validateConfig, type Config } from './config';
 import { counts, enqueue, flush, PermanentError, type QueueDB } from './queue';
-import type { KV } from './storage';
+import { memoryKV, type KV } from './storage';
 import type { AccountStatus, AlertItem, Folder, KnownVideo, Library, LinkOutcome, Msg, Prefs, ProductOutcome, ProductSaveRequest, RecentItem, SaveOutcome, SaveRequest, State, Tag, TrackOutcome } from './messages';
 
 const AI_KEY = 'vl-ai';
@@ -17,6 +17,16 @@ const SNAP_EVERY_MS = 6 * 3600 * 1000;
 const CONFIG_KEY = 'vl-config';
 const PREFS_KEY = 'vl-prefs';
 const EXTRAS_FRESH_MS = 2 * 60_000;
+/** A library picked in the extension's own menu: kept for this browser session (chrome.storage.session). */
+const PICKED_KEY = 'vl-picked-library';
+/** Saved videos whose details (title, channel, views) the server hasn't confirmed filling yet. */
+const ENRICH_KEY = 'vl-enrich';
+const ENRICH_TRIES = 3;
+const ENRICH_MAX_AGE_MS = 3600_000;
+/** How long the account's current library is trusted before asking again (a popup open always asks). */
+const ACCOUNT_FRESH_MS = 15_000;
+/** Longest a save waits to hear the account's current library before using the last one known. */
+const ACCOUNT_WAIT_MS = 1500;
 export const UNREACHABLE = "Couldn't reach Video Library. Check your connection.";
 
 /** Time limits for every wait in a save, so the Save button never spins forever. */
@@ -45,7 +55,10 @@ export class Service {
   private extrasCache = new Map<string, { at: number; value: { folders: Folder[]; tags: Tag[] } }>();
   constructor(private kv: KV, private db: QueueDB, private makeClient: ClientFactory, private uuid = () => crypto.randomUUID(),
     private oauth?: OAuthWindow, private fetcher: typeof fetch = (...a) => fetch(...a),
-    private source: LibrarySource | null = null) {}
+    private source: LibrarySource | null = null, private session: KV = memoryKV()) {}
+  private account: { at: number; id: string | null } | null = null;
+  private enrichLock: Promise<unknown> = Promise.resolve();
+  private enriching = new Set<string>();
 
   private async sb(): Promise<SupabaseClient> {
     if (this.client) return this.client;
@@ -190,13 +203,58 @@ export class Service {
     const id = this.uuid();
     const { error } = await sb.from('libraries').insert({ id, name: name.trim(), owner_id: u.user.id });
     if (error) throw new Error(error.message);
-    await this.setDefaultLibrary(id);
+    this.libsCache = null;
+    await this.pickLibrary(id);
     return { id, name: name.trim(), role: 'owner' };
   }
 
+  /** Remembers the library saves go to when none is named (the page button, the shortcut, the right-click menu). */
   async setDefaultLibrary(library_id: string) {
     const config = await loadConfig(this.kv);
-    if (config) await saveConfig(this.kv, { ...config, defaultLibraryId: library_id });
+    if (config && config.defaultLibraryId !== library_id) await saveConfig(this.kv, { ...config, defaultLibraryId: library_id });
+  }
+
+  /** A library picked in the extension's own menu: it wins over the account's current library until the browser closes. */
+  async pickLibrary(library_id: string) {
+    await this.session.set(PICKED_KEY, library_id);
+    await this.setDefaultLibrary(library_id);
+  }
+
+  /** The library picked in the web app (profiles.default_library_id), asked at most every 15 seconds unless `fresh`. */
+  private async accountLibrary(fresh: boolean): Promise<string | null | undefined> {
+    if (!fresh && this.account && Date.now() - this.account.at < ACCOUNT_FRESH_MS) return this.account.id;
+    try {
+      const sb = await this.sb();
+      const uid = await this.userId();
+      const { data, error } = await withTimeout(sb.from('profiles').select('default_library_id').eq('id', uid).maybeSingle(), ACCOUNT_WAIT_MS);
+      if (error) return this.account?.id;
+      const id = ((data as { default_library_id?: string | null } | null)?.default_library_id) ?? null;
+      this.account = { at: Date.now(), id };
+      return id;
+    } catch { return this.account?.id; } // offline: the last answer, if any
+  }
+
+  /**
+   * The one current library, shared with the web app and the phone: a library picked in the extension during this
+   * browser session, else the one picked in the web app (the account's), else the last one used here, else the first
+   * one the member can save to. Remembered as the extension's default for the page button and offline saves.
+   */
+  async currentLibrary(fresh = false): Promise<{ libraryId: string | null; source: 'picked' | 'account' | 'saved' | 'first' }> {
+    const [libs, config, picked] = await Promise.all([this.librariesForSave(), loadConfig(this.kv), this.session.get(PICKED_KEY).catch(() => null)]);
+    // A library picked or used here is kept while the member is still in it (a view-only one then says so on Save);
+    // the account's library is followed only when it can be saved to
+    const member = (id: string | null | undefined): id is string => !!id && (!libs || libs.some((l) => l.id === id));
+    const writable = (id: string | null | undefined): id is string => !!id && !!libs?.some((l) => l.id === id && l.role !== 'viewer');
+    let out: { libraryId: string | null; source: 'picked' | 'account' | 'saved' | 'first' };
+    if (member(picked)) out = { libraryId: picked, source: 'picked' };
+    else {
+      const account = await this.accountLibrary(fresh);
+      if (writable(account)) out = { libraryId: account, source: 'account' };
+      else if (member(config?.defaultLibraryId)) out = { libraryId: config!.defaultLibraryId!, source: 'saved' };
+      else out = { libraryId: libs?.find((l) => l.role !== 'viewer')?.id ?? null, source: 'first' };
+    }
+    if (out.libraryId) await this.setDefaultLibrary(out.libraryId);
+    return out;
   }
 
   /** Folders and tags of a library, kept for 2 minutes so the page's tag panel opens at once. `fresh` skips the copy. */
@@ -238,8 +296,7 @@ export class Service {
 
   /** The library a save goes to, checked against the member's libraries when they can be had in time (the server still checks). */
   private async saveTarget(wanted?: string): Promise<{ library_id: string; lib: Library | undefined } | { error: string }> {
-    const config = await loadConfig(this.kv);
-    const library_id = wanted ?? config?.defaultLibraryId;
+    const library_id = wanted ?? (await this.currentLibrary()).libraryId;
     if (!library_id) return { error: 'Pick a library in the extension first' };
     const libs = await this.librariesForSave();
     const lib = libs?.find((l) => l.id === library_id);
@@ -266,7 +323,7 @@ export class Service {
     const sent = r.sent.find((s) => s.client_id === payload.client_id);
     const libraryName = target.lib?.name ?? 'your library';
     if (sent) {
-      this.known.set(`${payload.platform}:${payload.platform_id}`, { at: Date.now(), value: { videoId: sent.video_id, libraryId: target.library_id, libraryName, savedBy: null, savedAt: new Date().toISOString(), mine: true } });
+      this.known.set(`${target.library_id}:${payload.platform}:${payload.platform_id}`, { at: Date.now(), value: { videoId: sent.video_id, libraryId: target.library_id, libraryName, savedBy: null, savedAt: new Date().toISOString(), mine: true, title: payload.title ?? null } });
       return { ok: true, status: 'saved', libraryName, videoId: sent.video_id, libraryId: target.library_id, canEdit: target.lib?.role !== 'viewer' };
     }
     const left = await this.db.queue.get(payload.client_id);
@@ -325,11 +382,11 @@ export class Service {
       try {
         const sb = await this.sb();
         const uid = await this.userId();
-        const { data, error } = await withTimeout(sb.from('videos').select('id, platform, url, title, caption, created_at, libraries(name)')
+        const { data, error } = await withTimeout(sb.from('videos').select('id, platform, url, title, caption, created_at, library_id, libraries(name)')
           .eq('saved_by', uid).order('created_at', { ascending: false }).limit(limit - items.length), TIMEOUTS.recent);
         if (!error) for (const v of (data ?? []) as any[]) items.push({
           key: v.id, videoId: v.id, platform: v.platform, url: v.url, title: v.title ?? v.caption?.slice(0, 120) ?? null,
-          status: 'saved', libraryName: v.libraries?.name ?? undefined, at: v.created_at,
+          status: 'saved', libraryId: v.library_id ?? undefined, libraryName: v.libraries?.name ?? undefined, at: v.created_at,
         });
       } catch { /* offline or signed out: the outbox alone */ }
     }
@@ -377,20 +434,21 @@ export class Service {
   }
 
   /** Is this video already in the default library, and who saved it? Cached for 10 minutes; null when not saved or unknown. */
-  async lookup(platform: string, platform_id: string): Promise<KnownVideo | null> {
-    const key = `${platform}:${platform_id}`;
+  async lookup(platform: string, platform_id: string, fresh = false): Promise<KnownVideo | null> {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(platform_id)) return null;
+    const lib = (await this.currentLibrary().catch(() => null))?.libraryId ?? (await loadConfig(this.kv))?.defaultLibraryId;
+    if (!lib) return null;
+    const key = `${lib}:${platform}:${platform_id}`;
     const hit = this.known.get(key);
-    if (hit && Date.now() - hit.at < LOOKUP_FRESH_MS) return hit.value;
-    const config = await loadConfig(this.kv);
-    if (!config?.defaultLibraryId || !/^[A-Za-z0-9_-]{1,64}$/.test(platform_id)) return null;
+    if (!fresh && hit && Date.now() - hit.at < LOOKUP_FRESH_MS) return hit.value;
     try {
       const sb = await this.sb();
       const uid = await this.userId();
-      const { data, error } = await withTimeout(sb.from('videos').select('id, library_id, created_at, saved_by, profiles(display_name), libraries(name)')
-        .eq('library_id', config.defaultLibraryId).eq('platform', platform).eq('platform_id', platform_id).limit(1), TIMEOUTS.lookup);
+      const { data, error } = await withTimeout(sb.from('videos').select('id, library_id, created_at, saved_by, title, profiles(display_name), libraries(name)')
+        .eq('library_id', lib).eq('platform', platform).eq('platform_id', platform_id).limit(1), TIMEOUTS.lookup);
       if (error) return null;
       const row = (data as any[] | null)?.[0];
-      const value: KnownVideo | null = row ? { videoId: row.id, libraryId: row.library_id, libraryName: row.libraries?.name ?? '', savedBy: row.profiles?.display_name ?? null, savedAt: row.created_at, mine: row.saved_by === uid } : null;
+      const value: KnownVideo | null = row ? { videoId: row.id, libraryId: row.library_id, libraryName: row.libraries?.name ?? '', savedBy: row.profiles?.display_name ?? null, savedAt: row.created_at, mine: row.saved_by === uid, title: row.title ?? null } : null;
       this.known.set(key, { at: Date.now(), value });
       if (this.known.size > 500) this.known.delete(this.known.keys().next().value!);
       return value;
@@ -417,10 +475,63 @@ export class Service {
         if (error.code && /^(42|22|23|P0|PGRST)/.test(error.code)) throw new PermanentError(error.message);
         throw new Error(/abort|timeout/i.test(error.message) ? SLOW : /fetch|network/i.test(error.message) ? "Couldn't reach the library" : error.message);
       }
-      // Fill details from official sources; a failure here doesn't undo the save.
-      sb.functions.invoke('enrich-video', { body: { videoId: data } }).catch(() => undefined);
+      // Fill details from official sources; a failure here doesn't undo the save, and it is tried again (retryEnrich).
+      void this.enrich(data as string);
       return data as string;
     });
+  }
+
+  /** Changes the list of videos waiting for details, one change at a time. */
+  private editEnrich(change: (m: Record<string, { at: number; tries: number }>) => void): Promise<Record<string, { at: number; tries: number }>> {
+    const run = this.enrichLock.then(async () => {
+      let m: Record<string, { at: number; tries: number }> = {};
+      try { m = JSON.parse((await this.kv.get(ENRICH_KEY)) ?? '{}'); } catch { /* start again */ }
+      change(m);
+      if (Object.keys(m).length) await this.kv.set(ENRICH_KEY, JSON.stringify(m)); else await this.kv.remove(ENRICH_KEY);
+      return m;
+    });
+    this.enrichLock = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * Asks the server (enrich-video) to fill a saved video's title, channel and views. The video is written down first,
+   * so if Chrome stops the extension's worker before the answer comes, the next minute timer sends it again.
+   */
+  private async enrich(videoId: string): Promise<boolean> {
+    if (!/^[\w-]{1,64}$/.test(videoId) || this.enriching.has(videoId)) return false;
+    this.enriching.add(videoId);
+    try {
+      await this.editEnrich((m) => { m[videoId] = { at: m[videoId]?.at ?? Date.now(), tries: (m[videoId]?.tries ?? 0) + 1 }; });
+      const sb = await this.sb();
+      const r = await withTimeout(sb.functions.invoke('enrich-video', { body: { videoId } }), 20000).catch((e: unknown) => ({ error: e }));
+      const ok = !(r as { error?: unknown }).error;
+      if (ok) await this.editEnrich((m) => { delete m[videoId]; });
+      return ok;
+    } catch { return false; } finally { this.enriching.delete(videoId); }
+  }
+
+  /** Sends again the details requests that didn't finish (at most 3 tries, within an hour of the save). Answers how many went through. */
+  async retryEnrich(): Promise<number> {
+    const now = Date.now();
+    const m = await this.editEnrich((x) => {
+      for (const [id, e] of Object.entries(x)) if (now - e.at > ENRICH_MAX_AGE_MS || e.tries >= ENRICH_TRIES) delete x[id];
+    });
+    let done = 0;
+    for (const id of Object.keys(m).slice(0, 10)) if (await this.enrich(id)) done++;
+    return done;
+  }
+
+  /** A saved video read back (the popup shows its title once the server filled it). Null when it can't be seen. */
+  async videoBrief(video_id: string): Promise<{ videoId: string; title: string | null; thumbnail_url: string | null; libraryId: string; libraryName: string } | null> {
+    if (!/^[0-9a-f-]{36}$/i.test(video_id)) return null;
+    try {
+      const sb = await this.sb();
+      const { data, error } = await withTimeout(sb.from('videos').select('id, title, caption, thumbnail_url, library_id, libraries(name)').eq('id', video_id).maybeSingle(), TIMEOUTS.lookup);
+      const d = data as any;
+      if (error || !d) return null;
+      return { videoId: d.id, title: d.title ?? (d.caption ? String(d.caption).slice(0, 120) : null), thumbnail_url: d.thumbnail_url ?? null, libraryId: d.library_id, libraryName: d.libraries?.name ?? '' };
+    } catch { return null; }
   }
 
   /** Unread outlier alerts in every library this person belongs to, newest first. */
@@ -709,7 +820,9 @@ export class Service {
       case 'sign-in-google': return this.signInWithGoogle();
       case 'libraries': return this.libraries();
       case 'create-library': return this.createLibrary(msg.name);
-      case 'set-default-library': return this.setDefaultLibrary(msg.library_id);
+      case 'set-default-library': return this.pickLibrary(msg.library_id);
+      case 'current-library': return this.currentLibrary(msg.fresh);
+      case 'video-brief': return this.videoBrief(msg.video_id);
       case 'library-extras': return this.libraryExtras(msg.library_id, msg.fresh);
       case 'save': return this.save(msg.request);
       case 'save-url': return this.saveUrl(msg.url, msg.library_id);
@@ -717,7 +830,7 @@ export class Service {
       case 'recent': return this.recent();
       case 'dismiss-queued': return this.dismissQueued(msg.client_id);
       case 'save-transcript': return this.saveTranscript(msg.video_id, msg.transcript);
-      case 'lookup': return this.lookup(msg.platform, msg.platform_id);
+      case 'lookup': return this.lookup(msg.platform, msg.platform_id, msg.fresh);
       case 'alerts': return this.alerts();
       case 'mark-alerts-read': return this.markAlertsRead(msg.ids);
       case 'profile-snapshot': return this.profileSnapshot(msg.snapshot);

@@ -20,4 +20,4 @@ export function readPage(doc: Document, url: URL): ReadResult | null {
   }
 }
 
-export { youtubeId } from './youtube';
+export { youtubeId, youtubeLiveTitle } from './youtube';

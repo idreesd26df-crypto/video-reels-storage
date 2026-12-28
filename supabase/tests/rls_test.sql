@@ -355,6 +355,28 @@ select pg_temp.refused($$select save_product('{"library_id":"11111111-1111-1111-
 select pg_temp.check((select count(*) from products where library_id = '11111111-1111-1111-1111-111111111118') = 0, 'v0.8: an outsider sees no products');
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
 delete from libraries where id in ('11111111-1111-1111-1111-111111111118', '11111111-1111-1111-1111-111111111119');
+-- v0.8.1: a video link opened while another library is shown reads the video by id (another library of the member), the current
+-- library is kept in the account, and phone saves follow it. Made-up users and ids only.
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into libraries (id, name, owner_id) values
+  ('11111111-1111-1111-1111-11111111181a', 'viral', '00000000-0000-0000-0000-00000000000a'),
+  ('11111111-1111-1111-1111-11111111181b', 'yt viral', '00000000-0000-0000-0000-00000000000a');
+reset role;
+create temp table v81 (id uuid);
+grant select, insert on v81 to authenticated;
+set role authenticated;
+insert into v81 select save_video('{"library_id":"11111111-1111-1111-1111-11111111181b","platform":"youtube","platform_id":"nowVIDEO222","format":"long","url":"https://www.youtube.com/watch?v=nowVIDEO222","client_id":"44444444-4444-4444-4444-44444444481a"}');
+select pg_temp.check((select library_id from videos where id = (select id from v81)) = '11111111-1111-1111-1111-11111111181b', 'v0.8.1: the owner reads a video of another of their libraries by its id');
+update profiles set default_library_id = '11111111-1111-1111-1111-11111111181a' where id = auth.uid();
+select pg_temp.check((select default_library_id from profiles where id = auth.uid()) = '11111111-1111-1111-1111-11111111181a', 'v0.8.1: switching library in the app is kept in the account');
+select pg_temp.check((save_link('{"platform":"youtube","platform_id":"phoneVID333","format":"long","url":"https://www.youtube.com/watch?v=phoneVID333"}')->>'library_id') = '11111111-1111-1111-1111-11111111181a', 'v0.8.1: a phone save with no library goes to the library picked in the app');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select count(*) from videos where id = (select id from v81)) = 0, 'v0.8.1: an outsider cannot read it by id (the panel says not found)');
+update profiles set default_library_id = '11111111-1111-1111-1111-11111111181b' where id = '00000000-0000-0000-0000-00000000000a';
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+select pg_temp.check((select default_library_id from profiles where id = auth.uid()) = '11111111-1111-1111-1111-11111111181a', 'v0.8.1: nobody else can change the current library of a member');
+update profiles set default_library_id = null where id = auth.uid();
+delete from libraries where id in ('11111111-1111-1111-1111-11111111181a', '11111111-1111-1111-1111-11111111181b');
 reset role;
 
 select 'ALL ROLE TESTS PASSED' as result;

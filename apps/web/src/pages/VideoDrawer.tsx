@@ -16,17 +16,17 @@ import { PasteProduct } from './PasteProduct';
 import { go } from '../lib/router';
 import { AssistModal, copyText } from './Assist';
 
-type Full = VideoRow & { transcript: string | null };
+type Full = VideoRow & { transcript: string | null; library_id: string };
 interface BreakdownRow { hook: string | null; structure: string | null; cta: string | null; why_it_worked: string | null; provider: string; updated_at: string }
 interface CommentRow { id: string; body: string; created_at: string; user_id: string; profiles: { display_name: string } | null }
 
 export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; onClose: () => void; onChanged: () => void }) {
-  const { library, userId } = useSession();
+  const { library, libraries, userId, setLibraryId } = useSession();
   const lib = library!;
   const edit = canEdit(lib);
   const toast = useToast();
 
-  const video = useLive(async () => must(sb().from('videos').select(`${VIDEO_SELECT}, transcript`).eq('id', videoId).maybeSingle()) as Promise<Full | null>,
+  const video = useLive(async () => must(sb().from('videos').select(`${VIDEO_SELECT}, transcript, library_id`).eq('id', videoId).maybeSingle()) as Promise<Full | null>,
     ['videos', 'video_tags', 'video_products', 'video_stats'], lib.id, [videoId]);
   const bd = useLive(async () => must(sb().from('breakdowns').select('hook, structure, cta, why_it_worked, provider, updated_at').eq('video_id', videoId).maybeSingle()) as Promise<BreakdownRow | null>,
     ['breakdowns'], lib.id, [videoId]);
@@ -52,8 +52,23 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
   const done = (msg: string) => { toast(msg); onChanged(); void video.reload(); };
 
   if (video.error) return <Drawer title="Video" onClose={onClose}><Notice>{video.error}</Notice></Drawer>;
-  if (!video.data && video.data !== null) return <Drawer title="Video" onClose={onClose}><div className="detail"><div className="detail-media skeleton" /><SkeletonRows rows={3} height={28} /></div><SkeletonRows rows={4} /></Drawer>;
-  if (!v) return <Drawer title="Video" onClose={onClose}><Empty icon={<X />} title="This video is gone">Someone may have deleted it.</Empty></Drawer>;
+  // Still on its way: "not found" is only said once the library answered (it used to show while loading)
+  if (!video.loaded) return <Drawer title="Video" onClose={onClose}><div className="detail"><div className="detail-media skeleton" /><SkeletonRows rows={3} height={28} /></div><SkeletonRows rows={4} /></Drawer>;
+  if (!v) return <Drawer title="Video" onClose={onClose}><Empty icon={<X />} title="Video not found">It may have been deleted, or it is in a library you are not a member of.</Empty></Drawer>;
+  // In another of the member's libraries (a link from the extension or phone while this library was open): offer that library
+  if (v.library_id && v.library_id !== lib.id) {
+    const home = (libraries ?? []).find((l) => l.id === v.library_id);
+    return (
+      <Drawer title={v.title ?? v.caption?.slice(0, 60) ?? 'Video'} onClose={onClose}>
+        <div className="stack">
+          <div className="detail-media"><Thumb src={v.thumbnail_url} platform={v.platform} /></div>
+          <Notice kind="info">This video is in <strong>{home?.name ?? 'another library'}</strong>, not in {lib.name}.</Notice>
+          {home && <button type="button" className="btn btn-primary" onClick={() => setLibraryId(home.id)}>Switch to {home.name}</button>}
+          <a className="btn btn-secondary" href={v.url} target="_blank" rel="noopener noreferrer"><ExternalLink /> Watch the original</a>
+        </div>
+      </Drawer>
+    );
+  }
 
   const s = bestStats(v);
   const o = outlier(v);

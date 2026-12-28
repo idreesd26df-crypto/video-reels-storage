@@ -1,9 +1,10 @@
-import { readPage, pickReader, youtubeCaptionTrack, json3Url, parseJson3, readTikTokProfile, tiktokProfileHandle, orFallback, readTikTokProducts, tiktokProductId, type ProductRead } from '@vl/core';
+import { readPage, pickReader, youtubeLiveTitle, youtubeId, youtubeCaptionTrack, json3Url, parseJson3, readTikTokProfile, tiktokProfileHandle, orFallback, readTikTokProducts, tiktokProductId, type ProductRead } from '@vl/core';
 import type { AccountStatus, Folder, KnownVideo, Prefs, ProductOutcome, SaveOutcome, Tag, TrackOutcome } from '../lib/messages';
 import { BAG_ICON, openProductPanel, PRODUCT_CSS, productButtonLabel, productResultText } from '../lib/product-page';
 import { openQuickPanel, PANEL_CSS } from '../lib/page-panel';
 import { profilePage, trackLabel } from '../lib/profile-page';
 import { knownLabel, outcomeText } from '../lib/menus';
+import { playerPlacement, shortTitle } from '../lib/placement';
 import { askExtension, claimPage, contextAlive, HOST_ID, NO_ANSWER, OWNER_ATTR, ownsPage, removeStaleButtons, saveOutcomeFrom, UPDATED } from '../lib/runtime';
 
 const ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>';
@@ -40,7 +41,8 @@ export default defineContentScript({
     root.innerHTML = `
       <style>
         :host { all: initial; }
-        button { all: initial; box-sizing: border-box; position: fixed; right: 20px; bottom: 96px; z-index: 2147483647;
+        button { all: initial; box-sizing: border-box; position: fixed; z-index: 2147483647;
+          top: var(--vl-top, auto); left: var(--vl-left, auto); right: var(--vl-right, 20px); bottom: var(--vl-bottom, 96px);
           display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 12px; max-width: 320px;
           font: 600 13px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: .01em;
           color: #fff; background: linear-gradient(135deg, #5b4cf0, #9a4cf0); border-radius: 999px; cursor: pointer;
@@ -64,6 +66,10 @@ export default defineContentScript({
         @media (prefers-reduced-motion: reduce) { button { transition: none; } .spin { animation: none; } }
         ${PANEL_CSS}
         ${PRODUCT_CSS}
+        /* On YouTube watch pages the buttons sit on the player (see place()); elsewhere bottom right as before */
+        .tagbtn { top: var(--vl-tag-top, auto); left: var(--vl-left, auto); right: var(--vl-right, 20px); bottom: var(--vl-tag-bottom, 144px); }
+        .panel { top: var(--vl-panel-top, auto); left: var(--vl-left, auto); right: var(--vl-right, 20px); bottom: var(--vl-panel-bottom, 144px);
+          max-height: var(--vl-panel-max, calc(100vh - 200px)); }
         button[data-mode="product"] { background: linear-gradient(135deg, #c2410c, #ea580c); box-shadow: 0 6px 20px rgba(234,88,12,.35); }
       </style>
       <button type="button" aria-label="Save this video to your library" title="Save to your library (Alt+Shift+S)"></button>
@@ -87,6 +93,9 @@ export default defineContentScript({
     /** The video on this page if it's already in the library (looked up on each new video). */
     let known: KnownVideo | null = null;
     let knownFor = '';
+    /** The title of the video being watched (YouTube watch pages), read from the page's own heading, never the Up next list. */
+    const watchedTitle = () => { try { return youtubeLiveTitle(document, new URL(location.href)); } catch { return undefined; } };
+    let labelFor = '';
     const setLabel = (icon: string, text: string, title?: string) => {
       btn.innerHTML = `${icon}<span class="label"></span>`;
       btn.querySelector('.label')!.textContent = text;
@@ -100,9 +109,44 @@ export default defineContentScript({
         setLabel(BAG_ICON, products.length ? productButtonLabel(products) : 'Save product', 'Save this product to Products in your library');
         return;
       }
-      if (known) { btn.dataset.state = 'known'; setLabel(CHECK, knownLabel(known), `${knownLabel(known)} in ${known.libraryName} · click to open it`); return; }
-      delete btn.dataset.state; btn.innerHTML = `${ICON}<span class="label">Save</span><kbd>Alt⇧S</kbd>`; btn.title = 'Save to your library (Alt+Shift+S)';
+      const title = watchedTitle();
+      labelFor = title ?? '';
+      if (known) {
+        btn.dataset.state = 'known';
+        const where = known.libraryName ? ` · ${known.libraryName}` : '';
+        setLabel(CHECK, `${knownLabel(known)}${where}`, `${title ? `“${title}”: ` : ''}${knownLabel(known)}${known.libraryName ? ` in ${known.libraryName}` : ''} · click to open it`);
+        return;
+      }
+      delete btn.dataset.state;
+      btn.innerHTML = `${ICON}<span class="label"></span><kbd>Alt⇧S</kbd>`;
+      btn.querySelector('.label')!.textContent = title ? `Save “${shortTitle(title)}”` : 'Save';
+      btn.title = title ? `Save “${title}” to your library (Alt+Shift+S)` : 'Save to your library (Alt+Shift+S)';
     };
+    /**
+     * YouTube watch pages: the buttons sit on the player, top left (never over the Up next list on the right), and
+     * move to the bottom left once the player is scrolled away. Other pages keep the bottom right corner.
+     */
+    const VARS = ['--vl-top', '--vl-left', '--vl-right', '--vl-bottom', '--vl-tag-top', '--vl-tag-bottom', '--vl-panel-top', '--vl-panel-bottom', '--vl-panel-max'];
+    let placedAt = '';
+    function place() {
+      const here = new URL(location.href);
+      const watch = /(^|\.)youtube\.com$/.test(here.hostname) && here.pathname === '/watch' && mode === 'save';
+      if (!watch) { if (placedAt) { VARS.forEach((v) => host.style.removeProperty(v)); placedAt = ''; } return; }
+      const el = document.getElementById('movie_player') ?? document.querySelector('ytd-watch-flexy #player');
+      const r = el?.getBoundingClientRect();
+      const p = playerPlacement(r ? { top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null, { width: window.innerWidth, height: window.innerHeight });
+      const vars: Record<string, string> = 'top' in p
+        ? { '--vl-top': `${p.top}px`, '--vl-left': `${p.left}px`, '--vl-right': 'auto', '--vl-bottom': 'auto', '--vl-tag-top': `${p.top + 48}px`, '--vl-tag-bottom': 'auto',
+            '--vl-panel-top': `${p.top + 88}px`, '--vl-panel-bottom': 'auto', '--vl-panel-max': `calc(100vh - ${p.top + 108}px)` }
+        : { '--vl-top': 'auto', '--vl-left': `${p.left}px`, '--vl-right': 'auto', '--vl-bottom': `${p.bottom}px`, '--vl-tag-top': 'auto', '--vl-tag-bottom': `${p.bottom + 48}px`,
+            '--vl-panel-top': 'auto', '--vl-panel-bottom': `${p.bottom + 88}px`, '--vl-panel-max': 'calc(100vh - 200px)' };
+      const key = JSON.stringify(vars);
+      if (key === placedAt) return;
+      placedAt = key;
+      for (const [k, v] of Object.entries(vars)) host.style.setProperty(k, v);
+    }
+    let placeFrame = 0;
+    const placeSoon = () => { if (!placeFrame) placeFrame = requestAnimationFrame(() => { placeFrame = 0; if (host.isConnected) place(); }); };
     function idleTrack() {
       btn.dataset.mode = 'track';
       const p = profilePage(location.href);
@@ -179,7 +223,9 @@ export default defineContentScript({
       if (orphaned) return;
       clearTimeout(resetTimer); clearTimeout(guardTimer);
       if (outcome.ok && outcome.status === 'saved') {
-        btn.dataset.state = 'ok'; setLabel(CHECK, outcomeText(outcome, 60));
+        const title = watchedTitle();
+        btn.dataset.state = 'ok';
+        setLabel(CHECK, `${outcomeText(outcome, 48)} · Open`, `${title ? `“${title}”: ` : ''}${outcomeText(outcome, 200)}. Click to open it in the library.`);
         known = { videoId: outcome.videoId, libraryId: outcome.libraryId, libraryName: outcome.libraryName, savedBy: null, savedAt: new Date().toISOString(), mine: true };
         if (outcome.canEdit) inLibrary = { video_id: outcome.videoId, library_id: outcome.libraryId };
         resetTimer = window.setTimeout(idle, 3500);
@@ -237,7 +283,7 @@ export default defineContentScript({
           if (r.kind === 'error') return r.error;
           return r.value?.ok ? null : r.value?.error ?? 'no answer from the extension';
         },
-        open: () => { void ask({ type: 'open-video', video_id: video.video_id, url: location.href }, 5000); },
+        open: () => { void ask({ type: 'open-video', video_id: video.video_id, url: location.href, library_id: video.library_id }, 5000); },
         done: (summary) => { clearTimeout(resetTimer); btn.dataset.state = 'ok'; setLabel(CHECK, summary); resetTimer = window.setTimeout(idle, 3000); },
       });
     });
@@ -316,11 +362,16 @@ export default defineContentScript({
         showTrack(r.kind === 'answer' && r.value?.ok && r.value.data ? r.value.data : { ok: false, error: r.kind === 'timeout' ? NO_ANSWER : r.kind === 'error' ? r.error : r.value?.error ?? 'No answer from the extension' });
         return;
       }
-      if (btn.dataset.state === 'known' && known) {
-        void ask({ type: 'open-video', video_id: known.videoId, url: location.href }, 5000).then((r) => { if (r.kind === 'orphaned') markOrphaned(); });
+      // Saved (just now or before): open it in the library it is in
+      if ((btn.dataset.state === 'known' || btn.dataset.state === 'ok') && known) {
+        void ask({ type: 'open-video', video_id: known.videoId, url: location.href, library_id: known.libraryId }, 5000).then((r) => { if (r.kind === 'orphaned') markOrphaned(); });
         return;
       }
-      const read = readPage(document, new URL(location.href));
+      // Always the video in the address (the v= of a watch page), read now: never a hovered or listed one
+      const here = new URL(location.href);
+      const read = readPage(document, here);
+      const wanted = youtubeId(here)?.id;
+      if (read && wanted && read.platform_id !== wanted) return show({ ok: false, error: 'This page changed; try again' });
       if (!read) return show({ ok: false, error: 'No supported video on this page' });
       busy();
       // Save first with what the page shows now; captions follow once the save is in
@@ -377,6 +428,7 @@ export default defineContentScript({
       if ((onVideo || onProfile || onProduct) && !host.isConnected) document.documentElement.appendChild(host);
       if (!onVideo && !onProfile && !onProduct && host.isConnected) host.remove();
       if (onProduct) idle();
+      place();
       if (onVideo) void checkKnown();
       else { inLibrary = null; knownFor = ''; syncTagBtn(); }
       if (onProfile) void checkProfile();
@@ -387,6 +439,9 @@ export default defineContentScript({
     const tick = () => {
       sync();
       if (orphaned || !host.isConnected) return;
+      place();
+      // YouTube fills the new video's heading a moment after moving: name it on the button once it's there
+      if (mode === 'save' && (!btn.dataset.state || btn.dataset.state === 'known') && (watchedTitle() ?? '') !== labelFor) idle();
       const age = Date.now() - navAt;
       if (age < 20000 || (age < 120000 && Math.floor(age / 1000) % 5 === 0)) scanProducts();
     };
@@ -406,6 +461,8 @@ export default defineContentScript({
     try { chrome.storage.onChanged.addListener(onStorage); } catch { /* no storage access: settings apply on reload */ }
     sync();
     ctx.addEventListener(document, 'yt-navigate-finish', sync);
+    ctx.addEventListener(window, 'scroll', placeSoon);
+    ctx.addEventListener(window, 'resize', placeSoon);
     // ctx.setInterval checks every second that the extension is still there; once it isn't, onInvalidated runs
     ctx.setInterval(tick, 1000);
 
