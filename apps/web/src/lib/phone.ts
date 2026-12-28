@@ -2,12 +2,18 @@
 // the copied link, push alerts and installing the app.
 import { withTimeout } from '@vl/core';
 import { loadWebConfig, sb } from './client';
+import { findLink, isShortLink, parseVideoLink, readLinkError, type VideoLink } from '../../../../supabase/functions/_shared/links';
+import { buildSavePayload, saveMessage, type SavePayload } from '../../../../supabase/functions/_shared/save-payload';
 
 export interface SaveRequest {
   url?: string; text?: string; library_id?: string | null; folder_id?: string | null; notes?: string;
   tags?: { kind: string; name: string }[]; saved_via?: string; inbox?: boolean; client_id: string;
 }
-export interface SaveResult { status: 'saved' | 'exists'; video_id: string; library_id: string; library_name: string; message: string; saved_by_name?: string | null }
+export interface SaveResult {
+  status: 'saved' | 'exists'; video_id: string; library_id: string; library_name: string; message: string; saved_by_name?: string | null;
+  /** Which way it went: straight to the database (rpc) or through the quick-save function. */
+  route?: SaveRoute['kind'];
+}
 
 export function functionsUrl(name: string): string {
   const c = loadWebConfig();
@@ -60,6 +66,10 @@ export function storedUser(storage: Pick<Storage, 'getItem'> = localStorage): { 
 }
 
 async function accessToken(timeoutMs = TIMEOUTS.session): Promise<string> {
+  // The stored login, when it is good for at least 30 more seconds: no lock, no network (supabase-js renews it in the
+  // background on its own). Only a login about to run out waits for getSession(), which may renew it over the network.
+  const stored = storedAccessToken();
+  if (stored) return stored;
   try {
     const { data, error } = await withTimeout(sb().auth.getSession(), timeoutMs, 'session check timed out');
     if (data.session) return data.session.access_token;
@@ -67,8 +77,6 @@ async function accessToken(timeoutMs = TIMEOUTS.session): Promise<string> {
     if (error) throw new TransientError('Couldn\'t renew your sign-in; trying again');
   } catch (e) {
     if (e instanceof TransientError) throw e;
-    const t = storedAccessToken();
-    if (t) return t;
     throw new TransientError('Checking your sign-in took too long');
   }
   throw new AuthError('Sign in again to send this save');
@@ -103,15 +111,104 @@ function failure(res: Response, j: { error?: string }, what: string): Error {
 }
 
 /**
+ * How a save goes out. A full video link (YouTube watch/shorts/youtu.be/live, TikTok /video/, Instagram /reel/ /p/) is
+ * read here and saved straight into the database with save_link(): one round trip to an always-running server.
+ * Share links (vm.tiktok.com, vt.tiktok.com, tiktok.com/t/, instagram.com/share/) must be opened by the server first, so
+ * they go through the quick-save function. Anything else is refused here with the same words the server would use.
+ */
+export type SaveRoute = { kind: 'rpc'; link: VideoLink } | { kind: 'quick-save' } | { kind: 'refused'; message: string };
+export function routeSave(req: Pick<SaveRequest, 'url' | 'text'>): SaveRoute {
+  const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 2000) : '');
+  const found = findLink(str(req.url)) ?? findLink(str(req.text));
+  if (!found) return { kind: 'refused', message: readLinkError({ ok: false, reason: 'no_link' }) };
+  if (isShortLink(found)) return { kind: 'quick-save' };
+  const link = parseVideoLink(found);
+  return link ? { kind: 'rpc', link } : { kind: 'refused', message: readLinkError({ ok: false, reason: 'not_video', found }) };
+}
+
+/** The payload save_link() gets for a request: the same one quick-save builds (saved_via defaults to "web"). */
+export function savePayload(link: VideoLink, req: SaveRequest): SavePayload {
+  return buildSavePayload(link, req as unknown as Record<string, unknown>, 'web');
+}
+
+/** save_link() isn't there (an older database): the save goes through quick-save instead. */
+class MissingRpc extends Error {}
+
+/** Turns a refused database answer into the right kind of error. */
+export function rpcFailure(status: number, j: { code?: string; message?: string } | null): Error {
+  const code = j?.code ?? '';
+  const msg = j?.message ?? '';
+  if (status === 401 || code === 'VL401' || /^PGRST30[0-3]$/.test(code)) return new AuthError('Sign in again to send this save');
+  if (code === 'VL403') return new RefusedError(msg || 'You can only view this library', 403);
+  if (code === 'VL400') return new RefusedError(readLinkError({ ok: false, reason: 'not_video' }), 400);
+  if (status === 404 || code === 'PGRST202') return new MissingRpc('save_link is not on this database');
+  if (status >= 500 || status === 429 || status === 408 || status === 0) return new TransientError(`The library had a problem (${status}); trying again`);
+  return new RefusedError(msg ? `Saving failed: ${msg}` : `Saving failed (${status})`, status);
+}
+
+/** One POST to save_link() through the database's API, with a hard time limit on the whole exchange. */
+async function rpcSave(p: SavePayload, f: typeof fetch, timeoutMs: number): Promise<SaveResult> {
+  const c = loadWebConfig();
+  if (!c) throw new TransientError('Not connected to the library yet');
+  const headers = await authHeaders();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    let res: Response;
+    try { res = await f(`${c.supabaseUrl}/rest/v1/rpc/save_link`, { method: 'POST', headers, body: JSON.stringify({ p }), signal: ctrl.signal }); }
+    catch { throw ctrl.signal.aborted ? new TransientError('The library took too long to answer') : new OfflineError('Couldn\'t reach the library'); }
+    let j: any = null;
+    try { j = await res.json(); } catch { if (ctrl.signal.aborted) throw new TransientError('The library took too long to answer'); }
+    if (!res.ok) throw rpcFailure(res.status, j);
+    if (!j || (j.status !== 'saved' && j.status !== 'exists') || typeof j.video_id !== 'string') throw new TransientError('The library\'s answer was cut off; checking again');
+    return { status: j.status, video_id: j.video_id, library_id: j.library_id, library_name: j.library_name, saved_by_name: j.saved_by_name ?? null, message: saveMessage(j), route: 'rpc' };
+  } finally { clearTimeout(timer); }
+}
+
+/** How long to wait before asking for a video's details a second time, when the first ask didn't get through. */
+export const ENRICH_RETRY_MS = 20_000;
+
+/**
+ * Asks the server to fill a new save's title, thumbnail and views (and tell friends who asked for push alerts), without
+ * anyone waiting on it. A failed ask (no connection, server busy or starting) is tried once more a little later.
+ */
+export function enrichSoon(videoId: string, f: typeof fetch = fetch, retryMs = ENRICH_RETRY_MS): Promise<boolean> {
+  const once = async (): Promise<boolean> => {
+    try {
+      const res = await f(functionsUrl('enrich-video'), { method: 'POST', headers: await authHeaders(), body: JSON.stringify({ videoId }), keepalive: true });
+      return res.ok || (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429); // a refusal won't change
+    } catch { return false; }
+  };
+  return once().then((ok) => ok ? true : new Promise<boolean>((r) => setTimeout(() => void once().then(r), retryMs)));
+}
+
+/**
  * Saves now, with a time limit on every step (sign-in check 4 s, request 12 s).
+ * Full video links go straight to the database (rpc save_link); share links and old databases go through quick-save.
  * Throws TransientError (incl. OfflineError) when it should be retried later, AuthError or RefusedError otherwise.
  */
 export async function saveLink(req: SaveRequest, f: typeof fetch = fetch, timeoutMs = TIMEOUTS.save): Promise<SaveResult> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new OfflineError('No connection');
+  const route = routeSave(req);
+  if (route.kind === 'refused') throw new RefusedError(route.message, 400);
+  if (route.kind === 'rpc') {
+    try {
+      const r = await rpcSave(savePayload(route.link, req), f, timeoutMs);
+      // Details and friends' alerts follow by themselves; the row shows "Saved" now
+      if (r.status === 'saved') void enrichSoon(r.video_id, f);
+      return r;
+    } catch (e) {
+      if (!(e instanceof MissingRpc)) throw e;
+    }
+  }
+  return quickSave(req, f, timeoutMs);
+}
+
+async function quickSave(req: SaveRequest, f: typeof fetch, timeoutMs: number): Promise<SaveResult> {
   const { res, j } = await postJson('quick-save', req, f, timeoutMs);
   if (!res.ok) throw failure(res, j, 'Saving');
   if (j.status !== 'saved' && j.status !== 'exists') throw new TransientError('The library\'s answer was cut off; checking again');
-  return j as SaveResult;
+  return { ...(j as SaveResult), route: 'quick-save' };
 }
 
 export async function importLinks(links: string[], libraryId: string, f: typeof fetch = fetch): Promise<{ saved: number; existing: number; skipped: number }> {

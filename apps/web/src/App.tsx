@@ -11,7 +11,7 @@ import { useUnreadAlerts } from './lib/alerts';
 import { startOutbox, useOutbox } from './lib/use-outbox';
 import { outboxCounts } from './lib/outbox';
 import { AccountActions, AccountCard } from './ui/account';
-import { signedOutText, storedSession, takeSignedOut } from './lib/account';
+import { freshStoredSession, signedOutText, storedSession, takeSignedOut } from './lib/account';
 import { friendlyError, withTimeout } from '@vl/core';
 
 /**
@@ -51,7 +51,8 @@ export function App() {
 function Root() {
   const [connected, setConnected] = useState(() => !!loadWebConfig());
   const [failed, setFailed] = useState(false);
-  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  // A stored login that is still good opens the app at once; getSession() below confirms it (or replaces it) right after
+  const [session, setSession] = useState<Session | null | undefined>(() => (connected ? freshStoredSession() ?? undefined : undefined));
   const route = useRoute();
   const shareToken = route[0] === 'share' && isShareToken(route[1]) ? route[1] : null;
 

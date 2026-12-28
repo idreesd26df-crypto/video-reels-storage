@@ -24,7 +24,7 @@ describe('a stuck sign-in check', () => {
   });
   it('without a usable stored login, it is a retry-later error, not a hang', async () => {
     const f = vi.fn();
-    await expect(saveLink({ text: 'x', client_id: 'c' }, f as unknown as typeof fetch)).rejects.toBeInstanceOf(TransientError);
+    await expect(saveLink({ text: 'https://youtu.be/abcdefghijk', client_id: 'c' }, f as unknown as typeof fetch)).rejects.toBeInstanceOf(TransientError);
     expect(f).not.toHaveBeenCalled();
   });
 });

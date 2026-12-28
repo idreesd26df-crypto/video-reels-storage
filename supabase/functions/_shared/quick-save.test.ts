@@ -67,6 +67,20 @@ describe('quick-save answers fast', () => {
     const none = await post({ text: 'hello' });
     expect(none.status).toBe(400);
   });
+  it('sends save_link exactly the payload the web app sends it directly (0.8.3), and lets browsers keep the preflight', async () => {
+    const { buildSavePayload } = await import('./save-payload');
+    const { parseVideoLink } = await import('./links');
+    let sent: any = null;
+    routes = async (u, init) => { if (u.endsWith('/rpc/save_link')) { sent = JSON.parse(String(init?.body)); return json(saved); } return never(); };
+    const body = { text: 'https://youtu.be/abcdefghijk', client_id: '00000000-0000-4000-8000-0000000000c1', library_id: '00000000-0000-4000-8000-0000000000aa',
+      folder_id: 'nope', notes: 'made-up note', saved_via: 'web', tags: [{ kind: 'hook', name: 'POV' }, { name: 5 }] };
+    const res = await post(body);
+    expect(res.status).toBe(200);
+    expect(sent.p).toEqual(buildSavePayload(parseVideoLink(body.text)!, body, 'app'));
+    expect(sent.p).toMatchObject({ folder_id: null, saved_via: 'web', tags: [{ kind: 'hook', name: 'POV' }] });
+    const pre = await handler(new Request('https://madeupproject01.supabase.co/functions/v1/quick-save', { method: 'OPTIONS' }));
+    expect(pre.headers.get('Access-Control-Max-Age')).toBe('7200');
+  });
   it('accepts saves sent by the extension', async () => {
     let sent: any = null;
     routes = async (u, init) => { if (u.endsWith('/rpc/save_link')) { sent = JSON.parse(String(init?.body)); return json(saved); } return never(); };

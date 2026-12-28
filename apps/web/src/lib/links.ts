@@ -10,3 +10,12 @@ export function linkPreview(text: string): string | null {
   if (!v) return null;
   return v.platform === 'youtube' ? (v.format === 'short' ? 'YouTube Short' : 'YouTube video') : v.platform === 'tiktok' ? 'TikTok video' : 'Instagram Reel or post';
 }
+
+/** A save's line in the list: what kind of link it is and the video's own ID ("YouTube video · abcdefghijk"), or the share link. */
+export function linkLabel(text: string): string {
+  const link = findLink(text);
+  const kind = linkPreview(text) ?? 'Link';
+  if (!link) return kind;
+  const v = isShortLink(link) ? null : parseVideoLink(link);
+  return v ? `${kind} · ${v.platform_id}` : `${kind} · ${link.replace(/^https?:\/\/(www\.)?/, '')}`;
+}

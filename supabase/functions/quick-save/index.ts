@@ -7,13 +7,16 @@ import { readLinkError, readSharedLinkDetailed } from '../_shared/links.ts';
 import { Rest } from '../_shared/rest.ts';
 import { enrichVideo } from '../_shared/enrich-run.ts';
 import { notifyFriends } from '../_shared/push-run.ts';
+import { buildSavePayload, saveMessage } from '../_shared/save-payload.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-save-key',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  // Browsers ask "may I send this?" (a preflight, one more round trip) before every POST; this lets them remember the
+  // answer for 2 hours (Chrome's longest) instead of 5 seconds
+  'Access-Control-Max-Age': '7200',
 };
-const VIA = new Set(['share', 'shortcut', 'app', 'android', 'web', 'import', 'extension']);
 /** Each database call gets this long; the answer must come back fast, so a stuck call fails instead of hanging. */
 const DB_TIMEOUT_MS = 10000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -28,12 +31,6 @@ export function maskEmail(email: string | null | undefined): string | null {
   if (!email || !email.includes('@')) return null;
   const [user, domain] = email.split('@');
   return `${user!.slice(0, 1)}•••@${domain}`;
-}
-
-function when(iso: string | null | undefined) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  return ` on ${d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })}`;
 }
 
 Deno.serve(async (req) => {
@@ -135,17 +132,7 @@ Deno.serve(async (req) => {
   if (!read.ok) return reply({ error: readLinkError(read), reason: read.reason, retry: read.reason === 'short_unresolved' }, read.reason === 'short_unresolved' ? 422 : 400, asText);
   const link = read.link;
 
-  const tags = Array.isArray(body.tags) ? body.tags.slice(0, 20).filter((t: any) => t && typeof t.name === 'string' && typeof t.kind === 'string') : [];
-  const p = {
-    platform: link.platform, platform_id: link.platform_id, format: link.format, url: link.url,
-    library_id: typeof body.library_id === 'string' && UUID.test(body.library_id) ? body.library_id : null,
-    folder_id: typeof body.folder_id === 'string' && UUID.test(body.folder_id) ? body.folder_id : null,
-    client_id: typeof body.client_id === 'string' && UUID.test(body.client_id) ? body.client_id : null,
-    notes: typeof body.notes === 'string' ? body.notes.slice(0, 5000) : null,
-    saved_via: VIA.has(body.saved_via) ? body.saved_via : saveKey ? 'shortcut' : 'app',
-    inbox: body.inbox === false ? false : true,
-    tags,
-  };
+  const p = buildSavePayload(link, body, saveKey ? 'shortcut' : 'app');
 
   let saved: any;
   try {
@@ -157,10 +144,7 @@ Deno.serve(async (req) => {
     return reply({ error: status === 500 ? 'Saving failed; try again' : err.message, ...(status === 500 ? { retry: true } : {}) }, status, asText);
   }
 
-  const name = saved.library_name ?? 'your library';
-  const message = saved.status === 'exists'
-    ? `Already in ${name}${saved.saved_by_name ? `, saved by ${saved.saved_by_name}${when(saved.saved_at)}` : ''}`
-    : `Saved to the Inbox in ${name}`;
+  const message = saveMessage(saved);
 
   if (saved.status === 'saved') {
     const work = (async () => {

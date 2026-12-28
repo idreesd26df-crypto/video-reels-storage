@@ -25,6 +25,8 @@ export interface OutboxItem {
   result?: Pick<SaveResult, 'video_id' | 'library_id' | 'library_name' | 'message' | 'saved_by_name'>;
   /** The account that made the save: it is only sent with that account's login (kept while another one is signed in). */
   owner?: string;
+  /** Milliseconds from pressing Save to the library's answer (set when it is saved). */
+  tookMs?: number;
 }
 
 export interface OutboxDeps {
@@ -38,6 +40,8 @@ export interface OutboxDeps {
   key?: string;
   /** The signed-in account's id (null when signed out: nothing is sent). Left out, every save is sent (tests). */
   owner?: () => string | null;
+  /** Told how long each save took from the press to the answer, and which way it went (development builds log it). */
+  timing?: (t: { ms: number; route: string; link: string; status: string }) => void;
 }
 
 export const OUTBOX_KEY = 'vl-outbox';
@@ -127,10 +131,12 @@ export function createOutbox(deps: OutboxDeps): Outbox {
   async function sendOne(item: OutboxItem) {
     try {
       const r = await deps.send(item.req);
+      const ms = Math.max(0, now() - item.createdAt);
       settle(item.id, (i) => {
-        i.status = r.status === 'exists' ? 'exists' : 'saved'; i.error = undefined; i.attempts += 1; i.authFails = 0;
+        i.status = r.status === 'exists' ? 'exists' : 'saved'; i.error = undefined; i.attempts += 1; i.authFails = 0; i.tookMs = ms;
         i.result = { video_id: r.video_id, library_id: r.library_id, library_name: r.library_name, message: r.message, saved_by_name: r.saved_by_name ?? null };
       });
+      try { deps.timing?.({ ms, route: r.route ?? 'quick-save', link: item.link, status: r.status }); } catch { /* logging never breaks a save */ }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       settle(item.id, (i) => {

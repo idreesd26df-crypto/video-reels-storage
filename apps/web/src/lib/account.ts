@@ -6,7 +6,7 @@ import { authStorageKey, disablePush, storedUser } from './phone';
 import { outbox } from './use-outbox';
 
 /** What this browser keeps for one account; cleared on sign-out so the next account starts clean. */
-export const PER_ACCOUNT_KEYS = ['vl-web-library', 'vl-save-last', 'vl-assist-last', 'vl-last-folder', 'vl-pending-invite', 'vl-offline-saves'];
+export const PER_ACCOUNT_KEYS = ['vl-web-library', 'vl-libraries-cache', 'vl-save-last', 'vl-assist-last', 'vl-last-folder', 'vl-pending-invite', 'vl-offline-saves'];
 /** Kept for one page load after a sign-out, so the sign-in screen can say what happened. */
 export const SIGNED_OUT_KEY = 'vl-signed-out';
 export interface SignedOut { email: string | null; switching: boolean; waiting: number }
@@ -71,6 +71,17 @@ export function storedSession(storage: Pick<Storage, 'getItem'> = localStorage):
     const s = j?.user ? j : j?.currentSession;
     return s?.user && typeof s.user.id === 'string' && typeof s.access_token === 'string' ? (s as Session) : null;
   } catch { return null; }
+}
+
+/**
+ * The stored login when it is good for at least another minute, so the app can open at once without waiting for
+ * getSession() (which can take a network round trip, or up to 4 s offline). Null right after a Google sign-in (?code= in
+ * the address is still being swapped for a login) and when there is no such login.
+ */
+export function freshStoredSession(storage: Pick<Storage, 'getItem'> = localStorage, search = typeof location !== 'undefined' ? location.search : '', now = Date.now()): Session | null {
+  if (new URLSearchParams(search).has('code')) return null;
+  const s = storedSession(storage);
+  return s && typeof s.expires_at === 'number' && s.expires_at * 1000 > now + 60_000 ? s : null;
 }
 
 /** The note a sign-out left for the sign-in screen (read once). */

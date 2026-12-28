@@ -4,7 +4,7 @@
 // the link, pages loaded on demand, the other pages (Members, Settings, Import, Alerts, Study), and the extension's popup
 // and settings page with chrome.* stubbed) of the production web build in headless Chromium, with every request stubbed
 // (made-up data only, no real library): sign-in screen at phone and desktop size, then a signed-in Save page where
-// Save is instant and the outbox shows Sending… then Saved, plus the Library with bulk select and This week.
+// Save is instant and the outbox shows Saving… then Saved (0.8.3: full links straight to save_link, share links via quick-save), plus the Library with bulk select and This week.
 // Usage: CHROME=/path/to/chrome [ICU_DATA=/path/to/icu/data] [ONLY=phone,desktop] node e2e/render-v08.mjs
 // (an Alpine Chromium extracted from an image layer needs ICU_DATA pointing at its usr/share/icu/<version> folder, or dates crash the page)   (needs a prior `npm run build -w apps/web`)
 import http from 'node:http';
@@ -50,6 +50,8 @@ const music = vid(7, { platform: 'youtube', platform_id: 'madeupMus01', format: 
   caption: 'Stream now on every platform https://example.com/stream', video_tags: [], alerts: null, breakdowns: null });
 const videos = [vid(1, { caption: 'Mini blender for smoothies', video_stats: [{ views: 6283456789, likes: 32500000, comments: 3, taken_at: new Date().toISOString() }] }), vid(2, { platform: 'youtube', platform_id: 'madeupid002', format: 'long', url: 'https://www.youtube.com/watch?v=madeupid002', title: 'Kitchen gadget review', caption: 'Watch the full review at https://example.com/review\nMusic by Made-up Artist' }), vid(3), vid(4), vid(5), zoo, music];
 let saves = 0;
+const quickSaves = [], rpcSaves = [];
+let enrichAsks = 0;
 const productSaves = [];
 const SHARE = 'vls_' + 'ab12'.repeat(12);
 const products = [{ id: '00000000-0000-4000-8000-0000000000p1'.replace('p1', 'b1'), name: 'Made-up mini blender', url: 'https://example.com/blender', price: 20, currency: 'USD', commission_pct: 15, shop_name: 'Made-up shop', notes: null, winning_angle: 'Dorm smoothies for students' }];
@@ -79,17 +81,25 @@ async function stub(page, { signedIn }) {
     if (p === '/auth/v1/settings') return route.fulfill({ json: { external: { google: true, email: true } } });
     if (p.startsWith('/auth/v1/')) return route.fulfill({ status: 401, json: { error: 'not signed in' } });
     if (p === '/functions/v1/quick-save' && route.request().method() === 'GET') return route.fulfill({ json: { vapidPublicKey: null, telegramBot: null } });
+    // 0.8.3: share links still go through quick-save; full video links go straight to save_link (below)
     if (p === '/functions/v1/quick-save') {
-      const body = JSON.parse(route.request().postData() ?? '{}'); saves++;
+      const body = JSON.parse(route.request().postData() ?? '{}'); saves++; quickSaves.push(body);
       await new Promise((r) => setTimeout(r, 1500)); // a slow server: the page must not wait for it
       const exists = /abcdefghij1/.test(body.text ?? '');
       return route.fulfill({ json: { status: exists ? 'exists' : 'saved', video_id: videos[0].id, library_id: LIB, library_name: 'Kitchen gadgets swipe file',
         message: exists ? 'Already in Kitchen gadgets swipe file, saved by Sam Demo on Fri, Dec 25' : 'Saved to the Inbox in Kitchen gadgets swipe file', saved_by_name: exists ? 'Sam Demo' : null } });
     }
+    if (p === '/rest/v1/rpc/save_link') {
+      const { p: payload } = JSON.parse(route.request().postData() ?? '{}'); saves++; rpcSaves.push(payload);
+      await new Promise((r) => setTimeout(r, 1500)); // a slow server: the page must not wait for it
+      const exists = payload?.platform_id === 'abcdefghij1';
+      return route.fulfill({ json: { status: exists ? 'exists' : 'saved', video_id: videos[0].id, library_id: LIB, library_name: 'Kitchen gadgets swipe file',
+        saved_by_name: exists ? 'Sam Demo' : null, saved_at: exists ? '2026-12-25T10:00:00Z' : null } });
+    }
     if (p === '/rest/v1/rpc/shared_folder') return route.fulfill({ json: { folder: 'Client picks', expires_at: null, videos: [{ platform: 'tiktok', format: 'short', url: 'https://www.tiktok.com/@made.up/video/7400000000000000001', title: 'Made-up shared video', caption: null, thumbnail_url: null, published_at: null, notes: null, hook: 'POV: you stopped buying smoothies', views: 6283456789, tags: ['hook: pov'] }] } });
     if (!signedIn) return route.fulfill({ status: 401, json: {} });
     if (p === '/functions/v1/ai-assist') { await new Promise((r) => setTimeout(r, 300)); return route.fulfill({ json: { result: script, left: 29 } }); }
-    if (p === '/functions/v1/enrich-video') return route.fulfill({ json: { filled: ['title', 'thumbnail_url', 'stats'] } });
+    if (p === '/functions/v1/enrich-video') { enrichAsks++; return route.fulfill({ json: { filled: ['title', 'thumbnail_url', 'stats'] } }); }
     if (p === '/rest/v1/rpc/library_people') return route.fulfill({ json: [{ user_id: UID, display_name: 'Alex Demo', role: 'owner' }, { user_id: '00000000-0000-4000-8000-000000000002', display_name: 'Sam Demo', role: 'editor' }] });
     if (p === '/rest/v1/rpc/save_product') { productSaves.push(JSON.parse(route.request().postData() ?? '{}')); return route.fulfill({ json: { product_id: products[0].id, created: true, linked: false } }); }
     if (p === '/functions/v1/suggest-tags') return route.fulfill({ json: { suggestions: [{ kind: 'hook', name: 'curiosity', known: false }] } });
@@ -160,21 +170,27 @@ try {
     await p2.goto(`${APP}#/save`);
     const box = p2.getByLabel('Video link');
     await box.waitFor({ timeout: 15000 });
-    saves = 0;
+    saves = 0; quickSaves.length = 0; rpcSaves.length = 0; enrichAsks = 0;
     await box.fill('https://youtu.be/abcdefghijk');
     const t0 = Date.now();
     await box.press('Enter');
-    await p2.getByRole('button', { name: /Saved/ }).waitFor({ timeout: 2000 });
+    await p2.locator('.outbox-item').filter({ hasText: 'YouTube video · abcdefghijk' }).filter({ hasText: 'Saving…' }).waitFor({ timeout: 2000 });
     const instant = Date.now() - t0;
-    check(instant < 1000 && (await box.inputValue()) === '', `${name}: Enter saves at once (feedback in ${instant} ms) and clears the box`);
-    check(await p2.getByText('Sending…').first().isVisible(), `${name}: the outbox shows "Sending…" while the server is slow`);
-    await box.fill('https://youtu.be/abcdefghij1\nhttps://www.tiktok.com/@made.up/video/7400000000000000077 https://www.instagram.com/reel/Cmadeup123/');
-    check(await p2.getByText('3 video links').isVisible(), `${name}: several pasted links are recognised`);
-    await p2.getByRole('button', { name: 'Save 3 videos' }).click();
+    check(instant < 1000 && (await box.inputValue()) === '', `${name}: Enter shows the row as "Saving…" with the platform and ID at once (${instant} ms) and clears the box`);
+    check(await p2.getByRole('button', { name: /Saving…/ }).isVisible(), `${name}: the button says "Saving…" until the library answers`);
+    await p2.getByRole('button', { name: /^Saved$/ }).waitFor({ timeout: 4000 });
+    check(rpcSaves.length === 1 && quickSaves.length === 0 && rpcSaves[0].platform === 'youtube' && rpcSaves[0].platform_id === 'abcdefghijk' && [LIB, LIB2].includes(rpcSaves[0].library_id) && rpcSaves[0].saved_via === 'web',
+      `${name}: a full video link goes straight to save_link with the shown library (${JSON.stringify(rpcSaves[0] ?? null)})`);
+    await p2.waitForTimeout(300);
+    check(enrichAsks === 1, `${name}: details are asked for after the save, without holding it (${enrichAsks})`);
+    await box.fill('https://youtu.be/abcdefghij1\nhttps://www.tiktok.com/@made.up/video/7400000000000000077 https://www.instagram.com/reel/Cmadeup123/ https://vm.tiktok.com/ZMmadeup1/');
+    check(await p2.getByText('4 video links').isVisible(), `${name}: several pasted links are recognised`);
+    await p2.getByRole('button', { name: 'Save 4 videos' }).click();
+    check(await p2.getByRole('button', { name: /Saving 4…/ }).isVisible(), `${name}: the button counts the saves going out`);
     await p2.getByText('Saved to the Inbox in Kitchen gadgets swipe file').first().waitFor({ timeout: 8000 });
-    await p2.getByText(/Already in Kitchen gadgets swipe file, saved by Sam Demo/).waitFor({ timeout: 8000 });
-    await p2.waitForFunction(() => !document.body.innerText.includes('Sending…'), null, { timeout: 8000 });
-    check(saves === 4, `${name}: all 4 saves went out (${saves})`);
+    await p2.getByText(/Already in Kitchen gadgets swipe file, saved by Sam Demo on Fri, Dec 25/).waitFor({ timeout: 8000 });
+    await p2.waitForFunction(() => !document.body.innerText.includes('Saving…'), null, { timeout: 8000 });
+    check(saves === 5 && quickSaves.length === 1 && rpcSaves.length === 4, `${name}: all 5 saves went out, the share link through quick-save (${rpcSaves.length} direct, ${quickSaves.length} quick-save)`);
     check(await p2.getByRole('button', { name: 'Open' }).first().isVisible(), `${name}: finished saves have Open`);
     check(!(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), `${name}: Save page fits the width`);
     await p2.screenshot({ path: join(out, `${name}-save.png`), fullPage: true });

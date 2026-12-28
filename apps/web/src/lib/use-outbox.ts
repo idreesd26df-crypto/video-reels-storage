@@ -8,7 +8,11 @@ import { saveLink, storedUser, takeLegacyQueue } from './phone';
 let box: Outbox | null = null;
 export function outbox(): Outbox {
   // Saves go out only with the login of the account that made them (another account may sign in on this browser)
-  box ??= createOutbox({ send: (r) => saveLink(r), storage: localStorage, owner: () => storedUser()?.id ?? null });
+  box ??= createOutbox({
+    send: (r) => saveLink(r), storage: localStorage, owner: () => storedUser()?.id ?? null,
+    // Development builds only: how long each save took from the press to the answer
+    timing: import.meta.env.DEV ? (t) => console.debug(`[save] ${t.route} ${t.status} in ${t.ms} ms (press → answer): ${t.link}`) : undefined,
+  });
   return box;
 }
 

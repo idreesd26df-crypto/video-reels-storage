@@ -18,6 +18,18 @@ interface Ctx {
 }
 
 const SessionCtx = createContext<Ctx | null>(null);
+
+/** The last library list this browser read for an account, so the app (and Save) open at once; the list is read again right away. */
+export const LIBRARIES_CACHE = 'vl-libraries-cache';
+export function cachedLibraries(userId: string, storage: Pick<Storage, 'getItem'> = localStorage): Library[] | null {
+  try {
+    const j = JSON.parse(storage.getItem(LIBRARIES_CACHE) ?? 'null');
+    return j?.userId === userId && Array.isArray(j.list) && j.list.length && j.list.every((l: any) => typeof l?.id === 'string' && typeof l?.name === 'string' && typeof l?.role === 'string') ? j.list : null;
+  } catch { return null; }
+}
+function cacheLibraries(userId: string, list: Library[]) {
+  try { if (list.length) localStorage.setItem(LIBRARIES_CACHE, JSON.stringify({ userId, list })); else localStorage.removeItem(LIBRARIES_CACHE); } catch { /* storage full or blocked */ }
+}
 export const useSession = () => {
   const c = useContext(SessionCtx);
   if (!c) throw new Error('useSession outside provider');
@@ -25,7 +37,7 @@ export const useSession = () => {
 };
 
 export function SessionProvider({ userId, email, children }: { userId: string; email: string; children: ReactNode }) {
-  const [libraries, setLibraries] = useState<Library[] | null>(null);
+  const [libraries, setLibraries] = useState<Library[] | null>(() => cachedLibraries(userId));
   const [libraryId, setLibraryIdState] = useState(() => localStorage.getItem('vl-web-library') ?? '');
   const [displayName, setDisplayName] = useState('');
   const [librariesError, setLibrariesError] = useState<string | null>(null);
@@ -40,6 +52,7 @@ export function SessionProvider({ userId, email, children }: { userId: string; e
     const list = (data ?? []).flatMap((r: any) => (r.libraries ? [{ id: r.libraries.id, name: r.libraries.name, role: r.role, outlier_threshold: Number(r.libraries.outlier_threshold) }] : []))
       .sort((a: Library, b: Library) => a.name.localeCompare(b.name));
     setLibraries(list);
+    cacheLibraries(userId, list);
     setLibraryIdState((cur) => (list.some((l: Library) => l.id === cur) ? cur : list[0]?.id ?? ''));
   }, [userId]);
 

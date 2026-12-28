@@ -5,11 +5,11 @@ import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { canEdit, useSession } from '../lib/session';
 import { isStandalone, lastChoice, readClipboard, rememberChoice } from '../lib/phone';
-import { isDone, type OutboxItem } from '../lib/outbox';
+import { isDone, isPending, type OutboxItem } from '../lib/outbox';
 import { useOutbox } from '../lib/use-outbox';
 import { go } from '../lib/router';
 import { Field, Notice, useToast } from '../ui/kit';
-import { extractVideoLinks, linkPreview } from '../lib/links';
+import { extractVideoLinks, linkLabel, linkPreview } from '../lib/links';
 import { tagName } from '../lib/model';
 import { VoiceRecorder } from './Voice';
 
@@ -41,7 +41,9 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
   const [tags, setTags] = useState<Tag[]>(last.library_id === libId ? (last.tags as Tag[] | undefined) ?? [] : []);
   const [notes, setNotes] = useState('');
   const [open, setOpen] = useState(false);
-  const [flash, setFlash] = useState('');
+  /** The saves the last press made: the button says "Saving…" and then "Saved" for them. */
+  const [lastIds, setLastIds] = useState<string[]>([]);
+  const [flashOn, setFlashOn] = useState(false);
   const [error, setError] = useState('');
   const [newTag, setNewTag] = useState(''); const [newKind, setNewKind] = useState<Tag['kind']>('hook');
   const boxRef = useRef<HTMLTextAreaElement>(null);
@@ -50,6 +52,14 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
   const folders = useLive(async () => (libId ? must(sb().from('folders').select('id, name').eq('library_id', libId).order('name')) : []) as Promise<{ id: string; name: string }[]>, [], libId, [libId]);
   const known = useLive(async () => (libId ? must(sb().from('tags').select('kind, name').eq('library_id', libId).in('kind', ['hook', 'format', 'product']).order('name').limit(300)) : []) as Promise<Tag[]>, [], libId, [libId]);
   const found = useMemo(() => describeBox(text), [text]);
+  const pressed = saveState(items, lastIds);
+  // The button's word goes once the last press is settled (or after 15 s at most); a new link in the box shows Save again
+  useEffect(() => {
+    if (!flashOn) return;
+    clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlashOn(false), pressed.state === 'sending' ? 15000 : pressed.state === 'failed' ? 0 : 1400);
+  }, [flashOn, pressed.state]);
+  const flash = flashOn && !found.links.length ? pressed.label : '';
 
   async function paste() {
     setError('');
@@ -85,15 +95,14 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
     if (!libId) return setError('You can only view your libraries. Ask the owner to make you an editor.');
     const via = isStandalone() ? 'app' : 'web';
     const details = open ? { folder_id: folder || null, notes: notes.trim() || undefined, tags } : {};
-    box.add(found.links.map((link) => ({
+    // The row shows "Saving…" at once; the outbox sends it straight away (and keeps it if there's no connection)
+    const ids = box.add(found.links.map((link) => ({
       link,
       req: { text: link, library_id: libId, saved_via: shared && shared.includes(link) ? 'share' : via, ...details },
     })));
     rememberChoice({ library_id: libId, folder_id: folder || undefined, tags });
     setText(''); setNotes('');
-    setFlash(found.links.length > 1 ? `${found.links.length} saved` : 'Saved');
-    clearTimeout(flashTimer.current);
-    flashTimer.current = window.setTimeout(() => setFlash(''), 1400);
+    setLastIds(ids); setFlashOn(true);
     boxRef.current?.focus();
   }
 
@@ -157,7 +166,7 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
           </div>
         )}
         <button className={`btn btn-primary btn-lg btn-block save-main ${flash ? 'btn-flash' : ''}`} disabled={!flash && !found.links.length} onClick={() => { if (found.links.length) save(); }} aria-live="polite">
-          {flash ? <><Check /> {flash}</> : <>{open ? <Check /> : <Inbox />} {many ? `Save ${found.links.length} videos` : open ? 'Save with details' : 'Save to Inbox'}</>}
+          {flash ? <>{pressed.state === 'sending' ? <span className="spinner" aria-hidden /> : pressed.state === 'waiting' ? <Clock /> : <Check />} {flash}</> : <>{open ? <Check /> : <Inbox />} {many ? `Save ${found.links.length} videos` : open ? 'Save with details' : 'Save to Inbox'}</>}
         </button>
         {error && <Notice>{error}</Notice>}
       </div>
@@ -168,10 +177,22 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
   );
 }
 
+/** What the Save button says about the last press: Saving… while it goes, then Saved (or that it waits for a connection). */
+export function saveState(items: OutboxItem[], ids: string[]): { state: 'none' | 'sending' | 'done' | 'waiting' | 'failed'; label: string } {
+  const mine = items.filter((i) => ids.includes(i.id));
+  if (!mine.length) return { state: 'none', label: '' };
+  const n = mine.length;
+  if (mine.some((i) => i.status === 'sending')) return { state: 'sending', label: n > 1 ? `Saving ${n}…` : 'Saving…' };
+  if (mine.some((i) => i.status === 'waiting')) return { state: 'waiting', label: 'Will send by itself' };
+  if (mine.every(isDone)) return { state: 'done', label: n > 1 ? `${n} saved` : 'Saved' };
+  if (mine.some(isPending)) return { state: 'sending', label: 'Saving…' };
+  return { state: 'failed', label: '' };
+}
+
 /** One line of the outbox list: what it says about the save. */
 export function outboxLine(i: OutboxItem): { tone: 'busy' | 'ok' | 'info' | 'wait' | 'err'; text: string } {
   switch (i.status) {
-    case 'sending': return { tone: 'busy', text: 'Sending…' };
+    case 'sending': return { tone: 'busy', text: 'Saving…' };
     case 'waiting': return { tone: 'wait', text: `Will retry by itself${i.error ? ` · ${i.error}` : ''}` };
     case 'saved': return { tone: 'ok', text: i.result?.message ?? 'Saved' };
     case 'exists': return { tone: 'info', text: i.result?.message ?? 'Already in the library' };
@@ -195,7 +216,7 @@ export function RecentSaves({ items, onRetry, onRemove, onClear }: { items: Outb
             <li key={i.id} className={`outbox-item tone-${line.tone}`}>
               <span className="outbox-icon">{icon[line.tone]}</span>
               <div className="grow stack-xs" style={{ minWidth: 0 }}>
-                <span className="ellipsis small outbox-link" title={i.link}>{linkPreview(i.link) ?? 'Link'} · {i.link.replace(/^https?:\/\/(www\.)?/, '')}</span>
+                <span className="ellipsis small outbox-link" title={i.link}>{linkLabel(i.link)}</span>
                 <span className="small outbox-text">{line.text}</span>
                 {i.id === newestSaved?.id && i.result && (
                   <div className="row wrap" style={{ marginTop: 4 }}>

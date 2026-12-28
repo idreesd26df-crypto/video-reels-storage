@@ -17,11 +17,13 @@ const { readZipTexts } = await import('../src/lib/unzip');
 const { playlistId } = await import('../src/pages/PhoneSettings');
 
 beforeEach(() => store.clear());
+/** A share link: these go through quick-save (full video links go straight to the database, see v083-save.test.ts). */
+const SHORT = 'https://vm.tiktok.com/ZMmadeup1/';
 
 describe('saving from the phone', () => {
-  it('sends the save to the quick-save function with the member\'s login', async () => {
+  it('sends a share link to the quick-save function with the member\'s login', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify({ status: 'saved', message: 'Saved to the Inbox in Made Up' }), { status: 200 }));
-    const r = await saveLink({ text: 'https://youtu.be/abcdefghijk', client_id: 'c1' }, f as unknown as typeof fetch);
+    const r = await saveLink({ text: 'https://vm.tiktok.com/ZMmadeup1/', client_id: 'c1' }, f as unknown as typeof fetch);
     expect(r.message).toMatch(/Saved/);
     const [url, init] = f.mock.calls[0]! as unknown as [string, RequestInit];
     expect(url).toBe('http://127.0.0.1:54321/functions/v1/quick-save');
@@ -34,23 +36,23 @@ describe('saving from the phone', () => {
   });
   it('sorts server answers into retry-later and refused-for-good', async () => {
     const answer = (status: number, body: object) => vi.fn(async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
-    await expect(saveLink({ text: 'x', client_id: 'r' }, answer(400, { error: 'No TikTok, Instagram or YouTube video link found' }))).rejects.toBeInstanceOf(RefusedError);
-    await expect(saveLink({ text: 'x', client_id: 'r' }, answer(422, { error: 'TikTok didn\'t open this share link in time.' }))).rejects.toThrow(/in time/);
-    await expect(saveLink({ text: 'x', client_id: 'r' }, answer(503, { error: 'slow' }))).rejects.toBeInstanceOf(TransientError);
-    await expect(saveLink({ text: 'x', client_id: 'r' }, answer(429, {}))).rejects.toBeInstanceOf(TransientError);
-    await expect(saveLink({ text: 'x', client_id: 'r' }, answer(401, { error: 'login required' }))).rejects.toBeInstanceOf(AuthError);
+    await expect(saveLink({ text: SHORT, client_id: 'r' }, answer(400, { error: 'No TikTok, Instagram or YouTube video link found' }))).rejects.toBeInstanceOf(RefusedError);
+    await expect(saveLink({ text: SHORT, client_id: 'r' }, answer(422, { error: 'TikTok didn\'t open this share link in time.' }))).rejects.toThrow(/in time/);
+    await expect(saveLink({ text: SHORT, client_id: 'r' }, answer(503, { error: 'slow' }))).rejects.toBeInstanceOf(TransientError);
+    await expect(saveLink({ text: SHORT, client_id: 'r' }, answer(429, {}))).rejects.toBeInstanceOf(TransientError);
+    await expect(saveLink({ text: SHORT, client_id: 'r' }, answer(401, { error: 'login required' }))).rejects.toBeInstanceOf(AuthError);
     // A 200 with a cut-off body is not a save yet
-    await expect(saveLink({ text: 'x', client_id: 'r' }, answer(200, {}))).rejects.toBeInstanceOf(TransientError);
+    await expect(saveLink({ text: SHORT, client_id: 'r' }, answer(200, {}))).rejects.toBeInstanceOf(TransientError);
   });
   it('gives up on a request that hangs, so the save can be retried', async () => {
     const hang = vi.fn((_u: string, init: RequestInit) => new Promise<Response>((_, reject) => init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))));
     const t0 = Date.now();
-    await expect(saveLink({ text: 'x', client_id: 'h' }, hang as unknown as typeof fetch, 50)).rejects.toThrow(/too long/);
+    await expect(saveLink({ text: SHORT, client_id: 'h' }, hang as unknown as typeof fetch, 50)).rejects.toThrow(/too long/);
     expect(Date.now() - t0).toBeLessThan(2000);
   });
   it('a network failure counts as offline', async () => {
     const down = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
-    await expect(saveLink({ text: 'x', client_id: 'n' }, down as unknown as typeof fetch)).rejects.toBeInstanceOf(OfflineError);
+    await expect(saveLink({ text: SHORT, client_id: 'n' }, down as unknown as typeof fetch)).rejects.toBeInstanceOf(OfflineError);
   });
   it('reads the stored login directly when it is still good', () => {
     const now = Date.parse('2026-12-27T10:00:00Z');
@@ -63,7 +65,7 @@ describe('saving from the phone', () => {
   });
   it('treats a phone with no signal as offline', async () => {
     vi.stubGlobal('navigator', { onLine: false, userAgent: 'test' });
-    await expect(saveLink({ text: 'x', client_id: 'z' })).rejects.toBeInstanceOf(OfflineError);
+    await expect(saveLink({ text: SHORT, client_id: 'z' })).rejects.toBeInstanceOf(OfflineError);
     vi.stubGlobal('navigator', { onLine: true, userAgent: 'test' });
   });
 });
