@@ -51,22 +51,54 @@ var Rest = class {
 };
 
 // supabase/functions/_shared/gemini.ts
+var AI_BUSY = "ai_busy";
+var AI_BUSY_MESSAGE = "The AI is busy right now. Try again in a minute.";
+var RETRYABLE = /* @__PURE__ */ new Set([429, 500, 502, 503, 504]);
+var BACKOFF_MS = [800, 2e3, 4e3];
+function backoffMs(attempt, retryAfter, random = Math.random, now = Date.now()) {
+  if (retryAfter) {
+    const secs = Number(retryAfter);
+    if (Number.isFinite(secs) && secs >= 0) return Math.round(secs * 1e3);
+    const at = Date.parse(retryAfter);
+    if (Number.isFinite(at)) return Math.max(0, at - now);
+  }
+  const base = BACKOFF_MS[Math.min(Math.max(attempt, 1) - 1, BACKOFF_MS.length - 1)] ?? 4e3;
+  return Math.round(base * (1 + random() * 0.25));
+}
+var wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function askGemini(prompt, o) {
   const model = o.model || "gemini-3.5-flash-lite";
   const base = o.base || "https://generativelanguage.googleapis.com/v1beta";
-  const res = await (o.fetcher ?? fetch)(`${base}/models/${encodeURIComponent(model)}:generateContent`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": o.key },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: o.temperature ?? 0.7 } }),
-    signal: AbortSignal.timeout(o.timeoutMs ?? 25e3)
-  }).catch((e) => ({ ok: false, status: e instanceof Error && e.name === "TimeoutError" ? "timeout" : "nothing" }));
-  if (!res.ok) {
-    const status = res.status;
-    return { note: status === 429 ? "The free AI is busy right now; try again in a minute" : status === "timeout" ? "The AI took too long; try again" : `Gemini answered ${status}` };
+  const retries = Math.max(0, o.retries ?? 3);
+  const maxWait = o.maxWaitMs ?? 1e4;
+  const sleep = o.sleep ?? wait;
+  const random = o.random ?? Math.random;
+  let waited = 0;
+  let last = "nothing";
+  for (let attempt = 0; ; attempt++) {
+    const res = await (o.fetcher ?? fetch)(`${base}/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": o.key },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: o.temperature ?? 0.7 } }),
+      signal: AbortSignal.timeout(o.timeoutMs ?? 25e3)
+    }).catch((e) => ({ ok: false, status: e instanceof Error && e.name === "TimeoutError" ? "timeout" : "nothing", headers: null }));
+    if (res.ok) {
+      const body = await res.json().catch(() => ({}));
+      const text = body?.candidates?.[0]?.content?.parts?.[0]?.text;
+      return typeof text === "string" && text.trim() ? { text } : { note: "The AI gave an empty answer; try again", code: "ai_empty" };
+    }
+    last = res.status;
+    if (last === "timeout") return { note: "The AI took too long; try again", code: "ai_timeout" };
+    const retryable = last === "nothing" || typeof last === "number" && RETRYABLE.has(last);
+    if (!retryable) return { note: `Gemini answered ${last}`, code: "ai_error" };
+    if (attempt >= retries) break;
+    const headers = res.headers;
+    const ms = backoffMs(attempt + 1, headers?.get?.("retry-after"), random);
+    if (waited + ms > maxWait) break;
+    waited += ms;
+    await sleep(ms);
   }
-  const body = await res.json().catch(() => ({}));
-  const text = body?.candidates?.[0]?.content?.parts?.[0]?.text;
-  return typeof text === "string" && text.trim() ? { text } : { note: "The AI gave an empty answer; try again" };
+  return { note: AI_BUSY_MESSAGE, code: AI_BUSY };
 }
 
 // supabase/functions/suggest-tags/index.ts
@@ -135,7 +167,7 @@ ${about.replace(/<\/?video>/gi, "")}
     if (code !== "PGRST202") return json({ suggestions: [], note: code === "VL429" ? e.message : "Could not check the AI limit" });
   }
   const answer = await askGemini(prompt, { key, model: Deno.env.get("GEMINI_MODEL"), base: Deno.env.get("GEMINI_API_BASE"), temperature: 0.2, timeoutMs: 15e3 });
-  if (!answer.text) return json({ suggestions: [], note: answer.note });
+  if (!answer.text) return json({ suggestions: [], note: answer.note, code: answer.code });
   const text = answer.text;
   let parsed = [];
   try {
