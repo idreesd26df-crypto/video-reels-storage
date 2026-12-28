@@ -65,13 +65,13 @@ What's in v0.2:
    each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.8.0.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.8.1.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.8.0.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.8.1.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
@@ -201,6 +201,28 @@ Every build talks to one library only, so nobody pastes a Project URL or key, an
   is ignored and removed from the address).
 - Your own copy: put your Project URL and config worker address in `apps/web/.env.production`, `apps/extension/.env.production`
   (also `WXT_WEB_APP_URL`) and the `SUPABASE_URL` / `CONFIG_URL` defaults in `apps/android/build.sh`, then build.
+
+## Fixes from real use (v0.8.1)
+- **One current library:** `profiles.default_library_id` is the current library for every app. The web app opens it on
+  start (else the one this browser showed last, which then becomes it) and writes it on every switch to a library the
+  member can save to. The extension follows it on each popup open and save (asked at most every 15 s, 1.5 s wait, the
+  last one known when offline) unless a library was picked in the popup during this browser session
+  (`chrome.storage.session`). Android, Shortcuts and Telegram already used it on the server. Settings > phone still sets it.
+- **Video links:** `#/video/<id>?lib=<library>` (extension popup, page button, Recent, alerts). The app switches to the
+  named library, or looks up the video's library by id (RLS limits this to the member's libraries) and switches with a toast. The
+  panel shows loading until the answer (it showed "This video is gone" while loading), offers **Switch to …** for a video in
+  another of the member's libraries, and says not found only when it can't be seen. Live lists also reload on focus (at most every 10 s).
+- **YouTube titles:** after YouTube moves to another video without a reload, the old `ytInitialPlayerResponse` is ignored
+  (as before) and the title comes from the watch page itself once `ytd-watch-flexy[video-id]` names the video in the
+  address (heading, else the tab title, never the Up next list; a title equal to the stale player data is never used),
+  or head tags that name the video. Details requests (`enrich-video`) are written down before they are sent and sent again by
+  the 1-minute timer (3 tries within an hour), so a stopped service worker no longer loses them. The popup reads the saved
+  video back until its title is filled.
+- **Page button:** on watch pages it sits on the player (top left, below YouTube's bar; bottom left once the player is
+  scrolled away), names the video, says "Saved to <library> · Open" and opens it there. A save always reads the `v=` of
+  the address at the moment of the click.
+- Deploy: no migration and no function changes. Upload the web build, then the extension zip on `/download`; the APK is
+  unchanged (0.8.0).
 
 ## Ideas, products and the phone pass (v0.8.0)
 - **Hooks swipe file:** tick hooks (a bar appears; on phones above the tab bar), **Swipe file** groups them by first hook
