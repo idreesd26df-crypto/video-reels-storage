@@ -1,5 +1,5 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Flame, FolderPlus, Puzzle, GraduationCap, ExternalLink, Copy, Archive, FolderInput, KanbanSquare, Tag as TagIcon, X, CheckSquare, Keyboard, RefreshCw, Download, Share2 } from 'lucide-react';
+import { Search, Flame, FolderPlus, Puzzle, GraduationCap, ExternalLink, Copy, Archive, FolderInput, KanbanSquare, Tag as TagIcon, X, CheckSquare, Keyboard, RefreshCw, Download, Share2, Pencil, Trash2 } from 'lucide-react';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { engagementRate, percent } from '@vl/core';
@@ -135,6 +135,18 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
     const { error } = await sb().from('folders').insert({ library_id: lib.id, name: name.slice(0, 60) });
     if (error) toast(error.message, 'error'); else { toast(`Folder "${name}" created`); void folders.reload(); }
   }
+  async function renameFolder(f: Folder) {
+    const name = await dialog.ask({ title: 'Rename folder', label: 'Folder name', value: f.name, maxLength: 60, ok: 'Rename' });
+    if (!name || name === f.name) return;
+    const { error } = await sb().from('folders').update({ name: name.slice(0, 60) }).eq('id', f.id);
+    if (error) toast(error.message, 'error'); else { toast(`Renamed to "${name}"`); void folders.reload(); }
+  }
+  async function deleteFolder(f: Folder) {
+    const ok = await dialog.confirm({ title: `Delete "${f.name}"?`, text: 'Its videos stay in the library, without a folder. A shared link to this folder stops working.', ok: 'Delete folder', danger: true });
+    if (!ok) return;
+    const { error } = await sb().from('folders').delete().eq('id', f.id);
+    if (error) toast(error.message, 'error'); else { toast(`Folder "${f.name}" deleted, its videos kept`); set('folder', ''); void folders.reload(); void videos.reload(); }
+  }
   async function patch(vs: VideoRow[], values: Record<string, unknown>, label: string) {
     const { error } = await sb().from('videos').update({ ...values, updated_at: new Date().toISOString() }).in('id', vs.map((v) => v.id));
     if (error) return toast(error.message, 'error');
@@ -238,6 +250,7 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
         ))}
         {editable && <button className="btn btn-ghost btn-sm" onClick={newFolder}><FolderPlus /> New folder</button>}
         {currentFolder && <button className="btn btn-ghost btn-sm" onClick={() => setSharing(true)}><Share2 /> Share folder</button>}
+        {editable && currentFolder && <><button className="btn btn-ghost btn-sm" onClick={() => void renameFolder(currentFolder)}><Pencil /> Rename</button><button className="btn btn-ghost btn-sm" onClick={() => void deleteFolder(currentFolder)}><Trash2 /> Delete folder</button></>}
         <span className="grow" />
         <label className="check small"><input type="checkbox" checked={filters.includeTracked} onChange={(e) => set('includeTracked', e.target.checked)} /> Show tracked posts</label>
         <label className="check small"><input type="checkbox" checked={!!filters.showArchived} onChange={(e) => set('showArchived', e.target.checked)} /> Show archived</label>

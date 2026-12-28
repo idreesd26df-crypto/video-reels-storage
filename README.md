@@ -76,13 +76,13 @@ What's in v0.2:
    each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.11.0.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.12.0.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.11.0.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.12.0.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
@@ -145,7 +145,7 @@ Renew the token every 60 days (repeat steps 3, 5 and 6). When it expires, the Co
 1. Open the web app on the phone. **Android (Chrome):** menu, **Install app**. **iPhone (Safari):** Share, **Add to Home Screen**.
 2. In the app open **More > Save from your phone**. It walks through each way, with your save address filled in:
    - **iPhone:** make a save key in **Settings > Save keys**, then build two Shortcuts (one in the Share menu, one for Back Tap or the Action button). Apple only imports Shortcut files that were shared through iCloud, so you build them from the steps (about 5 minutes).
-   - **Android:** the installed app is already in the Share menu. For one-tap saving and a Quick Settings tile, install `video-library-android-0.8.0.apk` (Android asks once to allow installs from Chrome or Files), open it and paste a save key (the save address is built in).
+   - **Android:** the installed app is already in the Share menu. For one-tap saving and a Quick Settings tile, install `video-library-android-0.12.0.apk` (Android asks once to allow installs from Chrome or Files), open it and paste a save key (the save address is built in).
 3. **YouTube playlist import** (library owner): in **Settings**, paste a playlist link. Make the playlist Unlisted in YouTube; Watch Later can't be read.
 4. **Import** (More > Import): pick the .zip from TikTok's **Download your data** or Instagram's **Download your information** (JSON format). It is read on the device; only video links are sent.
 
@@ -193,6 +193,8 @@ the apps skip the config worker and open on sign-in. Those two key variables are
 never set in `.env.production`, and no real key goes in the repo. `E2E_SKIP_BUILD=1` reuses the last build. Run `npm run build`
 again afterwards for a production build.
 Android app: `ANDROID_JAR=path/to/android.jar apps/android/build.sh` (`SUPABASE_URL= CONFIG_URL=` gives a build with no save address).
+Its screens are checked on Android 14's own code, with Docker only: see the first lines of `apps/android/docker/check.sh`.
+The web app in Safari's engine, as on an iPhone: `npx playwright-core install webkit`, then `WEBKIT=1 ONLY=phone,small-phone node e2e/render-v09.mjs`.
 All tests use made-up data only.
 
 ## Built-in library (since v0.4.2)

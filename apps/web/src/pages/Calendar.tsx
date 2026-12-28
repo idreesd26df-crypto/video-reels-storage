@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { DndContext, PointerSensor, KeyboardSensor, TouchSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { CalendarArrowDown, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { downloadText } from '../lib/csv';
+import { calendarFile } from '../lib/make';
 import { useLive } from '../lib/data';
 import { loadItems, loadPeople, moveItem, POST_PLATFORMS, type PipelineItem } from '../lib/pipeline';
 import { localDate } from '../lib/dates';
@@ -62,10 +64,11 @@ export function CalendarPage() {
           <select className="select select-sm w-auto" value={platform} onChange={(e) => setPlatform(e.target.value)} aria-label="Show platform">
             <option value="">All platforms</option>{POST_PLATFORMS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
           </select>
-          <button className="btn btn-secondary btn-icon" onClick={() => shift(-1)} aria-label="Previous month"><ChevronLeft /></button>
+          <div className="row cal-nav"><button className="btn btn-secondary btn-icon" onClick={() => shift(-1)} aria-label="Previous month"><ChevronLeft /></button>
           <h2 className="month-label">{new Date(ym.y, ym.m, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
-          <button className="btn btn-secondary btn-icon" onClick={() => shift(1)} aria-label="Next month"><ChevronRight /></button>
+          <button className="btn btn-secondary btn-icon" onClick={() => shift(1)} aria-label="Next month"><ChevronRight /></button></div>
           <button className="btn btn-ghost" onClick={() => setYm({ y: now.getFullYear(), m: now.getMonth() })}>Today</button>
+          {all.some((i) => i.due_date) && <button className="btn btn-ghost" onClick={() => downloadText('video-library-plan.ics', calendarFile(all, `${lib.name} plan`), 'text/calendar')} title="Every planned day as a file for your phone's, Google's or Outlook's calendar"><CalendarArrowDown /> To my calendar</button>}
         </div>
       </header>
       {items.error && <Notice>{items.error}</Notice>}

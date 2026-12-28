@@ -1,23 +1,28 @@
 import { useState } from 'react';
-import { Trash2, Copy } from 'lucide-react';
+import { Trash2, Copy, Clapperboard, FlaskConical, Send } from 'lucide-react';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
-import { editItem, withAngle, POST_PLATFORMS, type Person, type PipelineItem, type PostPlatform } from '../lib/pipeline';
+import { createIdea, editItem, moveItem, withAngle, POST_PLATFORMS, type ItemValues, type Person, type PipelineItem, type PostPlatform } from '../lib/pipeline';
 import { asAssist, assistText } from '../lib/assist';
+import { hookTests, spokenText, withScript } from '../lib/make';
 import { addDays, localDate } from '../lib/dates';
 import { STAGES, type Stage } from '../lib/model';
 import { go } from '../lib/router';
 import { Field, Modal, useDialog, useToast } from '../ui/kit';
 import { AssistView, copyText } from './Assist';
+import { FilmScreen } from './Film';
+import { PostPack } from './PostPack';
 
 /** Create (item = null) or edit a pipeline item: stage, date, owner, product, hook, where it gets posted (and whether it was), notes and any AI script. */
-export function ItemModal({ item, libraryId, people, canEdit, defaults, heading, onClose, onSaved }: {
+export function ItemModal({ item: given, libraryId, people, canEdit, defaults, heading, onClose, onSaved }: {
   item: PipelineItem | null; libraryId: string; people: Person[]; canEdit: boolean;
   defaults?: { stage?: Stage; due_date?: string; title?: string; hook?: string | null; angle?: string | null; video_id?: string | null; product_id?: string | null; assignee_id?: string | null };
   /** Shown as the dialog's title for a new item ("Save idea" from a video). */
   heading?: string;
   onClose: () => void; onSaved: () => void;
 }) {
+  const [item, setItem] = useState(given); // Film and Post it save on their own: the newest version of the idea
+  const [tool, setTool] = useState<'film' | 'post' | null>(null);
   const toast = useToast();
   const dialog = useDialog();
   const products = useLive(async () => must(sb().from('products').select('id, name').eq('library_id', libraryId).order('name')) as Promise<{ id: string; name: string }[]>, [], libraryId);
@@ -60,15 +65,48 @@ export function ItemModal({ item, libraryId, people, canEdit, defaults, heading,
       onSaved(); onClose();
     } catch (err) { toast((err as Error).message, 'error'); onSaved(); } finally { setBusy(false); }
   }
+  /** Saves only these fields now (from Film or Post it); the rest of the form stays as typed. */
+  async function keep(values: ItemValues) {
+    if (!item) return;
+    try { await editItem(item, values); setItem({ ...item, ...values, version: item.version + 1 } as PipelineItem); onSaved(); }
+    catch (err) { toast((err as Error).message, 'error'); onSaved(); throw err; }
+  }
+  async function markPosted(p: PostPlatform, done: boolean) {
+    if (!item) return;
+    const plan = item.platforms.includes(p) ? item.platforms : [...item.platforms, p];
+    const repurpose = { ...item.repurpose, [p]: done };
+    await keep({ platforms: plan, repurpose });
+    setPlatforms(plan); setPosted(repurpose);
+    if (!done || item.stage === 'posted' || !plan.every((x) => repurpose[x])) return;
+    // Posted everywhere it was meant for: the card moves by itself
+    try { const version = await moveItem({ id: item.id, version: item.version + 1 }, 'posted', item.due_date); setItem((i) => i && { ...i, stage: 'posted', version }); setStage('posted'); toast('Posted everywhere. Moved to Posted.'); onSaved(); }
+    catch (err) { toast((err as Error).message, 'error'); }
+  }
+  const tests = item && canEdit ? hookTests({ title: item.title, script: item.script, hook }) : [];
+  async function testHooks() {
+    if (!item) return;
+    setBusy(true);
+    try {
+      for (const t of tests) await createIdea(libraryId, { title: t.title, hook: t.hook, script: t.script as unknown as Record<string, unknown>, video_id: item.video_id, product_id: productId || null, platforms, stage: 'scripted', due_date: due || null, assignee_id: assignee || null, ...withAngle(angle) });
+      toast(`Added ${tests.length} ${tests.length === 1 ? 'idea' : 'ideas'}, one for each other hook`);
+    } catch (err) { toast((err as Error).message, 'error'); } finally { setBusy(false); onSaved(); }
+  }
   async function remove() {
     if (!item || !(await dialog.confirm({ title: 'Delete this idea?', text: 'This cannot be undone.', ok: 'Delete', danger: true }))) return;
     const { error } = await sb().from('pipeline_items').delete().eq('id', item.id);
     if (error) toast(error.message, 'error'); else { toast('Item deleted'); onSaved(); onClose(); }
   }
 
-  return (
+  return (<>
     <Modal title={item ? 'Edit idea' : heading ?? 'New idea'} onClose={onClose}>
       <form className="stack" onSubmit={save}>
+        {item && (
+          <div className="row wrap make-tools">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setTool('film')} title="Read your script from the screen while you film"><Clapperboard /> Film</button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setTool('post')} title="Caption and hashtags for each platform, ready to paste"><Send /> Post it</button>
+            {tests.length > 0 && <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void testHooks()} title="Adds one idea for each other hook, to post the same video with different openings"><FlaskConical /> Test {tests.length === 1 ? 'the other hook' : `the other ${tests.length} hooks`}</button>}
+          </div>
+        )}
         <Field label="Title"><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} disabled={!canEdit} maxLength={200} autoFocus placeholder="Remake: 3 gadgets under $20" /></Field>
         <div className="grid-2">
           <Field label="Stage">
@@ -131,5 +169,8 @@ export function ItemModal({ item, libraryId, people, canEdit, defaults, heading,
         </div>
       </form>
     </Modal>
-  );
+    {tool === 'film' && item && <FilmScreen title={title || item.title} text={spokenText({ ...item, hook: hook.trim() || null, notes })} canEdit={canEdit} onClose={() => setTool(null)}
+      onSave={(words) => keep({ script: withScript(item, { words }) })} />}
+    {tool === 'post' && item && <PostPack item={item} canEdit={canEdit} onClose={() => setTool(null)} onSave={(put) => keep({ script: withScript(item, put) })} onPosted={markPosted} />}
+  </>);
 }

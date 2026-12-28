@@ -13,7 +13,7 @@ import http from 'node:http';
 import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright-core';
+import { chromium, webkit, devices } from 'playwright-core';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = join(here, '..', 'apps', 'web', 'dist');
@@ -240,7 +240,12 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       views: String(v.views), likes: v.likes, comments: v.comments, shares: v.shares, saves: v.saves, counts_source: v.counts_source, counts_checked_at: v.counts_checked_at }));
   };
 
+  // 0.12.0: one planned idea with an AI script; edits are kept, as the database would
+  const ITEM = () => ({ id: '00000000-0000-4000-8000-0000000000c1', stage: 'scripted', title: 'Made-up knife test', due_date: new Date(now).toLocaleDateString('en-CA'), assignee_id: UID, version: 1, video_id: null, hook: 'Your knife is lying to you', angle: null, notes: null, product_id: null, platforms: ['tiktok', 'reels', 'shorts'], repurpose: {}, videos: null,
+    script: { kind: 'script', hooks: ['Your knife is lying to you', 'Stop buying dull knives', 'One pull. Sharp.'], beats: [{ label: 'Hook', say: 'Your knife is lying to you', show: 'knife' }, { label: 'Demo', say: 'Watch this tomato fall apart in one slice, then watch the old knife crush it.', show: 'tomato' }], on_screen_text: [], cta: 'Link is in the shop.', caption: 'Sharp in one pull', hashtags: ['kitchen', 'knife', 'gadgets', 'cooking', 'tools', 'chef'], length_seconds: 20 } });
   async function stub(page) {
+    const ideas = page.ideas = [ITEM()];
+    page.folders = [{ id: '00000000-0000-4000-8000-0000000000f1', name: 'TEST folder' }];
     await page.routeWebSocket(/.*/, (ws) => ws.close());
     await page.route('**/*', async (route) => {
       const u = new URL(route.request().url());
@@ -255,7 +260,12 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       if (p === '/functions/v1/enrich-video') return route.fulfill({ json: { ok: true, videos: 3 } });
       if (p === '/rest/v1/rpc/creator_top_videos') return route.fulfill({ json: [...Object.values(ACC).flatMap((a) => [...top(a, 'top'), ...top(a, 'low')])] });
       if (p === '/rest/v1/rpc/library_people') return route.fulfill({ json: [{ user_id: UID, display_name: 'Alex Demo', role: 'owner' }] });
+      if (p === '/rest/v1/rpc/move_pipeline_item') { const b = route.request().postDataJSON(); const it = ideas.find((i) => i.id === b.item && i.version === b.expected_version); if (!it) return route.fulfill({ status: 400, json: { message: 'version changed' } }); it.stage = b.new_stage; it.version++; return route.fulfill({ json: it.version }); }
       if (p.startsWith('/rest/v1/rpc/')) return route.fulfill({ json: null });
+      if (p === '/rest/v1/folders' && route.request().method() === 'PATCH') { Object.assign(page.folders.find((f) => `eq.${f.id}` === u.searchParams.get('id')), route.request().postDataJSON()); return route.fulfill({ status: 204, body: '' }); }
+      if (p === '/rest/v1/folders' && route.request().method() === 'DELETE') { page.folders = page.folders.filter((f) => `eq.${f.id}` !== u.searchParams.get('id')); return route.fulfill({ status: 204, body: '' }); }
+      if (p === '/rest/v1/pipeline_items' && route.request().method() === 'PATCH') { const it = ideas.find((i) => `eq.${i.id}` === u.searchParams.get('id') && `eq.${i.version}` === u.searchParams.get('version')); if (it) Object.assign(it, route.request().postDataJSON()); return route.fulfill({ json: it ? [{ id: it.id }] : [] }); }
+      if (p === '/rest/v1/pipeline_items' && route.request().method() === 'POST') { const it = { ...ITEM(), ...route.request().postDataJSON(), id: `00000000-0000-4000-8000-0000000000c${ideas.length + 1}`, version: 1 }; ideas.push(it); return route.fulfill({ json: { id: it.id } }); }
       const table = p.replace('/rest/v1/', '');
       const acc = u.searchParams.get('account_id')?.match(/^eq\.(.+)$/)?.[1];
       const data = table === 'library_members' ? [{ role: 'owner', libraries: { id: LIB, name: 'Kitchen gadgets swipe file', outlier_threshold: 3 } }]
@@ -263,17 +273,18 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
         : table === 'videos' ? (acc ? videos.filter((v) => v.account_id === acc) : videos)
         : table === 'accounts' ? accounts
         : table === 'products' ? [{ id: '00000000-0000-4000-8000-0000000000e1', name: 'TEST product with a very long made-up name '.repeat(4).trim(), created_at: iso(now) }]
-        : table === 'folders' ? [{ id: '00000000-0000-4000-8000-0000000000f1', name: 'TEST folder' }]
+        : table === 'pipeline_items' ? ideas
+        : table === 'folders' ? page.folders
         : [];
       return route.fulfill({ json: one ? (data[0] ?? null) : data });
     });
   }
 
-  const browser = await launch();
+  const browser = process.env.WEBKIT ? await webkit.launch() : await launch(); // WEBKIT=1: Safari's engine, as an iPhone runs it
   try {
     for (const [name, viewport, mobile, scheme] of [['phone', { width: 390, height: 844 }, true, 'light'], ['small-phone', { width: 360, height: 740 }, true, 'dark'], ['tablet', { width: 768, height: 1024 }, true, 'light'], ['desktop', { width: 1366, height: 725 }, false, 'light'], ['desktop-dark', { width: 1366, height: 900 }, false, 'dark']]
       .filter(([n]) => !process.env.ONLY || process.env.ONLY.split(',').includes(n))) {
-      const ctx = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 1, serviceWorkers: 'block', colorScheme: scheme });
+      const ctx = await browser.newContext({ ...(process.env.WEBKIT && mobile ? { userAgent: devices['iPhone 15'].userAgent } : {}), viewport, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 1, serviceWorkers: 'block', colorScheme: scheme });
       await ctx.addInitScript(([sb, a, token, uid, e]) => {
         if (window.top !== window) return;
         // 0.11.0: a stand-in extension that works through its creators, one per question
@@ -287,7 +298,7 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
           user: { id: uid, email: 'alex.demo@example.com', aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-12-01T00:00:00Z' } }));
       }, [SB, anon, jwt, UID, exp]);
       const page = await ctx.newPage();
-      const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+      page.setDefaultTimeout(10000);       const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
       await stub(page);
       const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 
@@ -355,7 +366,48 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       check(asked.links.length === 2 && asked.quality === null && asked.skip === true, `${name}: asks the extension for both creators, in the best quality`);
       await many.getByRole('button', { name: 'Done' }).click();
 
-      // Creator page
+      // 0.12.0: film and post an idea, from the pipeline
+      await page.goto(`${APP}#/pipeline`);
+      await page.locator('.kcard').first().click();
+      const idea = page.getByRole('dialog', { name: 'Edit idea' });
+      await idea.getByRole('button', { name: 'Film' }).click();
+      const film = page.getByRole('dialog', { name: /^Film:/ }), words = film.locator('.film-words');
+      check(/^Your knife is lying to you\n\nWatch this tomato.*\n\nLink is in the shop\.$/s.test(await words.textContent()), `${name}: Film shows the hook, the beats and the call to action, once each`);
+      check(await film.evaluate((e) => { const b = [...e.querySelectorAll('button')].map((x) => x.getBoundingClientRect()); return b.every((r) => r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight); }), `${name}: every Film button is on the screen`);
+      await film.getByRole('button', { name: 'Start' }).click(); await page.waitForTimeout(3600); const a1 = await words.evaluate((e) => e.scrollTop); await page.waitForTimeout(1500); const a2 = await words.evaluate((e) => e.scrollTop);
+      check(a2 > a1 + 20, `${name}: after 3, 2, 1 the words move (${Math.round(a1)} to ${Math.round(a2)})`);
+      await page.screenshot({ path: join(out, `${name}-film.png`) });
+      await words.click(); const b1 = await words.evaluate((e) => e.scrollTop); await page.waitForTimeout(500);
+      check(Math.abs(await words.evaluate((e) => e.scrollTop) - b1) < 2, `${name}: a tap pauses`);
+      await film.getByRole('button', { name: 'Edit the words' }).click(); await film.getByLabel('What you will say').fill('My own made-up words'); await film.getByRole('button', { name: 'Save and use' }).click();
+      await words.waitFor(); check(await words.textContent() === 'My own made-up words' && page.ideas[0].script.words === 'My own made-up words' && page.ideas[0].script.beats.length === 2, `${name}: own words are kept with the idea, beside the AI script`);
+      await film.getByRole('button', { name: 'Close' }).click();
+      await idea.getByRole('button', { name: 'Test the other 2 hooks' }).click(); await page.getByText('Added 2 ideas').waitFor();
+      check(page.ideas.length === 3 && page.ideas[2].hook === 'One pull. Sharp.' && page.ideas[1].title.endsWith('hook 2'), `${name}: one new idea for each other hook`);
+      await idea.getByRole('button', { name: 'Post it' }).click();
+      const post = page.getByRole('dialog', { name: 'Post it' });
+      check(await post.getByText(/Only the first 5 hashtags/).isVisible() && await fits(), `${name}: Post it fits, and says Instagram takes 5 hashtags`);
+      await page.screenshot({ path: join(out, `${name}-post.png`) });
+      await post.locator('textarea').fill('A new made-up caption'); await post.getByRole('button', { name: 'Save caption with the idea' }).click();
+      await post.getByRole('button', { name: 'Save caption with the idea' }).waitFor({ state: 'detached' });
+      for (let i = 0; i < 3; i++) { await post.getByLabel('Posted').nth(i).click(); await page.waitForFunction((n) => document.querySelectorAll('.post-list input:checked').length === n && !document.querySelector('.post-list input:disabled'), i + 1); }
+      await page.getByText('Posted everywhere').waitFor();
+      check(page.ideas[0].stage === 'posted' && page.ideas[0].script.caption === 'A new made-up caption' && page.ideas[0].script.words === 'My own made-up words', `${name}: posted on all three moves the idea to Posted, nothing lost`);
+      await post.getByRole('button', { name: 'Close' }).click(); await idea.getByRole('button', { name: 'Save', exact: true }).click(); await idea.waitFor({ state: 'detached' });
+      check(page.ideas[0].script.words === 'My own made-up words' && page.ideas[0].stage === 'posted', `${name}: saving the form afterwards keeps it all`);
+      await page.goto(`${APP}#/calendar`); const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'To my calendar' }).click()]);
+      check(file.suggestedFilename() === 'video-library-plan.ics', `${name}: the plan downloads as a calendar file`);
+
+      // 0.12.0: folders, renamed and deleted
+      await page.goto(`${APP}#/library`); await page.getByRole('button', { name: 'TEST folder' }).click();
+      check(await fits(), `${name}: the folder's buttons fit`);
+      await page.getByRole('button', { name: 'Rename', exact: true }).click(); await page.getByLabel('Folder name').fill('TEST renamed'); await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
+      await page.getByRole('button', { name: 'TEST renamed' }).waitFor(); check(page.folders[0].name === 'TEST renamed', `${name}: a folder is renamed`);
+      await page.getByRole('button', { name: 'Delete folder' }).click(); await page.getByRole('dialog').getByRole('button', { name: 'Delete folder' }).click();
+      await page.locator('.folder-row').getByRole('button', { name: 'TEST renamed' }).waitFor({ state: 'detached' }); check(page.folders.length === 0 && await page.getByRole('button', { name: 'All folders' }).getAttribute('aria-pressed') === 'true', `${name}: a deleted folder is gone, all videos shown`);
+
+      // Creator page (from the Competitors list again)
+      await page.goto(`${APP}#/accounts`); await page.locator('.creator-card').first().waitFor();
       await ttCard.getByRole('link', { name: /All 6 videos/ }).click();
       await page.locator('.creator-table tbody tr').first().waitFor({ timeout: 10000 });
       const rowTitles = () => page.locator('.creator-table td.creator-video .ellipsis').allInnerTexts();

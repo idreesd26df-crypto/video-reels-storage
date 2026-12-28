@@ -31,7 +31,7 @@ async function open(url, html, viewport, settings) {
   const ctx = await browser.newContext({ viewport, serviceWorkers: 'block', acceptDownloads: true });
   await ctx.addInitScript(([joiner, saved]) => {
     window.chrome = {
-      runtime: { id: 'madeupextensionid', getManifest: () => ({ version: '0.11.0' }), getURL: (p) => p, onMessage: { addListener() {}, removeListener() {} },
+      runtime: { id: 'madeupextensionid', getManifest: () => ({ version: '0.12.0' }), getURL: (p) => p, onMessage: { addListener() {}, removeListener() {} },
         sendMessage: async (m) => { if (m.type === 'load-joiner') (0, eval)(joiner);
           // As the background does for files with a folder: takes the page's own blob (Chrome drops a page's downloads after ten)
           if (m.type === 'save-file' && m.name.includes('/')) { const b = await (await fetch(m.url)).blob(); (window.__saved ??= []).push([m.name, b.size]); return { ok: true, data: 1 }; } return { ok: true, data: m.type === 'get-prefs' ? { badge: 'both', quickPanel: true, trackButton: true } : null }; } },

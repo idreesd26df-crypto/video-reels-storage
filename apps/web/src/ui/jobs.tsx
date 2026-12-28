@@ -43,7 +43,7 @@ export function JobModal({ kind, items, picked, onClose, onFinished }: {
     <Modal title={TITLE[kind]} onClose={onClose}>
       <div className="stack">
         {there === null ? <Spinner label="Looking for the extension" /> : !there ? (
-          <Notice kind="info">This needs the Video Library extension 0.11.0 or newer in Chrome on this computer. TikTok and Instagram give their files only to their own pages, so the extension does the work there. <a href="/download">Get the extension</a>, then reload this page.</Notice>
+          <Notice kind="info">{/Android|iPhone|iPad/.test(navigator.userAgent) ? 'Downloads and Refresh work on a computer, in Chrome with the Video Library extension.' : 'This needs the Video Library extension 0.11.0 or newer in Chrome on this computer.'} TikTok and Instagram give their files only to their own pages, so the extension does the work there. <a href="/download">Get the extension</a>, then reload this page.</Notice>
         ) : showJob ? (
           <>
             <p role="status">{running ? <><span className="spinner" /> <strong>{job.at + 1} of {job.links.length}: {linkName(job.links[job.at] ?? '')}</strong></> : <strong>{job.text}</strong>}</p>
