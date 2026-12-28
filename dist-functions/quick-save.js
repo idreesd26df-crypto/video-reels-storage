@@ -472,15 +472,48 @@ async function notifyFriends(service, videoId) {
   }, true);
 }
 
+// supabase/functions/_shared/save-payload.ts
+var SAVED_VIA = /* @__PURE__ */ new Set(["share", "shortcut", "app", "android", "web", "import", "extension"]);
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function buildSavePayload(link, body, fallbackVia) {
+  const uuid = (v) => typeof v === "string" && UUID.test(v) ? v : null;
+  const tags = Array.isArray(body.tags) ? body.tags.slice(0, 20).filter((t) => t && typeof t.name === "string" && typeof t.kind === "string").map((t) => ({ kind: t.kind, name: t.name })) : [];
+  return {
+    platform: link.platform,
+    platform_id: link.platform_id,
+    format: link.format,
+    url: link.url,
+    library_id: uuid(body.library_id),
+    folder_id: uuid(body.folder_id),
+    client_id: uuid(body.client_id),
+    notes: typeof body.notes === "string" ? body.notes.slice(0, 5e3) : null,
+    saved_via: typeof body.saved_via === "string" && SAVED_VIA.has(body.saved_via) ? body.saved_via : fallbackVia,
+    inbox: body.inbox === false ? false : true,
+    tags
+  };
+}
+function when(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return ` on ${d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })}`;
+}
+function saveMessage(saved) {
+  const name = saved.library_name ?? "your library";
+  return saved.status === "exists" ? `Already in ${name}${saved.saved_by_name ? `, saved by ${saved.saved_by_name}${when(saved.saved_at)}` : ""}` : `Saved to the Inbox in ${name}`;
+}
+
 // supabase/functions/quick-save/index.ts
 var cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-save-key",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS"
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  // Browsers ask "may I send this?" (a preflight, one more round trip) before every POST; this lets them remember the
+  // answer for 2 hours (Chrome's longest) instead of 5 seconds
+  "Access-Control-Max-Age": "7200"
 };
-var VIA = /* @__PURE__ */ new Set(["share", "shortcut", "app", "android", "web", "import", "extension"]);
 var DB_TIMEOUT_MS = 1e4;
-var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+var UUID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function reply(body, status, asText) {
   if (asText) return new Response(String(body.message ?? body.error ?? ""), { status, headers: { ...cors, "Content-Type": "text/plain; charset=utf-8" } });
   return new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -489,11 +522,6 @@ function maskEmail(email) {
   if (!email || !email.includes("@")) return null;
   const [user, domain] = email.split("@");
   return `${user.slice(0, 1)}\u2022\u2022\u2022@${domain}`;
-}
-function when(iso) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  return ` on ${d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })}`;
 }
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -540,10 +568,10 @@ Deno.serve(async (req) => {
         if (res.ok) email = (await res.json()).email ?? null;
       } catch {
       }
-      const name2 = prof?.display_name?.trim() || "your account";
+      const name = prof?.display_name?.trim() || "your account";
       const shown = maskEmail(email);
       const where = lib?.name ? ` \xB7 saves go to ${lib.name}` : "";
-      return reply({ name: name2, email: shown, library_name: lib?.name ?? null, message: `Connected as ${name2}${shown ? ` (${shown})` : ""}${where}` }, 200, asText);
+      return reply({ name, email: shown, library_name: lib?.name ?? null, message: `Connected as ${name}${shown ? ` (${shown})` : ""}${where}` }, 200, asText);
     } catch {
       return reply({ error: "The library is slow to answer right now. Try again in a moment.", retry: true }, 503, asText);
     }
@@ -554,7 +582,7 @@ Deno.serve(async (req) => {
     if (body.links.length > 50) return reply({ error: "Send at most 50 links at a time" }, 400, asText);
     const counts = { saved: 0, existing: 0, skipped: 0 };
     const fresh = [];
-    const lib = typeof body.library_id === "string" && UUID.test(body.library_id) ? body.library_id : null;
+    const lib = typeof body.library_id === "string" && UUID2.test(body.library_id) ? body.library_id : null;
     let refused = null;
     const queue = [...body.links];
     async function worker() {
@@ -597,20 +625,7 @@ Deno.serve(async (req) => {
   const read = await readSharedLinkDetailed({ url: body.url, text: body.text, title: body.title });
   if (!read.ok) return reply({ error: readLinkError(read), reason: read.reason, retry: read.reason === "short_unresolved" }, read.reason === "short_unresolved" ? 422 : 400, asText);
   const link = read.link;
-  const tags = Array.isArray(body.tags) ? body.tags.slice(0, 20).filter((t) => t && typeof t.name === "string" && typeof t.kind === "string") : [];
-  const p = {
-    platform: link.platform,
-    platform_id: link.platform_id,
-    format: link.format,
-    url: link.url,
-    library_id: typeof body.library_id === "string" && UUID.test(body.library_id) ? body.library_id : null,
-    folder_id: typeof body.folder_id === "string" && UUID.test(body.folder_id) ? body.folder_id : null,
-    client_id: typeof body.client_id === "string" && UUID.test(body.client_id) ? body.client_id : null,
-    notes: typeof body.notes === "string" ? body.notes.slice(0, 5e3) : null,
-    saved_via: VIA.has(body.saved_via) ? body.saved_via : saveKey ? "shortcut" : "app",
-    inbox: body.inbox === false ? false : true,
-    tags
-  };
+  const p = buildSavePayload(link, body, saveKey ? "shortcut" : "app");
   let saved;
   try {
     saved = await save(p);
@@ -620,8 +635,7 @@ Deno.serve(async (req) => {
     const status = err.code === "VL401" ? 401 : err.code === "VL403" ? 403 : err.code === "VL400" ? 400 : 500;
     return reply({ error: status === 500 ? "Saving failed; try again" : err.message, ...status === 500 ? { retry: true } : {} }, status, asText);
   }
-  const name = saved.library_name ?? "your library";
-  const message = saved.status === "exists" ? `Already in ${name}${saved.saved_by_name ? `, saved by ${saved.saved_by_name}${when(saved.saved_at)}` : ""}` : `Saved to the Inbox in ${name}`;
+  const message = saveMessage(saved);
   if (saved.status === "saved") {
     const work = (async () => {
       const [video] = await background.select("videos", `id=eq.${saved.video_id}&select=*`);
