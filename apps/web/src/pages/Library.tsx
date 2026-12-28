@@ -3,7 +3,7 @@ import { Search, Flame, FolderPlus, Puzzle, GraduationCap, ExternalLink, Copy, A
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { engagementRate, percent } from '@vl/core';
-import { accountLabel, applyFilters, bestStats, emptyFilters, formatCount, hookOf, LIBRARY_SELECT, LIBRARY_SORTS, moveCursor, outlier, sortValueOf, tagKey, type Filters, type VideoRow, shownAsShort, videoTitle } from '../lib/model';
+import { accountLabel, applyFilters, bestStats, emptyFilters, formatCount, hookOf, LIBRARY_SELECT, LIBRARY_SORTS, moveCursor, outlier, sortValueOf, tagKey, type Filters, type VideoRow, shownAsShort, videoTitle, timeAgo } from '../lib/model';
 import { canEdit, useSession } from '../lib/session';
 import { goBack, go } from '../lib/router';
 import { Empty, Modal, Notice, PlatformBadge, Thumb, useDialog, useToast } from '../ui/kit';
@@ -32,7 +32,7 @@ function typing(e: KeyboardEvent) {
 export function LibraryPage({ openVideo }: { openVideo?: string }) {
   const { library } = useSession();
   const lib = library!;
-  const editable = canEdit(lib);
+  const editable = canEdit(lib), folderEdit = editable && !lib.areas; // team members with limited access don't change folders
   const toast = useToast();
   const dialog = useDialog();
   const [filters, setFilters] = useState<Filters>(emptyFilters);
@@ -248,9 +248,9 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
         {folders.data?.map((f) => (
           <button key={f.id} className="chip chip-toggle" aria-pressed={filters.folder === f.id} onClick={() => set('folder', filters.folder === f.id ? '' : f.id)}>{f.name}</button>
         ))}
-        {editable && <button className="btn btn-ghost btn-sm" onClick={newFolder}><FolderPlus /> New folder</button>}
+        {folderEdit && <button className="btn btn-ghost btn-sm" onClick={newFolder}><FolderPlus /> New folder</button>}
         {currentFolder && <button className="btn btn-ghost btn-sm" onClick={() => setSharing(true)}><Share2 /> Share folder</button>}
-        {editable && currentFolder && <><button className="btn btn-ghost btn-sm" onClick={() => void renameFolder(currentFolder)}><Pencil /> Rename</button><button className="btn btn-ghost btn-sm" onClick={() => void deleteFolder(currentFolder)}><Trash2 /> Delete folder</button></>}
+        {folderEdit && currentFolder && <><button className="btn btn-ghost btn-sm" onClick={() => void renameFolder(currentFolder)}><Pencil /> Rename</button><button className="btn btn-ghost btn-sm" onClick={() => void deleteFolder(currentFolder)}><Trash2 /> Delete folder</button></>}
         <span className="grow" />
         <label className="check small"><input type="checkbox" checked={filters.includeTracked} onChange={(e) => set('includeTracked', e.target.checked)} /> Show tracked posts</label>
         <label className="check small"><input type="checkbox" checked={!!filters.showArchived} onChange={(e) => set('showArchived', e.target.checked)} /> Show archived</label>
@@ -298,7 +298,7 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
       )}
       {/* key: each video gets a fresh panel, so typed notes or an AI draft never carry over to the next video */}
       {openVideo && <VideoDrawer key={openVideo} videoId={openVideo} onClose={() => goBack('library')} onChanged={() => void videos.reload()} />}
-      {sharing && currentFolder && <ShareFolder folder={currentFolder} editable={editable} onClose={() => setSharing(false)} />}
+      {sharing && currentFolder && <ShareFolder folder={currentFolder} editable={folderEdit} onClose={() => setSharing(false)} />}
       {picking && (
         <Modal title={`Move ${plural(picking.length)} to a folder`} onClose={() => setPicking(null)}>
           <FolderPicker folders={folders.data ?? []} libraryId={lib.id} onPick={(f) => { void patch(picking, { folder_id: f.id, in_inbox: false }, `Moved to ${f.name}`); setPicking(null); void folders.reload(); }} />
@@ -364,6 +364,7 @@ const VideoCard = memo(function VideoCard({ v, index, onOpen, focused, selectabl
         <div className="vcard-body">
           <p className="vcard-title">{videoTitle(v)}</p>
           {who && <p className="faint small ellipsis">{who}</p>}
+          {v.source === 'saved' && v.profiles?.display_name && <p className="added-by ellipsis">Added by {v.profiles.display_name} · {timeAgo(v.created_at)}</p>}
           <p className="small tabular vcard-stats" title={statsTitle(v.platform, s)}>
             <strong>{formatCount(s.views)}</strong> views · <strong>{formatCount(s.likes)}</strong> likes{s.comments != null && <> · <strong>{formatCount(s.comments)}</strong> comments</>}
             {eng != null && <span className="faint"> · {percent(eng)} eng.</span>}

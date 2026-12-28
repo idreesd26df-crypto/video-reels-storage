@@ -18,7 +18,7 @@ const SHORT: Record<string, string> = Object.fromEntries(POST_PLATFORMS.map((p) 
 export function CalendarPage() {
   const { library } = useSession();
   const lib = library!;
-  const edit = canEdit(lib);
+  const edit = canEdit(lib, 'pipeline');
   const toast = useToast();
   const now = new Date();
   const [ym, setYm] = useState({ y: now.getFullYear(), m: now.getMonth() });

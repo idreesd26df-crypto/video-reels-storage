@@ -109,7 +109,7 @@ export function AssistModal({ kind, videoId, videoTitle, onClose }: { kind: Kind
           <AssistView r={result} />
           {left != null && <p className="faint small">{left} more {kind === 'script' ? 'scripts' : 'briefs'} today.</p>}
           <div className="row wrap no-print">
-            {canEdit(lib) && <button className="btn btn-primary" onClick={toPipeline} disabled={savingIdea}><KanbanSquare /> Save to pipeline</button>}
+            {canEdit(lib, 'pipeline') && <button className="btn btn-primary" onClick={toPipeline} disabled={savingIdea}><KanbanSquare /> Save to pipeline</button>}
             <button className="btn btn-secondary" onClick={async () => toast((await copyText(assistText(result))) ? 'Copied' : 'Copy failed: select the text instead', 'info')}><Copy /> Copy</button>
             {kind === 'brief' && <button className="btn btn-secondary" onClick={() => printText(result.kind === 'brief' ? result.title : title, assistText(result))}><Printer /> Print</button>}
             <button className="btn btn-ghost" onClick={() => setResult(null)}><RotateCcw /> Change and redo</button>

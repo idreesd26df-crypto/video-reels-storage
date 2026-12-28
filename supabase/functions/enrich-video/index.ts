@@ -5,6 +5,8 @@ import { parseIgCounts, uploadsToRead } from '../_shared/creator.ts';
 import { readYouTubeChannel, storeInstagram, storeYouTubeChannel, type TrackedAccount } from '../_shared/creator-run.ts';
 import { enrichVideo } from '../_shared/enrich-run.ts';
 import { notifyFriends } from '../_shared/push-run.ts';
+import { channelsInSearch, similarChannels, type SimilarChannel } from '../_shared/similar.ts';
+import { tellAboutTasks } from '../_shared/task-run.ts';
 import { Rest } from '../_shared/rest.ts';
 
 const cors = {
@@ -22,9 +24,18 @@ Deno.serve(async (req) => {
   const auth = req.headers.get('Authorization');
   if (!auth) return json({ error: 'login required' }, 401);
 
-  let videoId: unknown, accountId: unknown;
-  try { ({ videoId, accountId } = await req.json()); } catch { return json({ error: 'bad JSON' }, 400); }
+  let videoId: unknown, accountId: unknown, taskIds: unknown, similar: unknown, libraryId: unknown;
+  try { ({ videoId, accountId, taskIds, similar, libraryId } = await req.json()); } catch { return json({ error: 'bad JSON' }, 400); }
   const db = new Rest(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, auth);
+  if (Array.isArray(taskIds)) {
+    const service = serviceRest();
+    const ids = taskIds.filter((t): t is string => typeof t === 'string' && UUID.test(t)).slice(0, 200);
+    return json({ told: service ? await tellAboutTasks(db, service, auth, ids).catch(() => 0) : 0 });
+  }
+  if (typeof similar === 'string') {
+    if (typeof libraryId !== 'string' || !UUID.test(libraryId)) return json({ error: 'libraryId must be a UUID' }, 400);
+    return json(await findSimilar(db, libraryId, similar));
+  }
   if (typeof accountId === 'string') {
     if (!UUID.test(accountId)) return json({ error: 'accountId must be a UUID' }, 400);
     return json(await checkAccount(db, accountId));
@@ -36,7 +47,7 @@ Deno.serve(async (req) => {
   catch (e) { return json({ error: (e as Error).message }, 500); }
   if (!video) return json({ error: 'not found' }, 404);
   // Viewers can see a video but not change it: say so plainly instead of failing half way
-  const writable = await db.rpc('can_write', { lib: video.library_id }).catch(() => null);
+  const writable = await db.rpc('can_add', { lib: video.library_id, area: 'library' }).catch(() => null);
   if (writable !== true) return json({ error: 'You can only view this library, so you can\'t refresh its videos' }, 403);
 
   const result = await enrichVideo(db, video);
@@ -69,6 +80,24 @@ function ytFetch(key: string) {
   };
 }
 
+/** YouTube channels whose recent videos match some words (0.13): one official search and one read of their totals. Nothing is stored. */
+async function findSimilar(db: Rest, libraryId: string, words: string): Promise<{ ok: boolean; note?: string; channels?: SimilarChannel[] }> {
+  const q = words.replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (q.length < 2) return { ok: false, note: 'Type a few words about the niche' };
+  if ((await db.rpc('can_add', { lib: libraryId, area: 'competitors' }).catch(() => null)) !== true) return { ok: false, note: 'You can only view this library' };
+  const key = Deno.env.get('YOUTUBE_API_KEY');
+  if (!key) return { ok: false, note: 'YOUTUBE_API_KEY is not set' };
+  try { await db.rpc('take_ai_quota', { what: 'similar' }); } catch (e) { return { ok: false, note: (e as Error).message }; }
+  const yt = ytFetch(key);
+  try {
+    const found = channelsInSearch(await yt('search', { part: 'snippet', type: 'video', q, maxResults: '50', publishedAfter: new Date(Date.now() - 180 * 86400_000).toISOString() }));
+    if (!found.length) return { ok: true, channels: [] };
+    return { ok: true, channels: similarChannels(found, await yt('channels', { part: 'snippet,statistics', id: found.map((c) => c.id).slice(0, 50).join(','), maxResults: '50' })) };
+  } catch (e) {
+    return { ok: false, note: /answered (403|429)/.test((e as Error).message) ? 'YouTube’s free searches for today are used up. Try again tomorrow' : 'YouTube did not answer. Try again in a moment' };
+  }
+}
+
 async function checkAccount(db: Rest, accountId: string): Promise<{ ok: boolean; accountId?: string; note?: string; videos?: number }> {
   let acc: any;
   try { [acc] = await db.select('accounts', `id=eq.${accountId}&select=id,library_id,platform,handle,post_limit,last_checked_at`); } catch (e) { return { ok: false, note: (e as Error).message }; }
@@ -94,7 +123,7 @@ async function checkAccount(db: Rest, accountId: string): Promise<{ ok: boolean;
     // 0.9.0: subscribers, videos and channel views now, plus the newest uploads with their counts (the newest 200 once a
     // week) for Top videos. Written with the service key after this member's own access was checked above.
     const service = serviceRest();
-    const writable = await db.rpc('can_write', { lib: acc.library_id }).catch(() => null);
+    const writable = await db.rpc('can_add', { lib: acc.library_id, area: 'competitors' }).catch(() => null);
     if (service && writable === true) {
       try {
         const [row]: TrackedAccount[] = await service.select('accounts', `id=eq.${id}&select=id,library_id,post_limit,uploads_scanned_at`);
@@ -127,7 +156,7 @@ async function checkAccount(db: Rest, accountId: string): Promise<{ ok: boolean;
     }
     await db.update('accounts', `id=eq.${acc.id}`, { display_name: p.name ?? null, last_checked_at: now, last_error: null });
     const service = serviceRest();
-    const writable = await db.rpc('can_write', { lib: acc.library_id }).catch(() => null);
+    const writable = await db.rpc('can_add', { lib: acc.library_id, area: 'competitors' }).catch(() => null);
     if (service && writable === true) {
       const videos = await storeInstagram(service, [{ id: acc.id, library_id: acc.library_id }], p, parseIgCounts(body)).catch(() => null);
       if (videos !== null) return { ok: true, accountId: acc.id, videos };

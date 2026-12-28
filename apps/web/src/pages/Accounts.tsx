@@ -1,7 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Radar, Plus, ExternalLink, Trash2, AlertTriangle, RefreshCw, BarChart3, ChevronDown, ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import { Radar, Plus, ExternalLink, Trash2, AlertTriangle, RefreshCw, BarChart3, Search, ChevronDown, ChevronLeft, ChevronRight, Download } from 'lucide-react';
 import { downloadable, type JobKind } from '../lib/extension';
 import { JobModal } from '../ui/jobs';
+import { AddedBy } from '../ui/added-by';
+import { searchWords } from '../lib/similar';
+import { SimilarChannels } from './Similar';
 import { guessNiche, median, percent, statReason, type SortDir } from '@vl/core';
 import { creatorCells, engagementOfRow, loadCreators, loadCreatorVideos, loadTopVideos, oldNumbers, postTitle, sortCreatorVideos, sourceLabel, type CreatorRow, type CreatorSort, type TopVideo } from '../lib/creators';
 import { sb } from '../lib/client';
@@ -17,7 +20,7 @@ type AccountRow = CreatorRow;
 export function AccountsPage() {
   const { library } = useSession();
   const lib = library!;
-  const edit = canEdit(lib);
+  const edit = canEdit(lib, 'competitors');
   const toast = useToast();
   const dialog = useDialog();
   const [url, setUrl] = useState('');
@@ -25,6 +28,7 @@ export function AccountsPage() {
   const [show, setShow] = useState<'all' | 'tracked'>('all');
   const [checking, setChecking] = useState<string[]>([]);
   const [insight, setInsight] = useState<string | null>(null);
+  const [similar, setSimilar] = useState<string | null>(null);
   const [job, setJob] = useState<{ kind: JobKind; picked?: string[] } | null>(null);
   const list = useLive(() => loadCreators(lib.id), ['accounts', 'account_snapshots'], lib.id);
   const top = useLive(() => loadTopVideos(lib.id, 5).catch(() => new Map<string, { top: TopVideo[]; low: TopVideo[] }>()), ['accounts', 'video_stats'], lib.id);
@@ -35,14 +39,18 @@ export function AccountsPage() {
     e.preventDefault();
     if (!parsed) return;
     setBusy(true);
+    const ok = await track(parsed);
+    setBusy(false);
+    if (ok) setUrl('');
+  }
+  async function track(parsed: NonNullable<ReturnType<typeof parseAccountUrl>>, name: string | null = null): Promise<boolean> {
     const { data, error } = await sb().from('accounts').upsert({ library_id: lib.id, platform: parsed.platform, handle: parsed.handle, url: parsed.url,
       platform_account_id: parsed.platform_account_id ?? null, tracked: true }, { onConflict: 'library_id,platform,handle' }).select('id').single();
-    setBusy(false);
-    if (error) { toast(error.message, 'error'); return; }
-    setUrl('');
-    toast(`Tracking ${accountLabel({ platform: parsed.platform, handle: parsed.handle, display_name: null })}`);
+    if (error) { toast(error.message, 'error'); return false; }
+    toast(`Tracking ${accountLabel({ platform: parsed.platform, handle: parsed.handle, display_name: name })}`);
     void list.reload();
     if (parsed.platform !== 'tiktok') void check(data!.id);
+    return true;
   }
   /** Asks the server to read the channel or account through its official API now (totals, newest videos). */
   async function check(id: string) {
@@ -86,10 +94,15 @@ export function AccountsPage() {
         <div><h1>Competitors</h1><p className="muted">Creators you saved from and the ones you track: followers, videos, their top and lowest videos.</p></div>
         <div className="row wrap">
           {edit && all.some((a) => a.tracked && downloadable(a)) && <button className="btn btn-secondary" onClick={() => setJob({ kind: 'refresh', picked: all.filter((a) => a.tracked && downloadable(a)).map((a) => a.url) })} title="Read the tracked TikTok and Instagram profiles again now"><RefreshCw /> Refresh TikTok &amp; Instagram</button>}
+          {edit && <button className="btn btn-secondary" onClick={() => setSimilar('')} title="YouTube channels about the same thing"><Search /> Find channels</button>}
           <button className="btn btn-secondary" onClick={() => setJob({ kind: 'creator' })} title="All videos of one or more TikTok and Instagram creators"><Download /> Download creators</button>
         </div>
       </header>
       {job && <JobModal kind={job.kind} picked={job.picked} items={all.map((a) => ({ platform: a.platform, url: a.url, label: accountLabel(a) }))} onClose={() => { setJob(null); void list.reload(); void top.reload(); }} onFinished={() => { void list.reload(); void top.reload(); }} />}
+
+      {similar !== null && <SimilarChannels libraryId={lib.id} words={similar} onClose={() => setSimilar(null)}
+        tracked={(c) => all.some((a) => a.tracked && a.platform === 'youtube' && (a.platform_account_id === c.id || a.handle === c.id || (!!c.handle && a.handle.toLowerCase().replace(/^@/, '') === c.handle.toLowerCase().slice(1))))}
+        onTrack={async (c) => { if (!(await track(parseAccountUrl(c.url)!, c.title))) throw new Error('not added'); }} />}
 
       {edit && (
         <form className="card stack-sm" onSubmit={add}>
@@ -122,7 +135,7 @@ export function AccountsPage() {
         <ul className="creator-grid" aria-label="Creators">
           {rows.map((a) => (
             <CreatorCard key={a.id} a={a} edit={edit} checking={checking.includes(a.id)} top={top.data?.get(a.id)} insightOpen={insight === a.id} libraryId={lib.id}
-              onCheck={() => check(a.id)} onPatch={(v) => patch(a.id, v)} onRemove={() => remove(a)} onJob={(kind) => setJob({ kind, picked: [a.url] })} onInsight={() => setInsight(insight === a.id ? null : a.id)} />
+              onCheck={() => check(a.id)} onPatch={(v) => patch(a.id, v)} onRemove={lib.areas ? undefined : () => remove(a)} onJob={(kind) => setJob({ kind, picked: [a.url] })} onSimilar={() => { const t = top.data?.get(a.id); setSimilar(searchWords([...(t?.top ?? []), ...(t?.low ?? [])].map((v) => v.title ?? v.caption), a.bio, a.category) || accountLabel(a).replace(/^@/, '')); }} onInsight={() => setInsight(insight === a.id ? null : a.id)} />
           ))}
         </ul>
       )}
@@ -156,9 +169,9 @@ function Avatar({ a }: { a: AccountRow }) {
   return <img className="creator-avatar" src={a.avatar_url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBad(true)} />;
 }
 
-function CreatorCard({ a, edit, checking, top, insightOpen, libraryId, onCheck, onPatch, onRemove, onJob, onInsight }: {
+function CreatorCard({ a, edit, checking, top, insightOpen, libraryId, onCheck, onPatch, onRemove, onJob, onSimilar, onInsight }: {
   a: AccountRow; edit: boolean; checking: boolean; top?: { top: TopVideo[]; low: TopVideo[] }; insightOpen: boolean; libraryId: string;
-  onCheck: () => void; onPatch: (v: Partial<Pick<AccountRow, 'tracked' | 'post_limit'>>) => void; onRemove: () => void; onJob: (kind: JobKind) => void; onInsight: () => void;
+  onCheck: () => void; onPatch: (v: Partial<Pick<AccountRow, 'tracked' | 'post_limit'>>) => void; onRemove?: () => void; onJob: (kind: JobKind) => void; onSimilar: () => void; onInsight: () => void;
 }) {
   const [which, setWhich] = useState<'top' | 'low'>('top');
   const cells = creatorCells(a);
@@ -181,7 +194,7 @@ function CreatorCard({ a, edit, checking, top, insightOpen, libraryId, onCheck, 
           {oldNumbers(a) && <span className="small warning-text">These numbers may have changed since. Press Refresh.</span>}
         </div>
         <a className="btn btn-ghost btn-icon btn-sm" href={a.url} target="_blank" rel="noreferrer noopener" aria-label={`Open ${accountLabel(a)}’s profile`} title="Open profile"><ExternalLink /></a>
-        {edit && <button className="btn btn-ghost btn-icon btn-sm" onClick={onRemove} aria-label={`Remove ${accountLabel(a)}`} title="Remove"><Trash2 /></button>}
+        {edit && onRemove && <button className="btn btn-ghost btn-icon btn-sm" onClick={onRemove} aria-label={`Remove ${accountLabel(a)}`} title="Remove"><Trash2 /></button>}
       </div>
       <About a={a} captions={[...(top?.top ?? []), ...(top?.low ?? [])].map((v) => v.title ?? v.caption)} />
       {a.tracked && a.last_error && <span className="small danger-text row-xs" title={a.last_error}><AlertTriangle /> <span className="ellipsis">{a.last_error}</span></span>}
@@ -228,9 +241,11 @@ function CreatorCard({ a, edit, checking, top, insightOpen, libraryId, onCheck, 
         {edit && hasStats && a.tracked && a.platform === 'youtube' && <button className="btn btn-ghost btn-sm" onClick={onCheck} disabled={checking} aria-label={`Check ${accountLabel(a)} now`} title="Read the latest numbers now">{checking ? <span className="spinner" /> : <RefreshCw />} Check now</button>}
         {edit && a.tracked && downloadable(a) && <button className="btn btn-ghost btn-sm" onClick={() => onJob('refresh')} aria-label={`Refresh ${accountLabel(a)} now`} title="Open the profile and read its numbers now"><RefreshCw /> Refresh</button>}
         {downloadable(a) && <button className="btn btn-ghost btn-sm" onClick={() => onJob('creator')} aria-label={`Download ${accountLabel(a)}’s videos`} title="Download all their videos, or the newest ones"><Download /> Download</button>}
+        {edit && <button className="btn btn-ghost btn-sm" onClick={onSimilar} aria-label={`Find channels similar to ${accountLabel(a)}`} title="YouTube channels about the same thing"><Search /> Similar</button>}
         {videos > 0 && <button className="btn btn-ghost btn-sm" onClick={onInsight} aria-expanded={insightOpen} title="How this creator posts and what works"><BarChart3 /> Insights <ChevronDown className={insightOpen ? 'rot-180' : ''} /></button>}
         {videos > 0 && <a className="btn btn-secondary btn-sm" href={`#/accounts/${a.id}`}>{videos === 1 ? '1 video' : `All ${videos} videos`} <ChevronRight /></a>}
       </div>
+      <AddedBy lib={libraryId} by={a.added_by} at={a.added_at} />
       {insightOpen && <Insights accountId={a.id} libraryId={libraryId} />}
     </li>
   );

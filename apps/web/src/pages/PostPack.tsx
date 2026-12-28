@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { Copy, ExternalLink } from 'lucide-react';
 import { isYouTube, POSTING, postText, readTags, scriptOf, YT_TITLE, type OwnScript } from '../lib/make';
 import { POST_PLATFORMS, type PipelineItem, type PostPlatform } from '../lib/pipeline';
+import type { Channel } from '../lib/channels';
 import { Field, Modal, useToast } from '../ui/kit';
 import { copyText } from './Assist';
 
 /** Everything to paste when posting: one caption and hashtags, fitted to each platform, with its upload page and a "Posted" tick. */
-export function PostPack({ item, canEdit, onSave, onPosted, onClose }: {
-  item: PipelineItem; canEdit: boolean; onSave: (put: Pick<OwnScript, 'caption' | 'hashtags'>) => Promise<void>; onPosted: (p: PostPlatform, done: boolean) => Promise<void>; onClose: () => void;
+export function PostPack({ item, canEdit, channels, onSave, onPosted, onPostedOn, onClose }: {
+  item: PipelineItem; /** The idea's channels, each with its own tick */ channels: Channel[]; canEdit: boolean; onSave: (put: Pick<OwnScript, 'caption' | 'hashtags'>) => Promise<void>; onPosted: (p: PostPlatform, done: boolean) => Promise<void>; onPostedOn: (channelId: string, done: boolean) => Promise<void>; onClose: () => void;
 }) {
   const toast = useToast();
   const s = scriptOf(item);
@@ -29,7 +30,7 @@ export function PostPack({ item, canEdit, onSave, onPosted, onClose }: {
         {canEdit && changed && <div className="row-end"><button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void run(() => onSave({ caption: caption.trim(), hashtags: list }))}>Save caption with the idea</button></div>}
         <ul className="post-list" aria-label="Platforms">
           {platforms.map((p) => {
-            const r = postText(p.id, caption, list);
+            const r = postText(p.id, caption, list), mine = channels.filter((c) => c.platform === p.id);
             return (
               <li key={p.id} className="stack-xs">
                 <div className="row-between"><strong>{p.label}</strong><span className={`small ${r.left < 0 ? 'danger-text' : 'faint'}`}>{r.left < 0 ? r.note : `${r.left.toLocaleString()} characters left`}</span></div>
@@ -38,8 +39,9 @@ export function PostPack({ item, canEdit, onSave, onPosted, onClose }: {
                   {isYouTube(p.id) && <button className="btn btn-secondary btn-sm" onClick={() => void copy(title.trim(), 'Title')} disabled={!title.trim()}><Copy /> Title</button>}
                   <button className="btn btn-secondary btn-sm" onClick={() => void copy(r.text, isYouTube(p.id) ? 'Description' : 'Caption')} disabled={!r.text}><Copy /> {isYouTube(p.id) ? 'Description' : 'Caption'}</button>
                   <a className="btn btn-ghost btn-sm" href={POSTING[p.id].upload} target="_blank" rel="noopener noreferrer"><ExternalLink /> Open {p.label}</a>
-                  <label className="check small"><input type="checkbox" checked={!!item.repurpose?.[p.id]} disabled={!canEdit || busy} onChange={(e) => { const done = e.target.checked; void run(() => onPosted(p.id, done)); }} /> Posted</label>
+                  {mine.length === 0 && <label className="check small"><input type="checkbox" checked={!!item.repurpose?.[p.id]} disabled={!canEdit || busy} onChange={(e) => { const done = e.target.checked; void run(() => onPosted(p.id, done)); }} /> Posted</label>}
                 </div>
+                {mine.length > 0 && <div className="step-list">{mine.map((c) => <label key={c.id} className="check small"><input type="checkbox" checked={!!item.work.channels?.[c.id]} disabled={!canEdit || busy} onChange={(e) => { const done = e.target.checked; void run(() => onPostedOn(c.id, done)); }} /> Posted on {c.name}</label>)}</div>}
               </li>
             );
           })}

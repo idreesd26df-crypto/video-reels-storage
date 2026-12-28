@@ -165,7 +165,7 @@ export function HooksPage() {
                   </div>
                   <div className="row wrap hook-actions">
                     <button className="btn btn-secondary btn-sm" onClick={async () => toast((await copyText(h.text)) ? 'Hook copied' : 'Copy failed', 'info')}><Copy /> Copy</button>
-                    {edit && <button className="btn btn-secondary btn-sm" onClick={() => void use(h.text, v)}><KanbanSquare /> Use this hook</button>}
+                    {canEdit(lib, 'pipeline') && <button className="btn btn-secondary btn-sm" onClick={() => void use(h.text, v)}><KanbanSquare /> Use this hook</button>}
                     <button className="btn btn-ghost btn-sm" onClick={() => setAssistFor(v)}><Wand2 /> Make my version</button>
                     <button className="btn btn-ghost btn-sm" onClick={() => go(`video/${v.id}`)}>Open video</button>
                     <a className="btn btn-ghost btn-sm btn-icon" href={v.url} target="_blank" rel="noreferrer noopener" aria-label="Watch the original" title="Watch the original"><ExternalLink /></a>

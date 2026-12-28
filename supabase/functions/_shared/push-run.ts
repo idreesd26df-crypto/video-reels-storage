@@ -28,6 +28,9 @@ export async function pushToUsers(service: Rest, userIds: string[], message: { t
   return sent;
 }
 
+/** Only members who can open this part of the library: not paused, and with the area switched on if their access is limited (0.13). */
+export const mayOpen = (area: 'library' | 'competitors') => `paused=is.false&or=(areas.is.null,areas.cs.{${area}})`;
+
 /** Tells the other members, once, that someone saved a video (only those who asked for it). */
 export async function notifyFriends(service: Rest, videoId: string): Promise<number> {
   const recent = new Date(Date.now() - 10 * 60 * 1000).toISOString();
@@ -36,7 +39,7 @@ export async function notifyFriends(service: Rest, videoId: string): Promise<num
   const v = rows?.[0];
   if (!v || !v.saved_by) return 0;
   const [who] = await service.select('profiles', `id=eq.${v.saved_by}&select=display_name`);
-  const members: any[] = await service.select('library_members', `library_id=eq.${v.library_id}&user_id=neq.${v.saved_by}&select=user_id`);
+  const members: any[] = await service.select('library_members', `library_id=eq.${v.library_id}&user_id=neq.${v.saved_by}&${mayOpen('library')}&select=user_id`);
   return pushToUsers(service, members.map((m) => m.user_id), {
     title: `${who?.display_name ?? 'A friend'} saved a video`,
     body: v.title ?? v.url, url: appLink(`#/inbox`), tag: `save-${v.id}`,

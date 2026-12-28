@@ -1,15 +1,15 @@
 import { useState } from 'react';
-import { Users, Link2, Copy, Trash2, LogOut, UserPlus } from 'lucide-react';
+import { Users, Link2, Copy, Trash2, LogOut, UserPlus, Pause, Play, KeyRound } from 'lucide-react';
 import { sb } from '../lib/client';
 import { inviteHash } from '../lib/invite-link';
 import { useLive, must } from '../lib/data';
-import { loadPeople } from '../lib/pipeline';
-import type { Role } from '../lib/model';
+import { loadChannels, type Channel } from '../lib/channels';
 import { useSession } from '../lib/session';
+import { ACCESS, accessLabel, accessOf, AREAS, areasText, forgetNames, levelOf, loadMembers, rightsFor, withLevel, type Access, type Level, type Member, type Rights } from '../lib/team';
 import { go } from '../lib/router';
-import { Avatar, Empty, Notice, useDialog, useToast } from '../ui/kit';
+import { Avatar, Empty, Modal, Notice, useDialog, useToast } from '../ui/kit';
 
-interface Invite { code: string; role: Role; expires_at: string; used_at: string | null }
+interface Invite extends Rights { code: string; expires_at: string; used_at: string | null }
 
 /** The friend opens the link and signs in with Google or email (or creates an account) to join. */
 export const inviteLink = (code: string) => `${location.origin}${location.pathname}${inviteHash(code)}`;
@@ -20,24 +20,32 @@ export function MembersPage() {
   const owner = lib.role === 'owner';
   const toast = useToast();
   const dialog = useDialog();
-  const people = useLive(() => loadPeople(lib.id), ['library_members'], lib.id);
-  const invites = useLive(async () => (owner ? must(sb().from('invites').select('code, role, expires_at, used_at').eq('library_id', lib.id).is('used_by', null)
+  const people = useLive(() => loadMembers(lib.id), ['library_members'], lib.id);
+  const invites = useLive(async () => (owner ? must(sb().from('invites').select('code, role, areas, manager, expires_at, used_at').eq('library_id', lib.id).is('used_by', null)
     .gt('expires_at', new Date().toISOString()).order('expires_at', { ascending: false })) as Promise<Invite[]> : []), [], lib.id);
-  const [role, setRole] = useState<Role>('editor');
+  const channels = useLive(() => (owner ? loadChannels(lib.id) : Promise.resolve([])), [], lib.id);
   const [name, setName] = useState(lib.name);
+  const [changing, setChanging] = useState<Member | 'invite' | null>(null);
 
   const err = (e: { message: string } | null) => { if (e) toast(e.message, 'error'); return !!e; };
 
-  async function changeRole(uid: string, r: Role) {
-    if (!err((await sb().from('library_members').update({ role: r }).eq('library_id', lib.id).eq('user_id', uid)).error)) { toast('Role changed'); void people.reload(); }
+  async function change(p: Member, values: Partial<Member>, done: string) {
+    if (!err((await sb().from('library_members').update(values).eq('library_id', lib.id).eq('user_id', p.user_id)).error)) { toast(done); void people.reload(); }
   }
-  async function removeMember(uid: string, who: string) {
-    if (!(await dialog.confirm({ title: `Remove ${who}?`, text: `They lose access to ${lib.name} straight away.`, ok: 'Remove', danger: true }))) return;
-    if (!err((await sb().from('library_members').delete().eq('library_id', lib.id).eq('user_id', uid)).error)) { toast(`${who} removed`); void people.reload(); }
+  async function pause(p: Member) {
+    if (!p.paused && !(await dialog.confirm({ title: `Pause ${p.display_name}?`, text: 'They can’t open this library until you resume them. Their work and tasks stay.', ok: 'Pause' }))) return;
+    await change(p, { paused: !p.paused }, p.paused ? `${p.display_name} is back` : `${p.display_name} is paused`);
   }
-  async function createInvite() {
-    const { data, error } = await sb().from('invites').insert({ library_id: lib.id, role, created_by: userId }).select('code').single();
+  async function removeMember(p: Member) {
+    const { count } = await sb().from('tasks').select('id', { count: 'exact', head: true }).eq('library_id', lib.id).eq('assignee_id', p.user_id).neq('status', 'done');
+    const open = count ? ` Their ${count === 1 ? 'open task stays' : `${count} open tasks stay`}; give ${count === 1 ? 'it' : 'them'} to someone else on Work.` : '';
+    if (!(await dialog.confirm({ title: `Remove ${p.display_name}?`, text: `They lose access to ${lib.name} straight away. What they added stays.${open}`, ok: 'Remove', danger: true }))) return;
+    if (!err((await sb().from('library_members').delete().eq('library_id', lib.id).eq('user_id', p.user_id)).error)) { toast(`${p.display_name} removed`); forgetNames(); void people.reload(); }
+  }
+  async function createInvite(r: Rights) {
+    const { data, error } = await sb().from('invites').insert({ library_id: lib.id, role: r.role, areas: r.areas ?? null, manager: !!r.manager, created_by: userId }).select('code').single();
     if (err(error)) return;
+    setChanging(null);
     await copy(inviteLink(data!.code));
     void invites.reload();
   }
@@ -65,52 +73,48 @@ export function MembersPage() {
 
   return (
     <div className="page">
-      <header className="page-head"><div><h1>Members</h1><p className="muted">Who can see and change {lib.name}.</p></div></header>
+      <header className="page-head"><div><h1>Members</h1><p className="muted">Who works in {lib.name}, and what each person can open.</p></div>
+        {owner && <button className="btn btn-primary" onClick={() => setChanging('invite')}><UserPlus /> Invite someone</button>}</header>
       {people.error && <Notice>{people.error}</Notice>}
 
-      <div className="card table-card">
-        <table className="table">
-          <thead><tr><th>Person</th><th>Role</th><th /></tr></thead>
-          <tbody>
-            {people.data?.map((p) => (
-              <tr key={p.user_id}>
-                <td><div className="row"><Avatar name={p.display_name} /><strong>{p.display_name}</strong>{p.user_id === userId && <span className="faint small">(you)</span>}</div></td>
-                <td>
-                  {owner && p.role !== 'owner' ? (
-                    <select className="select select-sm w-auto" value={p.role} onChange={(e) => changeRole(p.user_id, e.target.value as Role)} aria-label={`Role for ${p.display_name}`}>
-                      <option value="editor">Editor</option><option value="viewer">Viewer</option>
-                    </select>
-                  ) : <span className={`badge badge-role-${p.role}`}>{p.role[0]!.toUpperCase() + p.role.slice(1)}</span>}
-                </td>
-                <td className="actions">{owner && p.role !== 'owner' && <button className="btn btn-ghost btn-icon btn-sm" onClick={() => removeMember(p.user_id, p.display_name)} aria-label={`Remove ${p.display_name}`}><Trash2 /></button>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="faint small">Editors can save, tag, track and plan. Viewers can browse and comment. Only the owner manages members.</p>
+      <ul className="card member-list" aria-label="People">
+        {people.data?.map((p) => (
+          <li key={p.user_id} className={p.paused ? 'is-paused' : ''}>
+            <Avatar name={p.display_name} />
+            <div className="grow stack-xs" style={{ minWidth: 0 }}>
+              <span className="row-xs wrap"><strong>{p.display_name}</strong>{p.user_id === userId && <span className="faint small">(you)</span>}
+                <span className={`badge badge-role-${p.role === 'owner' ? 'owner' : accessOf(p) === 'viewer' ? 'viewer' : 'editor'}`}>{!lib.areas || p.role === 'owner' || p.user_id === userId ? accessLabel(p) : 'Member'}</span>
+                {p.paused && <span className="badge badge-neutral">Paused</span>}</span>
+              {p.areas && <span className="small muted">{areasText(p.areas)}</span>}
+            </div>
+            {owner && p.role !== 'owner' && (
+              <div className="row-xs">
+                <button className="btn btn-secondary btn-sm" onClick={() => setChanging(p)} aria-label={`Change what ${p.display_name} can open`}><KeyRound /> Access</button>
+                <button className="btn btn-ghost btn-icon btn-sm" onClick={() => void pause(p)} aria-label={`${p.paused ? 'Resume' : 'Pause'} ${p.display_name}`} title={p.paused ? 'Resume' : 'Pause'}>{p.paused ? <Play /> : <Pause />}</button>
+                <button className="btn btn-ghost btn-icon btn-sm" onClick={() => void removeMember(p)} aria-label={`Remove ${p.display_name}`} title="Remove"><Trash2 /></button>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {people.data?.length === 0 && <Empty icon={<Users />} title="No members" />}
+      <p className="faint small">Only the owner manages members. The owner and managers give out tasks and approve work.</p>
 
-      {owner && (
+      {owner && !!invites.data?.length && (
         <section className="card stack">
-          <div><h2>Invite a friend</h2><p className="muted small">Make a link and send it to them yourself. They open it and sign in with Google or email, or create an account. It works once and expires in 7 days.</p></div>
-          <div className="row">
-            <select className="select w-auto" value={role} onChange={(e) => setRole(e.target.value as Role)} aria-label="Role for the invite"><option value="editor">As editor</option><option value="viewer">As viewer</option></select>
-            <button className="btn btn-primary" onClick={createInvite}><UserPlus /> Create invite link</button>
-          </div>
-          {invites.data && invites.data.length > 0 ? (
-            <ul className="invite-list">
-              {invites.data.map((i) => (
-                <li key={i.code} className="row">
-                  <Link2 className="faint" aria-hidden />
-                  <code className="grow ellipsis">{inviteLink(i.code)}</code>
-                  <span className="badge badge-neutral">{i.role}</span>
-                  <span className="faint small">expires {new Date(i.expires_at).toLocaleDateString()}</span>
-                  <button className="btn btn-ghost btn-icon btn-sm" onClick={() => copy(inviteLink(i.code))} aria-label="Copy link"><Copy /></button>
-                  <button className="btn btn-ghost btn-icon btn-sm" onClick={() => revoke(i.code)} aria-label="Cancel invite"><Trash2 /></button>
-                </li>
-              ))}
-            </ul>
-          ) : <p className="faint small">No open invites.</p>}
+          <div><h2>Open invites</h2><p className="muted small">Send the link yourself. They open it and sign in with Google or email, or create an account. Each link works once and expires in 7 days.</p></div>
+          <ul className="invite-list">
+            {invites.data.map((i) => (
+              <li key={i.code} className="row">
+                <Link2 className="faint" aria-hidden />
+                <code className="grow ellipsis">{inviteLink(i.code)}</code>
+                <span className="badge badge-neutral" title={i.areas ? areasText(i.areas) : undefined}>{accessLabel(i)}</span>
+                <span className="faint small">expires {new Date(i.expires_at).toLocaleDateString()}</span>
+                <button className="btn btn-ghost btn-icon btn-sm" onClick={() => copy(inviteLink(i.code))} aria-label="Copy link"><Copy /></button>
+                <button className="btn btn-ghost btn-icon btn-sm" onClick={() => revoke(i.code)} aria-label="Cancel invite"><Trash2 /></button>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 
@@ -132,7 +136,41 @@ export function MembersPage() {
           <button className="btn btn-secondary" onClick={leave}><LogOut /> Leave</button>
         </section>
       )}
-      {people.data?.length === 0 && <Empty icon={<Users />} title="No members" />}
+      {changing === 'invite' && <AccessForm title="Invite someone" ok="Create invite link" channels={channels.data ?? []} onClose={() => setChanging(null)} onSave={createInvite} />}
+      {changing && changing !== 'invite' && <AccessForm title={`What ${changing.display_name} can open`} ok="Save" now={changing} channels={channels.data ?? []} onClose={() => setChanging(null)}
+        onSave={async (r) => { await change(changing, r, 'Access changed'); setChanging(null); }} />}
     </div>
+  );
+}
+
+function AccessForm({ title, ok, now, channels, onClose, onSave }: { title: string; ok: string; now?: Rights; channels: Channel[]; onClose: () => void; onSave: (r: Rights) => Promise<void> }) {
+  const was = now ? accessOf(now) : 'team';
+  const [access, setAccess] = useState<Access>(was === 'owner' ? 'manager' : was);
+  const [areas, setAreas] = useState<string[]>(now?.areas ?? []);
+  const [busy, setBusy] = useState(false);
+  const pipeline = levelOf(areas, 'pipeline') !== 'off';
+  const flip = (id: string) => setAreas((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]));
+  return (
+    <Modal title={title} onClose={onClose}>
+      <form className="stack" onSubmit={async (e) => { e.preventDefault(); setBusy(true); await onSave(rightsFor(access, areas)); setBusy(false); }}>
+        <div className="access-list" role="radiogroup" aria-label="Access">
+          {ACCESS.map((a) => <label key={a.id} className={`access-option ${access === a.id ? 'on' : ''}`}><input type="radio" name="access" checked={access === a.id} onChange={() => setAccess(a.id)} /><span><strong>{a.label}</strong><span className="small muted">{a.what}</span></span></label>)}
+        </div>
+        {access === 'team' && (
+          <fieldset className="fieldset">
+            <legend className="label">Parts they can open, besides their own tasks</legend>
+            {AREAS.map((a) => (
+              <div key={a.id} className="area-row"><span><strong className="small">{a.label}</strong><span className="small faint">{a.what}</span></span>
+                <select className="select select-sm w-auto" value={levelOf(areas, a.id)} onChange={(e) => setAreas(withLevel(areas, a.id, e.target.value as Level))} aria-label={a.label}><option value="off">Off</option><option value="see">Can see</option><option value="add">Can see and add</option></select></div>
+            ))}
+            {channels.length > 0 && !pipeline && (<>
+              <span className="label">Or only the ideas of these channels</span>
+              <div className="row wrap channel-chips">{channels.map((c) => <button key={c.id} type="button" className="chip chip-toggle" aria-pressed={areas.includes(`ch:${c.id}`)} onClick={() => flip(`ch:${c.id}`)}>{c.name}</button>)}</div>
+            </>)}
+          </fieldset>
+        )}
+        <div className="row-end"><button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy}>{ok}</button></div>
+      </form>
+    </Modal>
   );
 }

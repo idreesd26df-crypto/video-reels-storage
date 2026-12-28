@@ -1,6 +1,7 @@
 import { hookCandidate } from './hooks';
 
 export interface ResearchProduct {
+  /** 0.13 */ added_by?: string | null; added_at?: string | null;
   id: string; name: string; url: string | null; price: number | null; currency: string | null; commission_pct: number | null;
   shop_name: string | null; notes: string | null; winning_angle?: string | null; price_text?: string | null;
   /** 0.8.4: the video it was first found on, and how it was read. */

@@ -11,7 +11,7 @@ type Found = { platform: string; url: string }[];
 /** Brings in what you saved inside TikTok or Instagram, from their data download. The file is read on this device only. */
 export function ImportPage() {
   const { libraries, library } = useSession();
-  const writable = (libraries ?? []).filter(canEdit);
+  const writable = (libraries ?? []).filter((l) => canEdit(l));
   const [libId, setLibId] = useState(canEdit(library) ? library!.id : writable[0]?.id ?? '');
   const [found, setFound] = useState<Found | null>(null);
   const [keep, setKeep] = useState({ tiktok: true, instagram: true, youtube: true });

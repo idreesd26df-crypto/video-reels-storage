@@ -245,6 +245,11 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
     script: { kind: 'script', hooks: ['Your knife is lying to you', 'Stop buying dull knives', 'One pull. Sharp.'], beats: [{ label: 'Hook', say: 'Your knife is lying to you', show: 'knife' }, { label: 'Demo', say: 'Watch this tomato fall apart in one slice, then watch the old knife crush it.', show: 'tomato' }], on_screen_text: [], cta: 'Link is in the shop.', caption: 'Sharp in one pull', hashtags: ['kitchen', 'knife', 'gadgets', 'cooking', 'tools', 'chef'], length_seconds: 20 } });
   async function stub(page) {
     const ideas = page.ideas = [ITEM()];
+    page.channels = [];
+    // 0.13.0: a team: who may open what, and their tasks
+    const SAM = '00000000-0000-4000-8000-000000000002';
+    page.members = [{ user_id: UID, role: 'owner', areas: null, manager: false, paused: false }, { user_id: SAM, role: 'viewer', areas: [], manager: false, paused: false }];
+    page.tasks = []; page.told = [];
     page.folders = [{ id: '00000000-0000-4000-8000-0000000000f1', name: 'TEST folder' }];
     await page.routeWebSocket(/.*/, (ws) => ws.close());
     await page.route('**/*', async (route) => {
@@ -257,24 +262,39 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       if (p === '/auth/v1/settings') return route.fulfill({ json: { external: { google: true, email: true } } });
       if (p.startsWith('/auth/v1/')) return route.fulfill({ status: 401, json: {} });
       if (p === '/functions/v1/quick-save') return route.fulfill({ json: { vapidPublicKey: null, telegramBot: null } });
+      if (p === '/functions/v1/enrich-video' && route.request().postDataJSON()?.similar) return route.fulfill({ json: { ok: true, channels: [
+        { id: 'UCmadeupmadeupmadeup0001', title: 'Made-up Chef', handle: '@madeupchef', url: 'https://www.youtube.com/channel/UCmadeupmadeupmadeup0001', thumb: null, country: 'US', subscribers: 1230000, videos: 340, views: 98000000, matches: 3, example: 'I tested every made-up air fryer' },
+        { id: 'UCmadeupmadeupmadeup0009', title: 'Made-up gadgets with a very long channel name for a phone', handle: null, url: 'https://www.youtube.com/channel/UCmadeupmadeupmadeup0009', thumb: null, country: null, subscribers: 5400, videos: 61, views: 910000, matches: 1, example: 'Ten made-up kitchen gadgets that are longer than they need to be' }] } });
+      if (p === '/functions/v1/enrich-video' && route.request().postDataJSON()?.taskIds) { page.told.push(route.request().postDataJSON().taskIds); return route.fulfill({ json: { ok: true } }); }
       if (p === '/functions/v1/enrich-video') return route.fulfill({ json: { ok: true, videos: 3 } });
       if (p === '/rest/v1/rpc/creator_top_videos') return route.fulfill({ json: [...Object.values(ACC).flatMap((a) => [...top(a, 'top'), ...top(a, 'low')])] });
-      if (p === '/rest/v1/rpc/library_people') return route.fulfill({ json: [{ user_id: UID, display_name: 'Alex Demo', role: 'owner' }] });
+      if (p === '/rest/v1/rpc/library_people') return route.fulfill({ json: [{ user_id: UID, display_name: 'Alex Demo', role: 'owner' }, ...page.members.slice(1).map((m) => ({ user_id: m.user_id, display_name: 'Sam Demo', role: m.role }))] });
+      if (p === '/rest/v1/library_members' && route.request().method() === 'PATCH') { Object.assign(page.members.find((m) => `eq.${m.user_id}` === u.searchParams.get('user_id')), route.request().postDataJSON()); return route.fulfill({ status: 204, body: '' }); }
+      if (p === '/rest/v1/library_members' && u.searchParams.get('library_id')) return route.fulfill({ json: page.members });
+      if (p === '/rest/v1/tasks' && route.request().method() === 'POST') { const add = [route.request().postDataJSON()].flat().map((t, i) => ({ id: `00000000-0000-4000-8000-00000000e${String(page.tasks.length + i + 1).padStart(3, '0')}`, status: 'todo', created_by: UID, link: null, note: null, feedback: null, sent_back: 0, first_submitted_at: null, submitted_at: null, approved_at: null, created_at: iso(now), ...t })); page.tasks.push(...add); return route.fulfill({ status: 201, json: add.map((t) => ({ id: t.id })) }); }
+      if (p === '/rest/v1/tasks' && route.request().method() === 'HEAD') return route.fulfill({ status: 200, body: '', headers: { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'content-range', 'content-range': `*/${page.tasks.filter((t) => t.status === 'submitted' || (t.assignee_id === UID && t.status !== 'done')).length}` } });
+      if (p === '/rest/v1/rpc/submit_task') { const b = route.request().postDataJSON(); Object.assign(page.tasks.find((t) => t.id === b.t), { status: 'submitted', link: b.work_link || null, note: b.work_note || null, first_submitted_at: iso(now), submitted_at: iso(now) }); return route.fulfill({ json: null }); }
+      if (p === '/rest/v1/rpc/review_task') { const b = route.request().postDataJSON(); const t = page.tasks.find((x) => x.id === b.t); Object.assign(t, b.approve ? { status: 'done', approved_at: iso(now), feedback: b.comment || null } : { status: 'changes', feedback: b.comment, sent_back: t.sent_back + 1 }); return route.fulfill({ json: null }); }
       if (p === '/rest/v1/rpc/move_pipeline_item') { const b = route.request().postDataJSON(); const it = ideas.find((i) => i.id === b.item && i.version === b.expected_version); if (!it) return route.fulfill({ status: 400, json: { message: 'version changed' } }); it.stage = b.new_stage; it.version++; return route.fulfill({ json: it.version }); }
       if (p.startsWith('/rest/v1/rpc/')) return route.fulfill({ json: null });
       if (p === '/rest/v1/folders' && route.request().method() === 'PATCH') { Object.assign(page.folders.find((f) => `eq.${f.id}` === u.searchParams.get('id')), route.request().postDataJSON()); return route.fulfill({ status: 204, body: '' }); }
       if (p === '/rest/v1/folders' && route.request().method() === 'DELETE') { page.folders = page.folders.filter((f) => `eq.${f.id}` !== u.searchParams.get('id')); return route.fulfill({ status: 204, body: '' }); }
       if (p === '/rest/v1/pipeline_items' && route.request().method() === 'PATCH') { const it = ideas.find((i) => `eq.${i.id}` === u.searchParams.get('id') && `eq.${i.version}` === u.searchParams.get('version')); if (it) Object.assign(it, route.request().postDataJSON()); return route.fulfill({ json: it ? [{ id: it.id }] : [] }); }
-      if (p === '/rest/v1/pipeline_items' && route.request().method() === 'POST') { const it = { ...ITEM(), ...route.request().postDataJSON(), id: `00000000-0000-4000-8000-0000000000c${ideas.length + 1}`, version: 1 }; ideas.push(it); return route.fulfill({ json: { id: it.id } }); }
+      if (p === '/rest/v1/pipeline_items' && route.request().method() === 'POST') { let id; for (const row of [route.request().postDataJSON()].flat()) { id = `00000000-0000-4000-8000-000000000c${String(ideas.length + 1).padStart(2, '0')}`; ideas.push({ ...ITEM(), ...row, id, version: 1 }); } return route.fulfill({ json: { id } }); }
+      if (p === '/rest/v1/pipeline_items' && route.request().method() === 'DELETE') { const ids = u.searchParams.get('id'); for (let i = ideas.length - 1; i >= 0; i--) if (ids.includes(ideas[i].id)) ideas.splice(i, 1); return route.fulfill({ status: 204, body: '' }); }
+      if (p === '/rest/v1/pipeline_items' && u.searchParams.get('series')) { const s = u.searchParams.get('series'); return route.fulfill({ json: ideas.filter((i) => (s === 'not.is.null' ? i.series : `eq.${i.series}` === s && `neq.${i.id}` !== u.searchParams.get('id'))) }); }
+      if (p === '/rest/v1/channels' && route.request().method() === 'POST') { for (const c of route.request().postDataJSON()) page.channels.push({ ...c, id: `00000000-0000-4000-8000-0000000000d${page.channels.length + 1}` }); return route.fulfill({ status: 201, body: '' }); }
       const table = p.replace('/rest/v1/', '');
       const acc = u.searchParams.get('account_id')?.match(/^eq\.(.+)$/)?.[1];
-      const data = table === 'library_members' ? [{ role: 'owner', libraries: { id: LIB, name: 'Kitchen gadgets swipe file', outlier_threshold: 3 } }]
+      const data = table === 'library_members' ? [{ role: 'owner', areas: null, manager: false, paused: false, ...page.me, libraries: page.me?.paused ? null : { id: LIB, name: 'Kitchen gadgets swipe file', outlier_threshold: 3 } }]
         : table === 'profiles' ? [{ display_name: 'Alex Demo' }]
         : table === 'videos' ? (acc ? videos.filter((v) => v.account_id === acc) : videos)
         : table === 'accounts' ? accounts
         : table === 'products' ? [{ id: '00000000-0000-4000-8000-0000000000e1', name: 'TEST product with a very long made-up name '.repeat(4).trim(), created_at: iso(now) }]
         : table === 'pipeline_items' ? ideas
         : table === 'folders' ? page.folders
+        : table === 'channels' ? page.channels
+        : table === 'tasks' ? page.tasks
         : [];
       return route.fulfill({ json: one ? (data[0] ?? null) : data });
     });
@@ -398,6 +418,81 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       await page.goto(`${APP}#/calendar`); const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'To my calendar' }).click()]);
       check(file.suggestedFilename() === 'video-library-plan.ics', `${name}: the plan downloads as a calendar file`);
 
+      // 0.13.0: many ideas at once, steps, shots, bulk changes and results
+      await page.goto(`${APP}#/pipeline`); await page.getByRole('button', { name: 'Add many' }).click();
+      const many2 = page.getByRole('dialog', { name: 'Add many ideas' });
+      await many2.getByRole('radio', { name: 'Episodes' }).click(); await many2.getByLabel('Series name').fill('Made-up drama'); await many2.getByLabel('How many').fill('6');
+      await many2.getByLabel('First day').fill('2027-01-01'); await many2.getByLabel('Videos a day').fill('2'); await many2.getByLabel(/Monday to Friday/).check();
+      check(await many2.getByRole('status').innerText().then((t) => /1/.test(t) && /5/.test(t)) && await fits(), `${name}: Add many fits, and says from which day to which`);
+      await page.screenshot({ path: join(out, `${name}-add-many.png`) });
+      await many2.getByRole('button', { name: 'Add 6 ideas' }).click(); await page.getByText('6 ideas added').waitFor();
+      const eps = () => page.ideas.filter((i) => i.series === 'Made-up drama');
+      check(eps().length === 6 && eps().every((i) => i.kind === 'film') && eps()[5].title === 'Made-up drama · Ep 6' && eps()[5].due_date === '2027-01-05', `${name}: six episodes, two a day, no weekend (${eps()[5].due_date})`);
+      await page.getByRole('button', { name: 'Add many' }).click(); await many2.getByRole('radio', { name: 'Ad versions' }).click(); await many2.getByLabel('Series or campaign').fill('Mug test');
+      await many2.getByLabel(/^Hooks/).fill('Stop!\nWait.'); await many2.getByLabel(/^Angles/).fill('Students\nParents'); await many2.getByRole('button', { name: 'Add 4 ideas' }).click(); await page.getByText('4 ideas added').waitFor();
+      check(page.ideas.filter((i) => i.series === 'Mug test' && i.kind === 'ad' && i.angle && i.hook).length === 4, `${name}: two hooks with two angles make four ads`);
+      await page.waitForTimeout(300); check(await fits(), `${name}: the board with filters fits`); await page.screenshot({ path: join(out, `${name}-board.png`) });
+
+      await page.getByLabel('Series or campaign').selectOption('Made-up drama'); await page.getByRole('radio', { name: 'Next step' }).click();
+      const scripts = page.getByRole('region', { name: 'Hook and script' });
+      check(await scripts.getByRole('listitem').count() === 6 && await page.locator('.next-group').count() === 1, `${name}: Next step shows the six episodes that need a script, and only that series`);
+      await scripts.getByRole('button', { name: 'Hook and script done for Made-up drama · Ep 1' }).click(); await page.getByRole('region', { name: 'Characters and look' }).waitFor();
+      check(eps()[0].work.done.join() === 'script' && eps()[0].stage === 'saved', `${name}: a ticked step moves the idea to the next job`);
+      check(await fits(), `${name}: Next step fits`); await page.screenshot({ path: join(out, `${name}-next.png`) });
+      await page.getByText('Made-up drama · Ep 1', { exact: true }).click(); await idea.getByRole('button', { name: /^Shots/ }).click();
+      const shots = page.getByRole('dialog', { name: 'Shots' });
+      await shots.getByLabel("The AI's answer").fill('LOOK: Mia, red coat, neon rain\nMia at a door | she knocks | "Open up!" | 4\nEmpty hall | slow pan | - | 3'); await shots.getByRole('button', { name: 'Use these 2 shots' }).click();
+      await shots.getByLabel('Shot 1', { exact: true }).check(); check(await shots.getByText('1 of 2 made · 7 seconds').isVisible() && await fits(), `${name}: the AI's answer becomes shots, and fits`);
+      await page.screenshot({ path: join(out, `${name}-shots.png`) });
+      await shots.getByRole('button', { name: 'Use this look in all of Made-up drama' }).click(); await page.getByText(/The look is now in 5 more ideas/).waitFor();
+      await page.keyboard.press('Escape'); await shots.waitFor({ state: 'detached' });
+      check(eps().every((i) => i.work.look === 'Mia, red coat, neon rain') && eps()[0].work.shots.length === 2 && eps()[0].work.done.join() === 'script', `${name}: Escape keeps the shots, the whole series has the look, the steps stay`);
+      await idea.getByLabel('Characters and look').check(); await idea.getByLabel('Shot list').check(); check(await idea.getByLabel('Stage').inputValue() === 'scripted', `${name}: all script steps ticked moves it to Scripted`);
+      await page.screenshot({ path: join(out, `${name}-idea.png`) });
+      await idea.getByRole('button', { name: 'Next episode' }).click(); await page.getByText('Added "Made-up drama · Ep 7"').waitFor();
+      check(page.ideas.at(-1).work.look === 'Mia, red coat, neon rain' && !page.ideas.at(-1).work.shots, `${name}: the next episode keeps the look`);
+      await idea.getByRole('button', { name: 'Save', exact: true }).click(); await idea.waitFor({ state: 'detached' });
+      check(eps()[0].stage === 'scripted' && eps()[0].work.shots.length === 2, `${name}: saved with its shots`);
+
+      await page.getByRole('radio', { name: 'Board' }).click(); await page.getByLabel('Series or campaign').selectOption('Mug test'); await page.getByRole('button', { name: 'Select', exact: true }).click(); await page.getByRole('button', { name: 'Select all 4' }).click();
+      check(await fits(), `${name}: the bulk bar fits`); await page.screenshot({ path: join(out, `${name}-bulk.png`) });
+      await page.getByLabel('Move to').selectOption('posted'); await page.getByText('4 ideas moved').waitFor();
+      check(page.ideas.filter((i) => i.series === 'Mug test' && i.stage === 'posted').length === 4 && eps().every((i) => i.stage !== 'posted'), `${name}: only the selected ideas move`);
+      await page.getByRole('button', { name: 'Done selecting' }).click();
+      for (const [t, spend, sales] of [['angle 1, hook 1', '10', '15'], ['angle 2, hook 2', '10', '42']]) { await page.getByText(`Mug test · ${t}`).click(); await idea.getByLabel('Ad spend').fill(spend); await idea.getByLabel('Sales', { exact: true }).fill(sales); await idea.getByRole('button', { name: 'Save', exact: true }).click(); await idea.waitFor({ state: 'detached' }); }
+      await page.getByRole('radio', { name: 'Results' }).click(); await page.locator('.result-table').waitFor();
+      check(await page.locator('.result-table tbody tr').first().innerText().then((t) => /angle 2, hook 2/.test(t) && /4\.2×/.test(t)), `${name}: Results puts the ad that earned most for its spend first`);
+      check(await fits(), `${name}: Results fits`); await page.screenshot({ path: join(out, `${name}-results.png`) });
+      await page.getByRole('radio', { name: 'Board' }).click(); await page.getByRole('button', { name: 'Select', exact: true }).click(); await page.getByRole('button', { name: 'Select all 4' }).click(); await page.getByRole('button', { name: 'Delete', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Delete 4 ideas?' }).getByRole('button', { name: 'Delete' }).click(); await page.getByText('4 ideas deleted').waitFor();
+      check(!page.ideas.some((i) => i.series === 'Mug test') && eps().length === 7, `${name}: deleting asks first and takes only the selected`);
+
+      // 0.13.0: many channels of your own
+      await page.getByRole('radio', { name: 'Channels' }).click(); await page.getByRole('button', { name: 'Add channels' }).click();
+      const addCh = page.getByRole('dialog', { name: 'Add channels' });
+      await addCh.getByLabel(/^Your channels/).fill('https://www.tiktok.com/@made.up.one\nhttps://www.tiktok.com/@made.up.two\nMade-up facts | https://www.youtube.com/@madeupfacts | 3');
+      check(await addCh.getByRole('status').innerText() === '2 TikTok, 1 Shorts', `${name}: pasted links become channels on the right platform`);
+      await addCh.getByRole('button', { name: 'Add 3 channels' }).click(); await page.locator('.channel-table tbody tr').nth(2).waitFor();
+      check(page.channels[2].per_week === 3 && await fits(), `${name}: Channels fits`);
+      await page.getByRole('button', { name: 'Add many' }).click(); await many2.getByLabel('Series or campaign').fill('Channel test'); await many2.getByLabel(/^Ideas, one/).fill('One\nTwo\nThree\nFour');
+      await many2.getByRole('button', { name: 'All TikTok (2)' }).click(); await many2.getByLabel('First day').fill(new Date(now).toLocaleDateString('en-CA')); await page.screenshot({ path: join(out, `${name}-add-channels.png`) });
+      check(await fits(), `${name}: Add many with channels fits`);
+      await many2.getByRole('button', { name: 'Add 4 ideas' }).click(); await page.locator('.channel-table').getByText('2 of 7').first().waitFor();
+      const ct = () => page.ideas.filter((i) => i.series === 'Channel test');
+      check(ct().map((i) => Object.keys(i.work.channels)[0].slice(-1)).join() === '1,2,1,2' && ct()[0].due_date === ct()[1].due_date && ct()[2].due_date > ct()[1].due_date && ct()[0].platforms.join() === 'tiktok', `${name}: ideas are shared out, each channel with its own days`);
+      await page.screenshot({ path: join(out, `${name}-channels.png`) });
+      await page.getByRole('button', { name: /^@made.up.one/ }).click(); await page.locator('.kcard').first().waitFor();
+      check(await page.locator('.kcard').count() === 2, `${name}: a channel opens its own ideas`);
+      await page.locator('.kcard').filter({ hasText: /One/ }).click(); await idea.getByLabel('Add a channel').selectOption({ label: '@made.up.two (TikTok)' });
+      await idea.getByRole('button', { name: 'Save', exact: true }).click(); await idea.waitFor({ state: 'detached' });
+      await page.locator('.kcard').filter({ hasText: /One/ }).click(); await idea.getByRole('button', { name: 'Post it' }).click();
+      await post.getByLabel('Posted on @made.up.one').click(); await page.waitForFunction(() => document.querySelectorAll('.post-list input:checked').length === 1 && !document.querySelector('.post-list input:disabled'));
+      check(ct()[0].stage === 'saved' && !ct()[0].repurpose.tiktok, `${name}: posted on one of two channels is not posted yet`);
+      await page.screenshot({ path: join(out, `${name}-post-channels.png`) });
+      await post.getByLabel('Posted on @made.up.two').click(); await page.getByText('Posted everywhere').last().waitFor(); await page.waitForTimeout(200);
+      check(ct()[0].stage === 'posted' && ct()[0].repurpose.tiktok === true && Object.values(ct()[0].work.channels).every(Boolean), `${name}: posted on both moves it to Posted`);
+      await post.getByRole('button', { name: 'Close' }).click(); await page.keyboard.press('Escape'); await idea.waitFor({ state: 'detached' });
+
       // 0.12.0: folders, renamed and deleted
       await page.goto(`${APP}#/library`); await page.getByRole('button', { name: 'TEST folder' }).click();
       check(await fits(), `${name}: the folder's buttons fit`);
@@ -429,8 +524,62 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       check(!/saves/i.test((await page.locator('.creator-table th').allInnerTexts()).join(' ')) && await page.getByText(/YouTube Data API/).first().isVisible(), `${name}: YouTube creator page: no shares/saves columns, YouTube Data API named`);
       await page.getByLabel('Format').selectOption('short');
       check((await rowTitles()).join() === 'Made-up 30 second pasta', `${name}: Shorts only on a channel`);
+      // 0.13.0: similar channels
+      await page.goto(`${APP}#/accounts`); await page.locator('.creator-card').first().waitFor();
+      await page.locator('.creator-card').filter({ hasText: 'Made-up Kitchen' }).getByRole('button', { name: /^Find channels similar/ }).click();
+      const sim = page.getByRole('dialog', { name: 'Find similar channels' });
+      const asked2 = await sim.getByLabel('What the channels are about').inputValue();
+      check(asked2.length > 2, `${name}: Find similar starts from the creator's own words (${asked2})`);
+      await sim.getByRole('button', { name: 'Find', exact: true }).click(); await sim.getByText('2 channels').waitFor();
+      check(await sim.getByRole('listitem').first().getByText('Tracked').isVisible() && await sim.getByText(/5\.4K subscribers/).isVisible() && !/monetiz/i.test(await sim.innerText()), `${name}: real numbers, says which one is tracked already, nothing guessed`);
+      check(await fits() && await sim.evaluate((e) => [...e.querySelectorAll('button, a')].every((x) => x.getBoundingClientRect().right <= innerWidth + 1)), `${name}: similar channels fit`);
+      await page.screenshot({ path: join(out, `${name}-similar.png`) }); await page.keyboard.press('Escape'); await sim.waitFor({ state: 'detached' });
+
+      // 0.13.0: access per person
+      await page.goto(`${APP}#/members`); await page.getByRole('button', { name: 'Change what Sam Demo can open' }).click();
+      const acc = page.getByRole('dialog').last();
+      await acc.getByText('Team member', { exact: true }).click(); await acc.getByLabel('Products').selectOption('add');
+      check(await fits(), `${name}: Access fits`); await page.screenshot({ path: join(out, `${name}-access.png`) });
+      await acc.locator('button.btn-primary').click(); await acc.waitFor({ state: 'detached' });
+      check(page.members[1].areas.includes('products+') && !page.members[1].areas.includes('library'), `${name}: Sam can add products and open nothing else (${page.members[1].areas.join()})`);
+      await page.getByRole('button', { name: 'Pause Sam Demo' }).click(); if (await page.getByRole('dialog').count()) await page.getByRole('dialog').locator('.btn-primary, .btn-danger').last().click();
+      await page.getByRole('button', { name: 'Resume Sam Demo' }).waitFor(); check(page.members[1].paused === true, `${name}: Sam is paused, not removed`);
+      await page.screenshot({ path: join(out, `${name}-members-team.png`) });
+      await page.getByRole('button', { name: 'Resume Sam Demo' }).click(); await page.getByRole('button', { name: 'Pause Sam Demo' }).waitFor();
+
+      // 0.13.0: give one step of an idea, hand it in, send it back, approve it
+      page.ideas.splice(1); Object.assign(page.ideas[0], { stage: 'saved', kind: 'content', work: {} });
+      await page.goto(`${APP}#/pipeline`); await page.reload(); await page.locator('.kcard').first().click(); await idea.getByRole('button', { name: 'Give task' }).click();
+      const give = page.getByRole('dialog', { name: 'Give a task' });
+      await give.getByLabel('What to do').selectOption('script'); await give.getByRole('button', { name: 'Alex Demo' }).click(); await give.getByRole('button', { name: 'Sam Demo' }).click(); if (await give.getByRole('button', { name: 'Alex Demo' }).getAttribute('aria-pressed') === 'true') await give.getByRole('button', { name: 'Sam Demo' }).click();
+      await give.getByLabel('Instructions').fill('Made-up instructions'); check(await fits(), `${name}: Give task fits`); await page.screenshot({ path: join(out, `${name}-give.png`) });
+      await give.locator('button.btn-primary').click(); await give.waitFor({ state: 'detached' });
+      check(page.tasks.length === 1 && page.tasks[0].step === 'script' && page.tasks[0].assignee_id === UID && page.told.length === 1, `${name}: one task for one step, and the person is told`);
+      await page.goto(`${APP}#/work`); await page.getByRole('button', { name: /Made-up knife test/ }).first().click();
+      const sheet = page.getByRole('dialog').last();
+      await sheet.getByText('Made-up instructions').waitFor(); await sheet.getByLabel('Link to your work').fill('https://drive.example.com/made-up'); check(await fits(), `${name}: a task fits`); await page.screenshot({ path: join(out, `${name}-task.png`) });
+      await sheet.getByRole('button', { name: 'Hand in' }).click(); await page.getByRole('radio', { name: 'To approve (1)' }).click();
+      await page.getByRole('button', { name: /Made-up knife test/ }).first().click(); await sheet.getByLabel('Comment').fill('Faster start'); await sheet.getByRole('button', { name: 'Send back' }).click();
+      await page.getByRole('radio', { name: /^Mine/ }).click(); await page.getByRole('region', { name: 'Sent back to you' }).waitFor();
+      check(page.tasks[0].status === 'changes' && page.ideas[0].stage === 'saved', `${name}: sent back shows first, the idea has not moved`); await page.screenshot({ path: join(out, `${name}-work-mine.png`) });
+      await page.getByRole('button', { name: /Made-up knife test/ }).first().click(); check(await sheet.getByText('Faster start').isVisible(), `${name}: with what to change`);
+      await sheet.getByRole('button', { name: 'Hand in' }).click(); await page.getByRole('radio', { name: 'To approve (1)' }).click(); await page.getByRole('button', { name: /Made-up knife test/ }).first().click();
+      page.ideas[0].work = { done: ['script', 'words'] }; await sheet.getByRole('button', { name: 'Approve' }).click(); await sheet.waitFor({ state: 'detached' });
+      await page.getByRole('radio', { name: 'Results' }).click(); await page.locator('.result-table tbody tr').first().waitFor(); check(page.tasks[0].status === 'done' && await fits(), `${name}: approved, and Results fits`); await page.screenshot({ path: join(out, `${name}-team-results.png`) });
+
+      // 0.13.0: what a team member with only Products sees, and a paused one
+      page.me = { role: 'viewer', areas: ['products', 'products+'] }; await page.goto(`${APP}#/library`); await page.reload();
+      await page.waitForFunction(() => location.hash === '#/work'); await page.locator('main h1').first().waitFor();
+      const menu = await page.evaluate(() => [...document.querySelectorAll('.sidebar a, .tabbar a')].filter((a) => a.getBoundingClientRect().width > 0).map((a) => a.getAttribute('href')));
+      check(!menu.some((h) => ['#/library', '#/pipeline', '#/accounts', '#/save'].includes(h)) && menu.includes('#/work') && await page.getByRole('button', { name: 'New task' }).count() === 0, `${name}: a team member lands on Work, closed parts are not in the menu (${menu.join(' ')})`);
+      await page.screenshot({ path: join(out, `${name}-limited.png`) });
+      await page.goto(`${APP}#/pipeline`); check(await page.getByText('This part isn’t open to you').waitFor().then(() => true, () => false), `${name}: a closed page says so`);
+      await page.goto(`${APP}#/products`); check(await page.locator('main h1').first().innerText().then((t) => /Products/.test(t)) && await fits(), `${name}: Products is open`);
+      page.me = { role: 'viewer', areas: null, paused: true }; await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (/librar/i.test(k)) localStorage.removeItem(k); }); await page.reload();
+      check(await page.getByText(/access to a shared library is paused/).waitFor().then(() => true, () => false), `${name}: a paused person is told why`); await page.screenshot({ path: join(out, `${name}-paused.png`) });
+      page.me = undefined; await page.reload();
       // Every page fits, and the menu has a name for each link (0.9.2: tablets had icons only; the filters widened the page)
-      for (const route of ['save', 'inbox', 'library', 'digest', 'hooks', 'alerts', 'week', 'pipeline', 'calendar', 'products', 'activity', 'import', 'members', 'settings', 'phone-setup', 'more']) {
+      for (const route of ['save', 'inbox', 'library', 'digest', 'hooks', 'alerts', 'week', 'pipeline', 'calendar', 'products', 'activity', 'import', 'members', 'work', 'settings', 'phone-setup', 'more']) {
         await page.goto(`${APP}#/${route}`);
         await page.locator('main h1').first().waitFor({ timeout: 10000 }).catch(() => undefined);
         await page.waitForTimeout(250);
