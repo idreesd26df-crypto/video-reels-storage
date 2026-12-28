@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#5b4cf0">
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/png" href="./icons/favicon-48.png">
+<title>Get Video Library</title>
+<style>
+  :root { color-scheme: light dark; --bg:#0e0e12; --card:#17171d; --line:#2a2a33; --text:#ececf1; --muted:#a0a0ad; --accent:#7c6cf6; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f6f6f9; --card:#ffffff; --line:#e3e3ea; --text:#16161c; --muted:#5d5d6b; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 20px 64px; }
+  header { display:flex; align-items:center; gap:12px; margin-bottom:8px; }
+  header img { width:40px; height:40px; border-radius:10px; }
+  h1 { font-size:26px; margin:0; }
+  .lead { color:var(--muted); margin:4px 0 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px; margin:16px 0; }
+  h2 { font-size:19px; margin:0 0 6px; }
+  .sub { color:var(--muted); margin:0 0 14px; font-size:14px; }
+  ol { margin:0; padding-left:22px; } li { margin:6px 0; }
+  .btn { display:inline-block; background:var(--accent); color:#fff; text-decoration:none; font-weight:600; padding:10px 16px; border-radius:10px; margin:4px 8px 12px 0; }
+  .btn.ghost { background:transparent; color:var(--text); border:1px solid var(--line); }
+  code { background:rgba(124,108,246,.14); padding:1px 6px; border-radius:6px; font-size:14px; }
+  .note { color:var(--muted); font-size:14px; margin-top:12px; }
+  nav a { color:var(--accent); margin-right:14px; font-size:14px; }
+</style>
+</head>
+<body>
+<main>
+  <header><img src="./icons/icon-192.png" alt=""><h1>Get Video Library</h1></header>
+  <p class="lead">Save competitor videos, hooks and formats into one library you share with friends. Everything here is free.</p>
+  <nav><a href="#laptop">Laptop</a><a href="#android">Android</a><a href="#iphone">iPhone</a><a href="#friends">Friends joining</a></nav>
+
+  <div class="card">
+    <h2>Open the library</h2>
+    <p class="sub">Works in any browser on a laptop or phone.</p>
+    <a class="btn" href="./">Open Video Library</a>
+  </div>
+
+  <div class="card" id="laptop">
+    <h2>Laptop: Chrome extension</h2>
+    <p class="sub">Adds a Save button on TikTok, Instagram and YouTube pages.</p>
+    <a class="btn" href="./downloads/video-library-extension-0.4.0.zip" download>Download the extension (zip)</a>
+    <ol>
+      <li>Unzip the file into a folder you'll keep, for example Documents/Video Library extension.</li>
+      <li>In Chrome, go to <code>chrome://extensions</code> and turn on <b>Developer mode</b> (top right).</li>
+      <li>Press <b>Load unpacked</b> and pick that folder.</li>
+      <li>Click the extension's icon, paste the project address and key you were sent, then sign in with your Video Library account.</li>
+      <li>In the extension's <b>Settings</b> tab, add this site's address so "Open in library" links work.</li>
+    </ol>
+  </div>
+
+  <div class="card" id="android">
+    <h2>Android</h2>
+    <p class="sub">The web app installs like an app and shows up in the Share menu.</p>
+    <ol>
+      <li>Open the library in Chrome on your phone, tap the menu (three dots), then <b>Install app</b>.</li>
+      <li>Sign in. From TikTok, Instagram or YouTube, tap <b>Share</b> and pick <b>Video Library</b>. The video lands in your Inbox.</li>
+    </ol>
+    <p class="sub" style="margin-top:14px">Optional: the helper app adds one-tap saving and a Quick Settings tile.</p>
+    <a class="btn ghost" href="./downloads/video-library-android-0.4.0.apk" download>Download the Android helper app (APK)</a>
+    <ol>
+      <li>Open the downloaded file. Android asks once to allow installs from Chrome or Files; allow it.</li>
+      <li>In the web app, open <b>More &gt; Save from your phone</b> and make a save key.</li>
+      <li>Open the helper app and paste the save address and the save key it shows.</li>
+    </ol>
+  </div>
+
+  <div class="card" id="iphone">
+    <h2>iPhone</h2>
+    <p class="sub">There's no App Store app; the web app plus a Shortcut does the same job.</p>
+    <ol>
+      <li>Open the library in <b>Safari</b>, tap <b>Share</b>, then <b>Add to Home Screen</b>. Open it from the home screen and sign in.</li>
+      <li>In the app, open <b>More &gt; Save from your phone</b>. Make a save key in <b>Settings &gt; Save keys</b>.</li>
+      <li>Follow the steps on that screen to build the "Save to Video Library" Shortcut (about 5 minutes). It appears in the Share menu of TikTok, Instagram and YouTube.</li>
+      <li>Optional: set the second Shortcut on <b>Back Tap</b> (Settings &gt; Accessibility &gt; Touch &gt; Back Tap) or the Action button, to save a copied link without the Share menu.</li>
+    </ol>
+  </div>
+
+  <div class="card" id="friends">
+    <h2>Friends joining a library</h2>
+    <ol>
+      <li><b>Owner:</b> in the web app, open <b>Members</b>, choose editor or viewer, press <b>Create invite link</b> and send it. Links work once and last 7 days.</li>
+      <li><b>Friend:</b> open the invite link and tap <b>Connect</b> (it shows which library it joins), then create an account with your own email and password. No need to send or paste the project address or key for the web app any more.</li>
+      <li><b>Friend:</b> you're added to the library, and saves show up for everyone live.</li>
+    </ol>
+    <p class="note">The invite link carries the library's connection, so each phone or laptop just taps Connect once and remembers it. If a browser already uses another library, the link offers to switch instead of changing it.</p>
+  </div>
+</main>
+</body>
+</html>

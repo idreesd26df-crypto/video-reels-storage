@@ -1,0 +1,122 @@
+# Video Library v0.3
+
+Save competitor videos from YouTube, Shorts, TikTok and Instagram Reels into libraries you share with friends,
+then study them, track the creators and plan your own versions. Free to run: Supabase free tier, a free static
+host, and free AI (Chrome's built-in AI, a free Gemini key, or Ollama on your computer).
+
+What's new in v0.3:
+- **YouTube @name links**: track a channel by pasting `youtube.com/@name` (or an old `/user/` link). It finds the channel and merges it with the same channel if you already saved its videos.
+- **Instagram profile tracking**: Business and Creator accounts are checked once a day through Instagram's official free API (Business Discovery): followers, recent Reels and their views, with the same outlier alerts.
+- **Google sign-in** in the web app and the extension, next to email and password.
+- The Competitors page shows when each account was last checked and what went wrong, with a **Check now** button.
+
+What's in v0.2:
+- **Save** from the on-page button, the toolbar popup (tags, folder, notes), right-click, or **Alt+Shift+S**. Saves made offline send later.
+- **Library** web app: search, filters (platform, format, tag, folder, product), sort by views, likes or biggest outliers, live updates when a friend saves.
+- **Video panel**: tags (yours and AI-suggested, shown dashed), notes, folder, linked products, comments, add to pipeline, delete.
+- **AI breakdown**: hook, structure, call to action and why it worked, from the caption, title and YouTube captions. Free providers, tried in your order.
+- **Shared libraries**: invite links (editor or viewer, one use, 7 days), change roles, remove people, leave, rename, delete. Viewers can browse and comment.
+- **Competitors and outlier alerts**: track YouTube channels (checked daily) and TikTok profiles (updated when anyone in the library opens the profile with the extension). A post with 3x (your choice) the creator's usual views raises an alert in the web app, the extension badge, a Chrome notification, and optionally Telegram.
+- **Products**: TikTok Shop and affiliate products with price, commission and what you earn per sale; link them to videos and filter by them.
+- **Pipeline and calendar**: a drag-and-drop board from saved idea to posted, with due dates, owners and a month calendar.
+- Light and dark themes (follows your system, or pick one in Settings).
+
+## Set up your own copy (about 30 minutes, all free)
+
+### 1. Make the database (Supabase)
+1. Create a free project at supabase.com.
+2. Open **SQL Editor**. Paste and **Run** each file in `supabase/migrations/`, one at a time, in this order:
+   `20261224000001_core.sql`, `20261225000002_phases_2_to_5.sql`, `20261225000003_realtime_more.sql`, then `20261225000004_v03.sql`.
+   (Coming from v0.2: run only `20261225000004_v03.sql`. From v0.1: run the last three.)
+3. **Authentication > Sign In / Providers**: Email is on. To let friends in without a confirmation email, turn off **Confirm email**.
+4. **Project Settings > API**: copy the **Project URL** and the **anon public** key. These are safe to give your friends; the database rules protect the data.
+
+### 2. Load the extension in Chrome
+1. Unzip `video-library-extension-0.3.0.zip` into a folder you will keep.
+2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
+   (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and connect and sign in again. Your library is safe in Supabase.)
+3. Click the icon, paste the Project URL and anon key (and your web app address once you have it), and create your account.
+
+### 3. Put the web app online
+Upload the contents of `video-library-web-0.3.0.zip` to a static host, for example Cloudflare Pages
+(**Workers & Pages > Create > Pages > Upload assets**). Open it, paste the same two values, sign in.
+Then put its address in the extension's **Settings** tab so "Open in library" links work.
+Invite friends from the web app's **Members** page: create a link and send it to them yourself.
+
+### 4. AI breakdowns (pick any, all free)
+- **Chrome built-in AI**: works in the extension when your Chrome has Gemini Nano (a recent Chrome on a computer that supports it). Nothing to set up.
+- **Gemini key**: get a free key at aistudio.google.com and paste it in Settings (web app and extension each keep their own copy, on that computer only; it is never saved to the shared library).
+- **Ollama**: install Ollama, run `ollama pull llama3.2`, and start it with web access allowed:
+  `OLLAMA_ORIGINS="chrome-extension://*,https://YOUR-WEB-APP-ADDRESS" ollama serve`. Put `http://localhost:11434` in Settings; the extension asks once for permission.
+
+### 5. YouTube details and daily competitor tracking (optional)
+1. In Google Cloud Console, enable **YouTube Data API v3** and create an **API key** (free quota is plenty for a few dozen channels).
+2. With Node.js installed, in this folder:
+   ```
+   npx supabase login
+   npx supabase link --project-ref YOUR-PROJECT-REF
+   npx supabase secrets set YOUTUBE_API_KEY=YOUR-KEY CRON_SECRET=ANY-LONG-RANDOM-TEXT
+   npx supabase functions deploy enrich-video
+   npx supabase functions deploy track-accounts
+   ```
+3. Daily run (Cloudflare Workers free plan), in `workers/cron`:
+   ```
+   npx wrangler login
+   npx wrangler secret put FUNCTION_URL   # https://YOUR-PROJECT-REF.supabase.co/functions/v1/track-accounts
+   npx wrangler secret put ANON_KEY       # the anon public key
+   npx wrangler secret put CRON_SECRET    # the same text as above
+   npx wrangler deploy
+   ```
+   It runs once a day at 20:00 UTC. Track channels on the web app's **Competitors** page by pasting a `youtube.com/@name` or `youtube.com/channel/UC…` link.
+
+### 6. Telegram alerts (optional)
+1. In Telegram, message **@BotFather**, send `/newbot`, and copy the bot token.
+2. `npx supabase secrets set TELEGRAM_BOT_TOKEN=THE-TOKEN`
+3. Each person who wants alerts opens the bot and presses **Start**, finds their chat id (for example by messaging **@userinfobot**), and puts it in the web app under **Settings > Profile**.
+Alerts are sent after the daily run.
+
+### 7. Instagram tracking (optional, free)
+Instagram only lets apps read other accounts through its official Graph API, from your own Business or Creator account, and only for other Business or Creator accounts (most brands and creators who sell are). Personal accounts can't be tracked this way, and this app doesn't scrape Instagram.
+1. In the Instagram app, switch your account to **Professional** (Creator or Business) and link it to a **Facebook Page** (Instagram: Settings > Account type and tools; or from the Page's settings).
+2. At developers.facebook.com, **Create app** (type **Business**), and add the **Instagram** product with **Facebook Login** (the "Instagram API with Facebook Login" setup). The app can usually stay in development mode: you are its admin, and Meta lets admins use their own app without App Review. If Meta asks for review anyway, that step is theirs to approve.
+3. Open **Tools > Graph API Explorer**, pick your app, press **Generate Access Token**, and allow `instagram_basic`, `instagram_manage_insights`, `pages_show_list` and `pages_read_engagement` for your Page.
+4. In the Explorer, run `me/accounts?fields=instagram_business_account` and copy the `instagram_business_account` id (a long number). That is your IG user ID.
+5. Open **Tools > Access Token Debugger**, paste the token, and press **Extend Access Token** to get one that lasts about 60 days.
+6. `npx supabase secrets set IG_USER_ID=THE-ID IG_ACCESS_TOKEN=THE-LONG-TOKEN` and deploy again: `npx supabase functions deploy enrich-video` and `npx supabase functions deploy track-accounts`.
+7. On **Competitors**, paste `instagram.com/username`. The app checks it at once; a personal account shows "Not found as a Business or Creator account".
+Renew the token every 60 days (repeat steps 3, 5 and 6). When it expires, the Competitors page says so on each Instagram account.
+
+### 8. Google sign-in (optional, free)
+1. At console.cloud.google.com, create a project. Open **APIs & Services > OAuth consent screen**: choose **External**, fill in the app name and your email, and add yourself and your friends as **test users** (in testing mode, up to 100 people can sign in without Google's review).
+2. **APIs & Services > Credentials > Create credentials > OAuth client ID**, type **Web application**. Under **Authorized redirect URIs**, add `https://YOUR-PROJECT-REF.supabase.co/auth/v1/callback`. Copy the client ID and secret.
+3. In Supabase: **Authentication > Sign In / Providers > Google**: turn it on and paste the client ID and secret.
+4. **Authentication > URL Configuration > Redirect URLs**: add your web app's address with `/**` at the end (for example `https://your-library.pages.dev/**`) and the extension's address `https://aimilfijkimeccbcamhalplfhclaeehb.chromiumapp.org/**`.
+5. "Continue with Google" now shows in the web app and the extension. If someone already has a confirmed email account with the same Gmail address, Supabase normally links the two into one account.
+
+## Limits to know
+- TikTok and Instagram numbers come from the page you are looking at when you save or open a profile. Nothing crawls those sites in the background.
+- Instagram tracking works only for Business and Creator accounts, needs your own Professional account and a token you renew every 60 days, and keeps Reels and videos only (not photos). Instagram's API may not give view counts for every post; posts without views can't raise an alert.
+- YouTube `/c/` custom links can't be looked up by the API; open the channel and copy its `@name` link instead.
+- TikTok has no free official API for other people's accounts, so TikTok numbers still come from the page you are viewing.
+- AI breakdowns read words (caption, title, YouTube captions), not the video picture or TikTok audio.
+- "Usual views" needs at least 5 earlier posts of the same format from that creator before alerts start.
+
+## For developers
+```
+npm install
+npm test                      # core (readers, AI, maths), extension, web, cron worker
+./scripts/test-db.sh          # all migrations + role rules on a throwaway local Postgres 16
+npm run build                 # extension (apps/extension/.output/chrome-mv3) and web (apps/web/dist)
+```
+Full local checks (Docker): `npx supabase start`, then `node scripts/mock-youtube.mjs &`,
+`MOCK_YOUTUBE=1 node --test scripts/integration.test.mjs`, `node e2e/run.mjs` (extension in Chromium) and
+`node e2e/web.mjs` (web app with screenshots in light and dark). All tests use made-up data only.
+
+## Layout
+- `packages/core`: page readers, profile reader, captions, AI breakdown and providers, maths, design system CSS
+- `apps/extension`: WXT Chrome extension (on-page button, background worker, popup)
+- `apps/web`: React web app
+- `supabase/migrations`: schema with row-level security
+- `supabase/functions`: `enrich-video` (YouTube API, TikTok oEmbed, checking a new competitor) and `track-accounts` (daily YouTube and Instagram tracking, Telegram)
+- `workers/cron`: Cloudflare Worker that starts the daily tracking
+- `e2e`, `scripts`, `supabase/tests`: browser tests, live checks, database role tests
