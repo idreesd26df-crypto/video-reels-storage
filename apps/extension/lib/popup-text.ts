@@ -1,5 +1,6 @@
 // Words the popup shows, kept apart from React so they can be tested.
 import type { LinkOutcome } from './messages';
+import { maskEmail, type LastAccount } from './account';
 
 /** "just now", "5m", "3h", "2d" */
 export function ago(iso: string, now = Date.now()): string {
@@ -22,4 +23,23 @@ export function pasteSummary(results: LinkOutcome[]): { saved: number; queued: n
     else saved++;
   }
   return { saved, queued, failed, already, libraryName };
+}
+
+/**
+ * What the sign-in screen says after a sign-out: who was signed in, why they no longer are, and how many saves wait
+ * for that account (they are sent only when it signs in again). Null when there is nothing to say.
+ */
+export function signedOutNote(last: LastAccount | null | undefined, held = 0): string | null {
+  const who = last?.email ?? null;
+  const waits = held > 0 ? ` ${held} save${held === 1 ? '' : 's'} made with ${who ? maskEmail(who) : 'another account'} will send when that account signs in again.` : '';
+  if (!last) return held > 0 ? `${held} save${held === 1 ? '' : 's'} on this computer will send when ${held === 1 ? 'its' : 'their'} account signs in again.` : null;
+  if (last.reason === 'expired') return `You were signed out${who ? ` of ${who}` : ''}: your sign-in ran out or was ended on another device. Sign in again.${waits}`;
+  if (last.reason === 'switching') return `Signed out${who ? ` of ${who}` : ''}. Pick another Google account or use another email.${waits}`;
+  return `Signed out${who ? ` of ${who}` : ''}.${waits}`;
+}
+
+/** Under Sign out: saves that haven't gone yet stay on this computer for this account. Null when there are none. */
+export function signOutNote(unsent: number, email: string | null): string | null {
+  if (unsent <= 0) return null;
+  return `${unsent} save${unsent === 1 ? " hasn't" : "s haven't"} sent yet. ${unsent === 1 ? 'It stays' : 'They stay'} on this computer and ${unsent === 1 ? 'sends' : 'send'} when ${email ?? 'this account'} signs in again.`;
 }

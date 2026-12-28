@@ -33,6 +33,7 @@ function fake(o: FakeOpts = {}) {
         const q: any = { filters: {} as Record<string, string> };
         q.select = () => q;
         q.eq = (k: string, v: string) => { q.filters[k] = v; return q; };
+        q.is = (k: string, v: null) => { q.filters[k] = String(v); return q; };
         q.limit = async () => { lookupLibs.push(q.filters.library_id); return { data: o.lookupRows ?? [], error: null }; };
         q.maybeSingle = async () => ({ data: o.brief ?? null, error: null });
         return q;
@@ -107,6 +108,17 @@ describe('one current library: the extension follows the library picked in the w
     const k = await make(f).lookup('youtube', 'nowVIDEO222');
     expect(f.lookupLibs).toEqual([VIRAL]);
     expect(k).toMatchObject({ videoId: VID, libraryId: VIRAL, libraryName: 'viral', title: 'Made-up Part 3', mine: true });
+  });
+
+  it('0.8.2: a removed or tracked-only video is not "Saved" (the Library hides it); a save of one it showed says Already in', async () => {
+    const f = fake({ profileDefault: VIRAL, lookupRows: [{ id: VID, library_id: VIRAL, created_at: '2026-12-28T00:00:00Z', saved_by: 'user-1', title: 'Made-up Part 3', profiles: { display_name: 'Me' }, libraries: { name: 'viral' } }] });
+    const s = make(f);
+    const seen: Record<string, string>[] = [];
+    const orig = f.client.from;
+    f.client.from = (t: string) => { const q = orig(t); if (t === 'videos') { const lim = q.limit; q.limit = async () => { seen.push({ ...q.filters }); return lim(); }; } return q; };
+    await s.lookup('youtube', 'nowVIDEO222');
+    expect(seen[0]).toMatchObject({ archived_at: 'null', source: 'saved' });
+    expect(await s.save({ read })).toMatchObject({ ok: true, status: 'saved', videoId: VID, existed: true });
   });
 });
 

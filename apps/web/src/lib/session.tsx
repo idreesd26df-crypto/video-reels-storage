@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { startLibrary } from './current-library';
+import { friendlyError } from '@vl/core';
 import { sb } from './client';
 import type { Library } from './model';
 
@@ -8,6 +9,8 @@ interface Ctx {
   email: string;
   displayName: string;
   libraries: Library[] | null;
+  /** Why the library list couldn't be read (offline, the server down); null while fine. */
+  librariesError: string | null;
   library: Library | null;
   setLibraryId: (id: string) => void;
   reloadLibraries: () => Promise<void>;
@@ -25,6 +28,7 @@ export function SessionProvider({ userId, email, children }: { userId: string; e
   const [libraries, setLibraries] = useState<Library[] | null>(null);
   const [libraryId, setLibraryIdState] = useState(() => localStorage.getItem('vl-web-library') ?? '');
   const [displayName, setDisplayName] = useState('');
+  const [librariesError, setLibrariesError] = useState<string | null>(null);
   /** The account's current library (profiles.default_library_id), shared with the extension and the phone; undefined until read. */
   const [account, setAccount] = useState<string | null | undefined>(undefined);
   const started = useRef(false);
@@ -32,6 +36,7 @@ export function SessionProvider({ userId, email, children }: { userId: string; e
   const reloadLibraries = useCallback(async () => {
     const { data, error } = await sb().from('library_members').select('role, libraries(id, name, outlier_threshold)').eq('user_id', userId);
     if (error) throw new Error(error.message);
+    setLibrariesError(null);
     const list = (data ?? []).flatMap((r: any) => (r.libraries ? [{ id: r.libraries.id, name: r.libraries.name, role: r.role, outlier_threshold: Number(r.libraries.outlier_threshold) }] : []))
       .sort((a: Library, b: Library) => a.name.localeCompare(b.name));
     setLibraries(list);
@@ -44,7 +49,11 @@ export function SessionProvider({ userId, email, children }: { userId: string; e
     setAccount(error ? null : (data?.default_library_id ?? null));
   }, [userId, email]);
 
-  useEffect(() => { void reloadLibraries(); void reloadProfile(); }, [reloadLibraries, reloadProfile]);
+  // A failed first read used to leave the app on a spinner for good: it now says why and offers Try again
+  useEffect(() => {
+    reloadLibraries().catch((e: unknown) => setLibrariesError(friendlyError(e)));
+    reloadProfile().catch(() => undefined);
+  }, [reloadLibraries, reloadProfile]);
   // Role changes, removals and new memberships show up without a reload
   useEffect(() => {
     const ch = sb().channel(`me-${userId}`)
@@ -75,7 +84,7 @@ export function SessionProvider({ userId, email, children }: { userId: string; e
 
   const library = libraries?.find((l) => l.id === libraryId) ?? null;
   return (
-    <SessionCtx.Provider value={{ userId, email, displayName, libraries, library, setLibraryId, reloadLibraries, reloadProfile }}>
+    <SessionCtx.Provider value={{ userId, email, displayName, libraries, librariesError, library, setLibraryId, reloadLibraries, reloadProfile }}>
       {children}
     </SessionCtx.Provider>
   );

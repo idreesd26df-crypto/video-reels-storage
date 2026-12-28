@@ -53,7 +53,7 @@ describe('pasting several links in the popup', () => {
     expect(r.every((x) => x.outcome.ok && x.outcome.status === 'saved')).toBe(true);
     const sent = f.rpc.mock.calls.filter((c) => c[0] === 'save_video').map((c) => (c[1] as any).p.platform_id);
     expect(sent).toEqual([YT1, TT, YT2]);
-    expect(await counts(db)).toEqual({ pending: 0, failed: 0 });
+    expect(await counts(db)).toMatchObject({ pending: 0, failed: 0 });
   });
 
   it('offline: all stay in the outbox as "saved offline", quickly', async () => {
@@ -62,7 +62,7 @@ describe('pasting several links in the popup', () => {
     const r = await new Service(kv, db, () => f.c).saveUrls([`https://www.youtube.com/watch?v=${YT1}`, `https://www.youtube.com/watch?v=${YT2}`]);
     expect(Date.now() - t0).toBeLessThan(2000);
     expect(r.map((x) => x.outcome)).toMatchObject([{ ok: true, status: 'queued' }, { ok: true, status: 'queued' }]);
-    expect(await counts(db)).toEqual({ pending: 2, failed: 0 });
+    expect(await counts(db)).toMatchObject({ pending: 2, failed: 0 });
   });
 
   it('a link the server refuses is reported, the others are saved', async () => {
@@ -76,7 +76,7 @@ describe('pasting several links in the popup', () => {
     const f = client({ libs: [{ role: 'viewer', libraries: { id: LIB, name: 'Made Up Library' } }] });
     const r = await new Service(kv, db, () => f.c).saveUrls(`https://www.youtube.com/watch?v=${YT1}`);
     expect(r[0]!.outcome).toEqual({ ok: false, error: 'You can view this library but not save to it' });
-    expect(await counts(db)).toEqual({ pending: 0, failed: 0 });
+    expect(await counts(db)).toMatchObject({ pending: 0, failed: 0 });
   });
 
   it('no video links: empty answer', async () => {
@@ -125,10 +125,10 @@ describe('recent saves in the popup', () => {
     const s = new Service(kv, db, () => client().c);
     await enqueue(db, { client_id: '33333333-3333-4333-8333-333333333333', library_id: LIB, platform: 'youtube', platform_id: YT1, format: 'long', url: `https://www.youtube.com/watch?v=${YT1}` });
     await s.dismissQueued('33333333-3333-4333-8333-333333333333');
-    expect(await counts(db)).toEqual({ pending: 1, failed: 0 });
+    expect(await counts(db)).toMatchObject({ pending: 1, failed: 0 });
     await db.queue.update('33333333-3333-4333-8333-333333333333', { status: 'failed' });
     await s.handle({ type: 'dismiss-queued', client_id: '33333333-3333-4333-8333-333333333333' });
-    expect(await counts(db)).toEqual({ pending: 0, failed: 0 });
+    expect(await counts(db)).toMatchObject({ pending: 0, failed: 0 });
   });
 });
 

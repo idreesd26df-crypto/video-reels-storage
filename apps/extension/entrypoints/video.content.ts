@@ -5,6 +5,7 @@ import { openQuickPanel, PANEL_CSS } from '../lib/page-panel';
 import { profilePage, trackLabel } from '../lib/profile-page';
 import { knownLabel, outcomeText } from '../lib/menus';
 import { playerPlacement, shortTitle } from '../lib/placement';
+import { ACCOUNT_KEY, accountIdOf as accountId } from '../lib/page-account';
 import { askExtension, claimPage, contextAlive, HOST_ID, NO_ANSWER, OWNER_ATTR, ownsPage, removeStaleButtons, saveOutcomeFrom, UPDATED } from '../lib/runtime';
 
 const ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>';
@@ -457,7 +458,19 @@ export default defineContentScript({
         try { prefs = { ...prefs, ...JSON.parse(String(changes['vl-prefs'].newValue)) as Partial<Prefs> }; } catch { /* keep the old ones */ }
       }
       if (changes['vl-prefs'] || changes['vl-config']) { knownFor = ''; last = ''; sync(); }
+      // Signed out, or another account signed in: "Saved" and the tag panel belonged to the last account
+      if (changes[ACCOUNT_KEY] && accountId(changes[ACCOUNT_KEY].oldValue) !== accountId(changes[ACCOUNT_KEY].newValue)) forgetAccount();
     };
+    /** Drops what the page button knew from the previous account and asks again for the one signed in now (if any). */
+    function forgetAccount() {
+      clearTimeout(resetTimer);
+      known = null; inLibrary = null; knownFor = ''; profile = null;
+      root.querySelector('.panel')?.remove();
+      if (btn.dataset.state !== 'busy') delete btn.dataset.state;
+      delete prodBtn.dataset.state;
+      idle(); syncTagBtn();
+      last = ''; sync();
+    }
     try { chrome.storage.onChanged.addListener(onStorage); } catch { /* no storage access: settings apply on reload */ }
     sync();
     ctx.addEventListener(document, 'yt-navigate-finish', sync);

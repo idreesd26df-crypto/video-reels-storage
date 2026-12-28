@@ -1,11 +1,14 @@
 import { orFallback } from '@vl/core';
+import { friendlyError } from '../../lib/errors';
 import type { Msg, Reply } from '../../lib/messages';
 import { readTab, type TabRead } from '../../lib/detect';
 import { chromeTabs } from '../../lib/inject';
 
+/** Asks the background. Errors arrive in plain words (a worker that is restarting, a raw library message). */
 export async function ask<T>(msg: Msg): Promise<T> {
-  const res = (await chrome.runtime.sendMessage(msg)) as Reply<T>;
-  if (!res?.ok) throw new Error(res?.ok === false ? res.error : 'No answer from the extension');
+  let res: Reply<T> | undefined;
+  try { res = (await chrome.runtime.sendMessage(msg)) as Reply<T>; } catch (e) { throw new Error(friendlyError(e)); }
+  if (!res?.ok) throw new Error(res?.ok === false ? friendlyError(res.error) : 'No answer from the extension. Close this popup and open it again.');
   return res.data;
 }
 

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { LogOut, Keyboard, Library as LibraryIcon, MousePointerClick, Bell, Sparkles, Globe } from 'lucide-react';
+import { Keyboard, Library as LibraryIcon, MousePointerClick, Bell, Sparkles, Globe } from 'lucide-react';
 import type { AiSettings } from '@vl/core';
 import type { Library, Prefs, State } from '../../lib/messages';
 import { BADGE_MODES, type BadgeMode } from '../../lib/badge';
 import { commandRows, FIXED_SHORTCUTS, type ShortcutRow } from '../../lib/shortcuts';
 import { ask } from './api';
 import { Notice } from './ui';
+import { AccountCard } from './Auth';
 
 /** Chrome's own shortcut list, read once (empty outside the extension, e.g. in tests). */
 export function useShortcuts(): ShortcutRow[] {
@@ -68,8 +69,7 @@ export function SettingsForm({ state, onChange, full }: { state: State; onChange
   }
   return (
     <form className="stack" onSubmit={save}>
-      <div className="row-between"><div className="stack-xs"><span className="label">Signed in as</span><span className="small ellipsis">{state.email}</span></div>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={async () => { await ask({ type: 'sign-out' }); onChange(); }}><LogOut /> Sign out</button></div>
+      <AccountCard state={state} onChange={onChange} />
       <hr className="divider" />
       {libs && libs.length > 0 && (
         <label className="field"><span className="label row"><LibraryIcon size={14} /> Save to</span>

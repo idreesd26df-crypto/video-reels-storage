@@ -16,7 +16,7 @@ function client(o: { session?: () => Promise<unknown>; rpc?: (fn: string, args: 
   const rpc = vi.fn(o.rpc ?? (async () => ({ data: 'video-1', error: null })));
   const from = vi.fn((table: string) => {
     const chain: any = { then: (ok: any, bad: any) => Promise.resolve(o.answer ? o.answer(table) : { data: [{ role: 'editor', libraries: { id: LIB, name: 'Made Up Library' } }], error: null }).then(ok, bad) };
-    for (const m of ['select', 'eq', 'limit', 'order', 'in', 'not']) chain[m] = () => chain;
+    for (const m of ['select', 'eq', 'is', 'limit', 'order', 'in', 'not']) chain[m] = () => chain;
     return chain;
   });
   return {
@@ -45,12 +45,17 @@ describe('the Save button never spins forever', () => {
     const r = await new Service(kv, db, () => f.c).save({ read });
     expect(Date.now() - t0).toBeLessThan(2000);
     expect(r).toMatchObject({ ok: true, status: 'queued', reason: 'The library took too long to answer' });
-    expect(await counts(db)).toEqual({ pending: 1, failed: 0 });
+    expect(await counts(db)).toMatchObject({ pending: 1, failed: 0 });
   });
   it('a stuck sign-in check does not block the save (the server still checks the library)', async () => {
     const f = client({ session: () => never() });
+    // The login supabase-js stored is read directly when getSession() is stuck (made-up values)
+    await kv.set('sb-abcd1234-auth-token', JSON.stringify({ access_token: 'made-up-token', user: { id: 'user-1', email: 'made.up@example.com' } }));
     const r = await new Service(kv, db, () => f.c).save({ read });
     expect(r).toMatchObject({ ok: true, status: 'saved', videoId: 'video-1' });
+    // Nobody stored at all: the save says to sign in instead of queueing it for whoever signs in next
+    await kv.remove('sb-abcd1234-auth-token');
+    expect(await new Service(kv, db, () => f.c).save({ read })).toEqual({ ok: false, error: 'Sign in first: click the Video Library icon' });
   });
   it('does not ask for the library list again on every save', async () => {
     const f = client();

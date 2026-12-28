@@ -1,8 +1,7 @@
 import { Component, createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertCircle, CheckCircle2, Info, X, Bookmark, WifiOff } from 'lucide-react';
-import type { Platform } from '@vl/core';
+import { friendlyError, type Platform } from '@vl/core';
 import { initials } from '../lib/model';
-
 export function Logo() { return <span className="logo" aria-hidden><Bookmark /></span>; }
 
 export function PlatformBadge({ platform, short }: { platform: Platform; short?: boolean }) {
@@ -57,7 +56,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback<PushToast>((text, kind = 'info', action) => {
     const id = ++n.current;
     // At most three at once, newest last
-    setList((l) => [...l.slice(-2), { id, text, kind, action }]);
+    // Error toasts get plain words for raw library and network messages ("Failed to fetch", row-level security…)
+    setList((l) => [...l.slice(-2), { id, text: kind === 'error' ? friendlyError(text) : text, kind, action }]);
     setTimeout(() => drop(id), action ? 7000 : kind === 'error' ? 6000 : 4000);
   }, [drop]);
   return (

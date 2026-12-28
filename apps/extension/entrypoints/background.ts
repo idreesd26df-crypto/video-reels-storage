@@ -1,4 +1,7 @@
-import { Service } from '../lib/service';
+import { NOTIFIED_KEY, Service } from '../lib/service';
+import { ACCOUNT_KEY, allowedSender } from '../lib/account';
+import { accountIdOf } from '../lib/page-account';
+import { friendlyError } from '../lib/errors';
 import { QueueDB } from '../lib/queue';
 import { chromeKV, chromeSessionKV } from '../lib/storage';
 import { makeClient } from '../lib/supabase';
@@ -22,18 +25,23 @@ export default defineBackground(() => {
     },
   }, undefined, SOURCE, chromeSessionKV());
 
-  chrome.runtime.onMessage.addListener((msg: Msg, _sender, reply) => {
-    if (msg.type === 'open-video') { void openVideo(msg.video_id, msg.url, msg.library_id).then(() => reply({ ok: true, data: null })); return true; }
-    if (msg.type === 'open-web') { void openWeb(msg.path).then(() => reply({ ok: true, data: null })); return true; }
+  chrome.runtime.onMessage.addListener((msg: Msg, sender, reply) => {
+    // Every message gets an answer. Page scripts inside YouTube, TikTok and Instagram may only save, look up and track;
+    // signing in or out, settings and AI keys answer only the extension's own popup and options page.
+    if (!msg || typeof msg !== 'object' || typeof (msg as { type?: unknown }).type !== 'string') { reply({ ok: false, error: 'Unknown message' }); return false; }
+    if (!allowedSender(msg.type, sender, chrome.runtime.id)) { reply({ ok: false, error: 'Not allowed from this page' }); return false; }
+    const failed = (e: unknown) => reply({ ok: false, error: friendlyError(e) });
+    if (msg.type === 'open-video') { void openVideo(msg.video_id, msg.url, msg.library_id).then(() => reply({ ok: true, data: null }), failed); return true; }
+    if (msg.type === 'open-web') { void openWeb(msg.path).then(() => reply({ ok: true, data: null }), failed); return true; }
     service.handle(msg)
       .then((data) => {
         reply({ ok: true, data });
         if (msg.type === 'alerts' && Array.isArray(data)) void refreshBadge(false, data.length);
         // Anything that changes what the count shows refreshes it
         if (['mark-alerts-read', 'sign-in', 'sign-in-google', 'profile-snapshot', 'save', 'save-urls', 'save-url', 'save-product', 'set-default-library', 'set-prefs'].includes(msg.type)) void refreshBadge(false);
-        if (msg.type === 'sign-out') void chrome.action.setBadgeText({ text: '' });
+        if (msg.type === 'sign-out') void clearBadge();
       })
-      .catch((e: unknown) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }));
+      .catch(failed);
     return true; // answer asynchronously
   });
 
@@ -47,6 +55,14 @@ export default defineBackground(() => {
     if (!notify) { clearTimeout(badgeTimer); badgeTimer = setTimeout(() => void paintBadge(false, knownAlerts), 400); return; }
     await paintBadge(true, knownAlerts);
   }
+  /** Signed out: no count, the plain title, and no alert notifications left over from that account. */
+  async function clearBadge() {
+    clearTimeout(badgeTimer);
+    await chrome.action.setBadgeText({ text: '' });
+    await chrome.action.setTitle({ title: 'Video Library' });
+    const ids = Object.keys(await chrome.notifications.getAll().catch(() => ({}))).filter((id) => id.startsWith('vl-alert-'));
+    for (const id of ids) chrome.notifications.clear(id);
+  }
   async function paintBadge(notify: boolean, knownAlerts?: number) {
     const [list, inbox, prefs] = await Promise.all([
       knownAlerts == null || notify ? service.alerts().catch(() => null) : Promise.resolve(null),
@@ -58,7 +74,8 @@ export default defineBackground(() => {
     await chrome.action.setBadgeText({ text: b.text });
     await chrome.action.setTitle({ title: b.title });
     if (!notify || !list) return;
-    const shown: string[] = JSON.parse((await chromeKV.get('vl-notified')) ?? '[]');
+    let shown: string[] = [];
+    try { const v: unknown = JSON.parse((await chromeKV.get(NOTIFIED_KEY)) ?? '[]'); if (Array.isArray(v)) shown = v.filter((x): x is string => typeof x === 'string'); } catch { /* start again */ }
     const fresh = list.filter((a) => !shown.includes(a.id));
     for (const a of fresh.slice(0, 3)) {
       const who = a.video?.handle ? `@${a.video.handle}` : 'A tracked creator';
@@ -67,7 +84,7 @@ export default defineBackground(() => {
         message: `${who}: ${(a.video?.title ?? a.video?.caption ?? 'new post').slice(0, 90)}`, contextMessage: a.libraryName,
       });
     }
-    await chromeKV.set('vl-notified', JSON.stringify([...fresh.map((a) => a.id), ...shown].slice(0, 300)));
+    await chromeKV.set(NOTIFIED_KEY, JSON.stringify([...fresh.map((a) => a.id), ...shown].slice(0, 300)));
   }
   const checkAlerts = refreshBadge;
 
@@ -155,6 +172,13 @@ export default defineBackground(() => {
       chrome.contextMenus.create({ id: 'vl-save-link', title: 'Save link to Video Library', contexts: ['link'], targetUrlPatterns: VIDEO_LINK_PATTERNS });
     });
   }
+
+  // Another account signed in, or the login ran out (the service noticed): the count follows the account now signed in
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes[ACCOUNT_KEY]) return;
+    if (accountIdOf(changes[ACCOUNT_KEY].oldValue) === accountIdOf(changes[ACCOUNT_KEY].newValue)) return; // only the name changed
+    if (changes[ACCOUNT_KEY].newValue == null) void clearBadge(); else void refreshBadge(false);
+  });
 
   chrome.runtime.onInstalled.addListener((details) => {
     makeMenus();

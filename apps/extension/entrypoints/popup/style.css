@@ -72,3 +72,20 @@ body.options { width: auto; }
 html.options-page, body.options { width: auto; min-height: 100vh; background: var(--bg); }
 .options-wrap { max-width: 640px; margin: 0 auto; padding: 32px 20px 64px; display: grid; gap: 20px; }
 .options-wrap .card { padding: 20px; }
+/* Account: round button at the top right, its menu, and the card in Settings (0.8.2) */
+.acct { position: relative; flex: none; }
+.acct-btn { all: unset; display: inline-flex; align-items: center; gap: 2px; height: 28px; padding: 0 2px 0 0; border-radius: 999px; cursor: pointer; color: var(--text-2); }
+.acct-btn svg { width: 12px; height: 12px; }
+.acct-btn:hover .avatar, .acct-btn[aria-expanded="true"] .avatar { box-shadow: 0 0 0 2px var(--accent); }
+.acct-btn:focus-visible { box-shadow: var(--focus); }
+.avatar-sm { width: 24px; height: 24px; font-size: 11px; }
+.acct-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: 240px; display: grid; gap: 2px; padding: 6px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); box-shadow: 0 12px 32px rgba(0,0,0,.18); }
+.acct-who { display: grid; gap: 2px; padding: 6px 8px 8px; border-bottom: 1px solid var(--border); margin-bottom: 4px; min-width: 0; }
+.acct-who strong { font-size: 13px; }
+.acct-item { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px; border-radius: var(--r-sm); font-size: 13px; cursor: pointer; color: var(--text); }
+.acct-item svg { width: 15px; height: 15px; color: var(--text-2); }
+.acct-item:hover, .acct-item:focus-visible { background: var(--surface-2); }
+.acct-item[disabled] { opacity: .6; cursor: progress; }
+.acct-hint { padding: 4px 8px 2px; margin: 0; }
+.account-card .avatar { width: 36px; height: 36px; font-size: 15px; }
+.options-auth .auth { padding: 8px 4px; }

@@ -23,6 +23,13 @@ function reply(body: Record<string, unknown>, status: number, asText: boolean) {
   return new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 }
 
+/** "a•••@example.com": enough to recognise the account, not enough to read it off a phone screen. */
+export function maskEmail(email: string | null | undefined): string | null {
+  if (!email || !email.includes('@')) return null;
+  const [user, domain] = email.split('@');
+  return `${user!.slice(0, 1)}•••@${domain}`;
+}
+
 function when(iso: string | null | undefined) {
   if (!iso) return '';
   const d = new Date(iso);
@@ -61,6 +68,27 @@ Deno.serve(async (req) => {
     }
   } else if (!auth) {
     return reply({ error: 'Sign in, or send your save key in the x-save-key header' }, 401, asText);
+  }
+
+  // "Who is this key for?": the Android app shows it as "Connected as …", so a phone can tell whose save key it holds.
+  // Only the save key's own account is described, and its email only in part.
+  if (body.whoami === true) {
+    if (!uid) return reply({ error: 'Send your save key in the x-save-key header' }, 400, asText);
+    try {
+      const [prof] = await service.select('profiles', `id=eq.${uid}&select=display_name,default_library_id`);
+      const [lib] = prof?.default_library_id ? await service.select('libraries', `id=eq.${prof.default_library_id}&select=name`) : [];
+      let email: string | null = null;
+      try {
+        const res = await fetch(`${base}/auth/v1/admin/users/${uid}`, { headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` }, signal: AbortSignal.timeout(5000) });
+        if (res.ok) email = ((await res.json()) as { email?: string }).email ?? null;
+      } catch { /* the name is enough */ }
+      const name = (prof?.display_name as string | undefined)?.trim() || 'your account';
+      const shown = maskEmail(email);
+      const where = lib?.name ? ` · saves go to ${lib.name}` : '';
+      return reply({ name, email: shown, library_name: lib?.name ?? null, message: `Connected as ${name}${shown ? ` (${shown})` : ''}${where}` }, 200, asText);
+    } catch {
+      return reply({ error: 'The library is slow to answer right now. Try again in a moment.', retry: true }, 503, asText);
+    }
   }
 
   const anonRest = auth ? new Rest(base, Deno.env.get('SUPABASE_ANON_KEY')!, auth, DB_TIMEOUT_MS) : null;

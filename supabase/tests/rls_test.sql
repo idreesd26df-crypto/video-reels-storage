@@ -379,5 +379,29 @@ update profiles set default_library_id = null where id = auth.uid();
 delete from libraries where id in ('11111111-1111-1111-1111-11111111181a', '11111111-1111-1111-1111-11111111181b');
 reset role;
 
+-- v0.8.2: saving a video again brings back one that was removed (archived) or that came from competitor tracking,
+-- through the extension (save_video) and the phone/web path (save_link). Made-up ids only.
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into libraries (id, name, owner_id) values ('11111111-1111-1111-1111-11111111182a', 'resave', '00000000-0000-0000-0000-00000000000a');
+select save_video('{"library_id":"11111111-1111-1111-1111-11111111182a","platform":"youtube","platform_id":"resaveVID01","format":"long","url":"https://www.youtube.com/watch?v=resaveVID01","notes":"first note","client_id":"55555555-5555-5555-5555-55555555821a"}');
+update videos set archived_at = now() where platform_id = 'resaveVID01';
+select save_video('{"library_id":"11111111-1111-1111-1111-11111111182a","platform":"youtube","platform_id":"resaveVID01","format":"long","url":"https://www.youtube.com/watch?v=resaveVID01","notes":"second note","client_id":"55555555-5555-5555-5555-55555555821b"}');
+select pg_temp.check((select archived_at is null from videos where platform_id = 'resaveVID01'), 'v0.8.2: saving a removed video again brings it back');
+select pg_temp.check((select notes from videos where platform_id = 'resaveVID01') = E'first note\nsecond note', 'v0.8.2: a note typed when saving again is kept under the old one');
+insert into videos (library_id, platform, platform_id, format, url, source, saved_via, client_id) values
+  ('11111111-1111-1111-1111-11111111182a', 'tiktok', '7400000000000000821', 'short', 'https://www.tiktok.com/@made.up/video/7400000000000000821', 'tracked', 'tracked', gen_random_uuid()),
+  ('11111111-1111-1111-1111-11111111182a', 'tiktok', '7400000000000000822', 'short', 'https://www.tiktok.com/@made.up/video/7400000000000000822', 'tracked', 'tracked', gen_random_uuid());
+select save_video('{"library_id":"11111111-1111-1111-1111-11111111182a","platform":"tiktok","platform_id":"7400000000000000821","format":"short","url":"https://www.tiktok.com/@made.up/video/7400000000000000821","client_id":"55555555-5555-5555-5555-55555555821c"}');
+select pg_temp.check((select source = 'saved' and saved_by = auth.uid() and saved_via = 'extension' from videos where platform_id = '7400000000000000821'), 'v0.8.2: saving a tracked post makes it a saved video of the member');
+select pg_temp.check((save_link('{"library_id":"11111111-1111-1111-1111-11111111182a","platform":"tiktok","platform_id":"7400000000000000822","format":"short","url":"https://www.tiktok.com/@made.up/video/7400000000000000822","saved_via":"android"}')->>'status') = 'saved', 'v0.8.2: a phone save of a tracked post answers saved');
+select pg_temp.check((select source = 'saved' and in_inbox and saved_via = 'android' from videos where platform_id = '7400000000000000822'), 'v0.8.2: it joins the library in the Inbox');
+update videos set archived_at = now(), in_inbox = false where platform_id = '7400000000000000822';
+select pg_temp.check((save_link('{"library_id":"11111111-1111-1111-1111-11111111182a","platform":"tiktok","platform_id":"7400000000000000822","format":"short","url":"https://www.tiktok.com/@made.up/video/7400000000000000822"}')->>'status') = 'saved', 'v0.8.2: a phone save of a removed video answers saved');
+select pg_temp.check((select archived_at is null and in_inbox from videos where platform_id = '7400000000000000822'), 'v0.8.2: and it is back, in the Inbox');
+select pg_temp.check((save_link('{"library_id":"11111111-1111-1111-1111-11111111182a","platform":"tiktok","platform_id":"7400000000000000822","format":"short","url":"https://www.tiktok.com/@made.up/video/7400000000000000822"}')->>'status') = 'exists', 'v0.8.2: a video that is in the library still answers exists');
+delete from libraries where id = '11111111-1111-1111-1111-11111111182a';
+reset role;
+
 select 'ALL ROLE TESTS PASSED' as result;
 

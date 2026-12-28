@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { Bell, CalendarDays, Clapperboard, KanbanSquare, LogOut, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu, Trophy, AlertCircle, Quote, CalendarRange } from 'lucide-react';
+import { Bell, CalendarDays, Clapperboard, KanbanSquare, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu, Trophy, AlertCircle, Quote, CalendarRange } from 'lucide-react';
 import { connectBuiltIn, googleEnabled, loadWebConfig, refreshBuiltIn, rememberInvite, sb, takeRememberedInvite } from './lib/client';
 import { go, parseHash, useRoute } from './lib/router';
 import { libraryForVideo } from './lib/current-library';
@@ -10,6 +10,9 @@ import { isShareToken } from './lib/share-token';
 import { useUnreadAlerts } from './lib/alerts';
 import { startOutbox, useOutbox } from './lib/use-outbox';
 import { outboxCounts } from './lib/outbox';
+import { AccountActions, AccountCard } from './ui/account';
+import { signedOutText, storedSession, takeSignedOut } from './lib/account';
+import { friendlyError, withTimeout } from '@vl/core';
 
 /**
  * Each page is its own download, fetched the first time it opens (the app used to load every page up front).
@@ -54,9 +57,14 @@ function Root() {
 
   useEffect(() => {
     if (!connected) return;
-    sb().auth.getSession().then(({ data }) => setSession(data.session));
+    // Offline with a login that needs renewing, getSession() tries the network for up to 30 s: after 4 s the stored
+    // login is used (saves wait in the outbox), instead of a spinner. A failure shows the sign-in screen, not a spinner.
+    let live = true;
+    withTimeout(sb().auth.getSession(), 4000)
+      .then(({ data }) => { if (live) setSession(data.session ?? storedSession()); })
+      .catch(() => { if (live) setSession(storedSession()); });
     const { data } = sb().auth.onAuthStateChange((_e, s) => setSession(s));
-    return () => data.subscription.unsubscribe();
+    return () => { live = false; data.subscription.unsubscribe(); };
   }, [connected]);
 
   // First start on this device: get the library's public key by itself, then go straight to sign-in
@@ -107,22 +115,27 @@ function Auth() {
   const [msg, setMsg] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const inviting = location.hash.startsWith('#/invite/');
   const [google, setGoogle] = useState(false);
+  // After Sign out or Switch account: who was signed out, and whether saves wait for that account
+  const [signedOut] = useState(() => takeSignedOut());
   useEffect(() => { void googleEnabled().then(setGoogle); }, []);
   // A Google sign-in that failed comes back with ?error_description=...
   useEffect(() => {
     const q = new URLSearchParams(location.search);
     const problem = q.get('error_description') ?? q.get('error');
-    if (problem) { setError(`Google sign-in failed: ${problem.slice(0, 200)}`); history.replaceState(null, '', location.pathname + location.hash); }
+    if (problem) { setError(`Google sign-in failed: ${friendlyError(problem.slice(0, 200))}`); history.replaceState(null, '', location.pathname + location.hash); }
   }, []);
   async function withGoogle() {
     setError(''); setBusy(true);
     // Read the address now, not at first render: the invite link may have been opened after this page
     if (location.hash.startsWith('#/invite/')) rememberInvite(location.hash.split('/')[2] ?? null);
-    const { error } = await sb().auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${location.origin}${location.pathname}` } });
-    if (error) { setError(error.message); setBusy(false); }
+    // select_account: Google shows its account list every time, so another Google account can be picked (it used to
+    // sign the last one straight back in, which made switching accounts impossible)
+    const { error } = await sb().auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${location.origin}${location.pathname}`, queryParams: { prompt: 'select_account' } } });
+    if (error) { setError(friendlyError(error.message)); setBusy(false); }
   }
   return (
-    <AuthCard title={mode === 'in' ? 'Welcome back' : 'Create your account'} sub={inviting ? 'Sign in or create an account to join the shared library.' : 'Save and share competitor videos with your team.'}>
+    <AuthCard title={mode === 'in' ? (signedOut?.switching ? 'Sign in with another account' : 'Welcome back') : 'Create your account'} sub={inviting ? 'Sign in or create an account to join the shared library.' : 'Save and share competitor videos with your team.'}>
+      {signedOut && mode === 'in' && <Notice kind="info">{signedOutText(signedOut)}</Notice>}
       {google && (
         <div className="stack">
           <button type="button" className="btn btn-secondary btn-lg btn-google" onClick={withGoogle} disabled={busy}><GoogleMark /> Continue with Google</button>
@@ -133,10 +146,10 @@ function Auth() {
         e.preventDefault(); setError(''); setMsg(''); setBusy(true);
         if (mode === 'in') {
           const { error } = await sb().auth.signInWithPassword({ email: email.trim(), password });
-          if (error) setError(error.message);
+          if (error) setError(friendlyError(error.message));
         } else {
           const { data, error } = await sb().auth.signUp({ email: email.trim(), password, options: { data: { display_name: name.trim() } } });
-          if (error) setError(error.message); else if (!data.session) setMsg('Check your email to confirm your account, then sign in.');
+          if (error) setError(friendlyError(error.message)); else if (!data.session) setMsg('Check your email to confirm your account, then sign in.');
         }
         setBusy(false);
       }}>
@@ -175,7 +188,7 @@ const NAV = [
 ];
 
 function Shell() {
-  const { libraries, library, setLibraryId, displayName, email, reloadLibraries, userId } = useSession();
+  const { libraries, librariesError, library, setLibraryId, displayName, email, reloadLibraries, userId } = useSession();
   const route = useRoute();
   const toast = useToast();
   const page = route[0] ?? 'library';
@@ -227,6 +240,13 @@ function Shell() {
     })();
   }, [route[0], route[1]]);
 
+  if (libraries === null && librariesError) return (
+    <AuthCard title="Couldn't open your libraries" sub={librariesError}>
+      <button type="button" className="btn btn-primary btn-lg" onClick={() => void reloadLibraries().catch(() => undefined)}>Try again</button>
+      <div className="small faint">Signed in as {email}</div>
+      <AccountActions />
+    </AuthCard>
+  );
   if (libraries === null) return <div className="auth-wrap"><Spinner /></div>;
   if (page === 'study' && library) return <PageBoundary><Suspense fallback={<PageLoading />}><StudyPage key={library.id} folderId={route[1]} /></Suspense></PageBoundary>;
   if (libraries.length === 0 && page !== 'settings') return <FirstLibrary />;
@@ -250,7 +270,7 @@ function Shell() {
         <div className="sidebar-foot">
           <Avatar name={displayName} />
           <div className="grow"><div className="ellipsis small" style={{ fontWeight: 600 }}>{displayName}</div><div className="ellipsis faint small">{email}</div></div>
-          <button className="btn btn-ghost btn-icon" onClick={() => sb().auth.signOut()} aria-label="Sign out" title="Sign out"><LogOut /></button>
+          <AccountActions compact />
         </div>
       </nav>
       <main className="content" id="main">
@@ -320,7 +340,8 @@ function MorePage() {
   const { displayName, email } = useSession();
   return (
     <div className="page page-narrow">
-      <header className="page-head"><div><h1>More</h1><p className="muted">{displayName} · {email}</p></div></header>
+      <header className="page-head"><div><h1>More</h1></div></header>
+      <AccountCard name={displayName} email={email} />
       <div className="card stack more-library"><LibraryPicker /></div>
       <ul className="more-list card">
         {NAV.filter((n) => !['save', 'inbox', 'library', 'alerts'].includes(n.path)).map(({ path, label, icon: Icon }) => (
@@ -328,14 +349,13 @@ function MorePage() {
         ))}
         <li><a href="#/study"><Clapperboard aria-hidden /> Study mode</a></li>
         <li><a href="#/phone-setup"><PlusCircle aria-hidden /> Save from your phone</a></li>
-        <li><button className="link-btn danger-text" onClick={() => sb().auth.signOut()}><LogOut aria-hidden /> Sign out</button></li>
       </ul>
     </div>
   );
 }
 
 function FirstLibrary() {
-  const { userId, reloadLibraries, setLibraryId } = useSession();
+  const { userId, reloadLibraries, setLibraryId, email } = useSession();
   const [name, setName] = useState(''); const [error, setError] = useState('');
   return (
     <AuthCard title="Create your first library" sub="A library is a shared swipe file. You can invite friends to it next.">
@@ -350,7 +370,8 @@ function FirstLibrary() {
         {error && <Notice>{error}</Notice>}
         <button className="btn btn-primary btn-lg" type="submit"><Plus /> Create library</button>
       </form>
-      <button className="link-btn small faint" onClick={() => sb().auth.signOut()}>Sign out</button>
+      <div className="small faint">Signed in as {email}</div>
+      <AccountActions />
     </AuthCard>
   );
 }

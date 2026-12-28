@@ -35,6 +35,8 @@ public final class SaverAccess {
   public static String label(String s) { return Recent.label(s); }
   /** {status, message} of one request carrying a note. */
   public static Object[] sendNote(String addr, String key, String text, String note, int connectMs, int readMs) { Outbox.Result r = Saver.send(addr, key, text, "android", note, connectMs, readMs); return new Object[] { r.status, r.message }; }
+  /** {status, message} of a "whose key is this?" request. */
+  public static Object[] whoami(String addr, String key, int connectMs, int readMs) { Outbox.Result r = Saver.whoami(addr, key, connectMs, readMs); return new Object[] { r.status, r.message }; }
   public static final class RecentBox {
     private final String[] cell = { "[]" };
     private final Recent r = new Recent(new Recent.Store() { public String read() { return cell[0]; } public void write(String v) { cell[0] = v; } });

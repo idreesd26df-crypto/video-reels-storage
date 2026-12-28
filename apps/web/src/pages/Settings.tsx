@@ -8,12 +8,19 @@ import { useSession } from '../lib/session';
 import { go } from '../lib/router';
 import { Field, useToast } from '../ui/kit';
 import { PhoneSettings } from './PhoneSettings';
+import { AccountCard } from '../ui/account';
+
+/** Who is signed in, with Switch account and Sign out (on phones too, where the sidebar is hidden). */
+function Account() {
+  const { displayName, email } = useSession();
+  return <AccountCard name={displayName || email} email={email} />;
+}
 
 export function SettingsPage({ creating }: { creating?: boolean }) {
   return (
     <div className="page page-narrow">
       <header className="page-head"><div><h1>{creating ? 'New library' : 'Settings'}</h1>{!creating && <p className="muted">Your profile, alerts, AI and how the app looks.</p>}</div></header>
-      {creating ? <NewLibrary /> : (<><Profile /><LibrarySettings /><PhoneSettings /><Ai /><Look /></>)}
+      {creating ? <NewLibrary /> : (<><Account /><Profile /><LibrarySettings /><PhoneSettings /><Ai /><Look /></>)}
     </div>
   );
 }

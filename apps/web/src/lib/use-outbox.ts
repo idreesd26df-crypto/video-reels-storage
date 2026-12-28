@@ -1,12 +1,14 @@
 // The app's one outbox, wired to the browser: sends on start, when the connection comes back, when the app
 // comes to the front, and when another tab adds something.
 import { useSyncExternalStore } from 'react';
-import { createOutbox, OUTBOX_KEY, type Outbox } from './outbox';
-import { saveLink, takeLegacyQueue } from './phone';
+import { useMemo } from 'react';
+import { createOutbox, OUTBOX_KEY, visibleTo, type Outbox } from './outbox';
+import { saveLink, storedUser, takeLegacyQueue } from './phone';
 
 let box: Outbox | null = null;
 export function outbox(): Outbox {
-  box ??= createOutbox({ send: (r) => saveLink(r), storage: localStorage });
+  // Saves go out only with the login of the account that made them (another account may sign in on this browser)
+  box ??= createOutbox({ send: (r) => saveLink(r), storage: localStorage, owner: () => storedUser()?.id ?? null });
   return box;
 }
 
@@ -28,6 +30,9 @@ export function startOutbox(): () => void {
 
 export function useOutbox() {
   const b = outbox();
-  const items = useSyncExternalStore(b.subscribe, b.items, b.items);
+  const all = useSyncExternalStore(b.subscribe, b.items, b.items);
+  // Only this account's saves are listed; another account's wait unseen until it signs in again
+  const me = storedUser()?.id ?? null;
+  const items = useMemo(() => visibleTo(all, me), [all, me]);
   return { items, box: b };
 }

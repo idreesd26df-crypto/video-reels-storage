@@ -12,6 +12,7 @@ import { TagField } from './TagField';
 import { Notice } from './ui';
 import { SettingsForm } from './Settings';
 import { InboxLink, SearchTab, TrackCard } from './Extras';
+import { AccountMenu, Brand, SignIn } from './Auth';
 
 /** Same short counts as the web app (6.28B, 32.5M, 12.3K). */
 const fmt = (n: number | undefined) => formatCount(n);
@@ -58,21 +59,9 @@ export function App() {
   useEffect(() => { void refresh(); }, [refresh]);
   if (!state) return <div className="auth">{error ? <Notice kind="error">{error}</Notice> : <span className="row muted"><span className="spinner" /> Loading…</span>}</div>;
   if (!state.configured) return <Unreachable onRetry={refresh} />;
-  if (!state.signedIn) return <SignIn onDone={refresh} />;
+  if (!state.signedIn) return <SignIn onDone={refresh} state={state} />;
   return <Main state={state} onChange={refresh} />;
 }
-
-function GoogleMark() {
-  return (
-    <svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true">
-      <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/>
-      <path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
-      <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/>
-      <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/>
-    </svg>
-  );
-}
-function Brand() { return <div className="row"><span className="logo"><Bookmark /></span><strong>Video Library</strong></div>; }
 
 /** First start couldn't get the library's public key (offline, or the config server didn't answer). */
 function Unreachable({ onRetry }: { onRetry: () => Promise<unknown> }) {
@@ -82,46 +71,6 @@ function Unreachable({ onRetry }: { onRetry: () => Promise<unknown> }) {
       <Brand />
       <div className="stack-sm"><h1>Couldn't reach Video Library</h1><p className="muted small">Check your connection.</p></div>
       <button type="button" className="btn btn-primary btn-lg" disabled={busy} onClick={async () => { setBusy(true); await onRetry(); setBusy(false); }}>{busy ? <span className="spinner" /> : 'Try again'}</button>
-    </div>
-  );
-}
-
-function SignIn({ onDone }: { onDone: () => void }) {
-  const [mode, setMode] = useState<'in' | 'up'>('in');
-  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [name, setName] = useState('');
-  const [msg, setMsg] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
-  const [google, setGoogle] = useState(false);
-  useEffect(() => { void ask<boolean>({ type: 'google-available' }).then(setGoogle).catch(() => setGoogle(false)); }, []);
-  return (
-    <div className="auth">
-      <Brand />
-      <div className="stack-sm"><h1>{mode === 'in' ? 'Welcome back' : 'Create your account'}</h1><p className="muted small">Use the same account as the web app.</p></div>
-      {google && (
-        <>
-          <button type="button" className="btn btn-secondary btn-lg btn-google" disabled={busy} onClick={async () => {
-            setError(''); setBusy(true);
-            try { await ask({ type: 'sign-in-google' }); onDone(); } catch (err) { setError((err as Error).message); }
-            setBusy(false);
-          }}><GoogleMark /> Continue with Google</button>
-          <div className="or"><span>or use email</span></div>
-        </>
-      )}
-      <form className="stack" onSubmit={async (e) => {
-        e.preventDefault(); setError(''); setMsg(''); setBusy(true);
-        try {
-          if (mode === 'in') { await ask({ type: 'sign-in', email, password }); onDone(); }
-          else { const r = await ask<{ needsConfirmation: boolean }>({ type: 'sign-up', email, password, displayName: name }); if (r.needsConfirmation) setMsg('Check your email to confirm, then sign in.'); else onDone(); }
-        } catch (err) { setError((err as Error).message); }
-        setBusy(false);
-      }}>
-        {mode === 'up' && <label className="field"><span className="label">Your name</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} required maxLength={60} /></label>}
-        <label className="field"><span className="label">Email</span><input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" /></label>
-        <label className="field"><span className="label">Password</span><input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} autoComplete={mode === 'in' ? 'current-password' : 'new-password'} /></label>
-        {error && <Notice kind="error">{error}</Notice>}
-        {msg && <Notice kind="success">{msg}</Notice>}
-        <button className="btn btn-primary btn-lg" type="submit" disabled={busy}>{busy ? <span className="spinner" /> : mode === 'in' ? 'Sign in' : 'Create account'}</button>
-      </form>
-      <button type="button" className="link-btn small" onClick={() => setMode(mode === 'in' ? 'up' : 'in')}>{mode === 'in' ? 'New here? Create an account' : 'Have an account? Sign in'}</button>
     </div>
   );
 }
@@ -153,6 +102,7 @@ function Main({ state, onChange }: { state: State; onChange: () => void }) {
             </button>
           ))}
         </nav>
+        <AccountMenu state={state} onChange={onChange} />
       </header>
       <div className="pop-body">
         {tab === 'save' && <SaveTab state={state} />}
@@ -231,6 +181,7 @@ function SaveTab({ state }: { state: State }) {
   return (
     <>
       {state.queue.pending > 0 && <Notice kind="info">{state.queue.pending} saved offline, waiting to send.</Notice>}
+      <HeldSaves count={state.queue.held ?? 0} />
       <InboxLink state={state} />
       {read === null && tabRead?.url && <TrackCard url={tabRead.url} />}
       {read === undefined && <div className="preview"><div className="preview-thumb skeleton" /><div className="grow stack-sm"><div className="skeleton" style={{ height: 14 }} /><div className="skeleton" style={{ height: 12, width: '60%' }} /></div></div>}
@@ -291,6 +242,22 @@ function SaveTab({ state }: { state: State }) {
         </form>
       )}
     </>
+  );
+}
+
+/** Saves another account made on this computer: kept for it (never sent as you), or removed here. */
+function HeldSaves({ count }: { count: number }) {
+  const [left, setLeft] = useState(count);
+  const [sure, setSure] = useState(false);
+  useEffect(() => setLeft(count), [count]);
+  if (left <= 0) return null;
+  return (
+    <Notice kind="info">
+      {left} save{left === 1 ? '' : 's'} made with another account on this computer {left === 1 ? 'waits' : 'wait'} for that account to sign in again. {left === 1 ? "It isn't" : "They aren't"} sent as you.{' '}
+      {sure
+        ? <><button type="button" className="link-btn small" onClick={async () => { await ask({ type: 'discard-held' }).catch(() => undefined); setLeft(0); }}>Remove {left === 1 ? 'it' : 'them'}</button> · <button type="button" className="link-btn small" onClick={() => setSure(false)}>Keep</button></>
+        : <button type="button" className="link-btn small" onClick={() => setSure(true)}>Remove…</button>}
+    </Notice>
   );
 }
 

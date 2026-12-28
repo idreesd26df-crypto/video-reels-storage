@@ -7,7 +7,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { fetchBuiltInConfig, isBuiltInProject } from '@vl/core';
 import type { LibrarySource } from './built-in';
 import { loadConfig, saveConfig, validateConfig, type Config } from './config';
-import { counts, enqueue, flush, PermanentError, type QueueDB } from './queue';
+import { claimUnowned, counts, enqueue, flush, ownedBy, PermanentError, type QueueDB } from './queue';
+import { ACCOUNT_KEY, LAST_ACCOUNT_KEY, memberFrom, sessionStorageKey, storedMember, type LastAccount, type Member } from './account';
+import { friendlyError, SIGNED_OUT, UNREACHABLE } from './errors';
 import { memoryKV, type KV } from './storage';
 import type { AccountStatus, AlertItem, Folder, KnownVideo, Library, LinkOutcome, Msg, Prefs, ProductOutcome, ProductSaveRequest, RecentItem, SaveOutcome, SaveRequest, State, Tag, TrackOutcome } from './messages';
 
@@ -27,7 +29,11 @@ const ENRICH_MAX_AGE_MS = 3600_000;
 const ACCOUNT_FRESH_MS = 15_000;
 /** Longest a save waits to hear the account's current library before using the last one known. */
 const ACCOUNT_WAIT_MS = 1500;
-export const UNREACHABLE = "Couldn't reach Video Library. Check your connection.";
+export { UNREACHABLE } from './errors';
+/** Alert ids a notification was shown for (the background's list); another account starts it again. */
+export const NOTIFIED_KEY = 'vl-notified';
+/** How often the account's display name is read again from its profile. */
+const NAME_FRESH_MS = 10 * 60_000;
 
 /** Time limits for every wait in a save, so the Save button never spins forever. */
 export const TIMEOUTS = { session: 4000, libraries: 4000, save: 12000, lookup: 4000, transcript: 8000, recent: 5000 };
@@ -58,14 +64,41 @@ export class Service {
     private source: LibrarySource | null = null, private session: KV = memoryKV()) {}
   private account: { at: number; id: string | null } | null = null;
   private enrichLock: Promise<unknown> = Promise.resolve();
+  private signingOut = false;
+  private nameAt = 0;
   private enriching = new Set<string>();
 
   private async sb(): Promise<SupabaseClient> {
     if (this.client) return this.client;
     const config = await this.connection();
     if (!config) throw new Error(UNREACHABLE);
-    this.client ??= this.makeClient(config, this.kv);
+    if (!this.client) {
+      this.client = this.makeClient(config, this.kv);
+      this.watchAuth(this.client);
+    }
     return this.client;
+  }
+
+  /**
+   * A login that can no longer be renewed (signed out everywhere, password changed, or the account removed) ends with
+   * SIGNED_OUT from supabase-js: the cached libraries, "Saved" labels and picked library of that account go too.
+   * The callback must not call supabase-js itself (it runs inside its lock), so it only touches this extension's storage.
+   */
+  private watchAuth(client: SupabaseClient) {
+    try {
+      (client.auth as { onAuthStateChange?: SupabaseClient['auth']['onAuthStateChange'] }).onAuthStateChange?.((event) => {
+        if (event === 'SIGNED_OUT') void this.noteSignedOut().catch(() => undefined);
+      });
+    } catch { /* a test client without events */ }
+  }
+
+  private async noteSignedOut() {
+    const before = await this.cachedMember();
+    if (!before) return;
+    await this.resetAccountData();
+    await this.kv.remove(ACCOUNT_KEY);
+    // An explicit sign-out writes its own reason; anything else means the login ran out
+    if (!this.signingOut && !(await this.kv.get(LAST_ACCOUNT_KEY))) await this.kv.set(LAST_ACCOUNT_KEY, JSON.stringify({ email: before.email, reason: 'expired' } satisfies LastAccount));
   }
 
   /**
@@ -108,29 +141,136 @@ export class Service {
   /** configured: false means the library couldn't be reached (offline, or the config server didn't answer). */
   async state(): Promise<State> {
     const config = await this.connection();
-    const queue = await counts(this.db);
-    if (!config) return { configured: false, signedIn: false, queue };
-    const { data } = await (await this.sb()).auth.getSession();
+    if (!config) return { configured: false, signedIn: false, queue: await counts(this.db, null) };
+    const m = await this.noteMember(await this.member());
+    const [queue, after, last] = await Promise.all([counts(this.db, m?.id ?? null), loadConfig(this.kv), m ? Promise.resolve(null) : this.lastAccount()]);
     return {
-      configured: true, signedIn: !!data.session, email: data.session?.user.email,
-      defaultLibraryId: config.defaultLibraryId, webAppUrl: config.webAppUrl, queue,
+      configured: true, signedIn: !!m, email: m?.email ?? undefined, userId: m?.id, displayName: m?.name ?? undefined,
+      defaultLibraryId: after?.defaultLibraryId, webAppUrl: config.webAppUrl, queue, lastAccount: last,
     };
+  }
+
+  /**
+   * The signed-in member, from the login kept in this browser (no network, 4 s at most). When supabase-js can't answer
+   * in time (offline with a login that needs renewing tries the network for up to 30 s), the stored login is read
+   * directly, so saves made offline still know whose they are. Null when nobody is signed in.
+   */
+  async member(): Promise<Member | null> {
+    const config = await this.connection();
+    if (!config) return null;
+    const sb = await this.sb();
+    let m: Member | null = null;
+    try {
+      const { data } = await withTimeout(sb.auth.getSession(), TIMEOUTS.session);
+      if (data.session) {
+        m = memberFrom(data.session.user);
+        // Older stored logins may lack the user object: ask the server once
+        if (!m) m = memberFrom((await withTimeout(sb.auth.getUser(), TIMEOUTS.session).catch(() => ({ data: { user: null } }))).data.user);
+      }
+    } catch { /* too slow: the stored login below */ }
+    return m ?? storedMember(this.kv, config.supabaseUrl);
+  }
+
+  private async cachedMember(): Promise<Member | null> {
+    try { return memberFrom(JSON.parse((await this.kv.get(ACCOUNT_KEY)) ?? 'null')); } catch { return null; }
+  }
+
+  private async lastAccount(): Promise<LastAccount | null> {
+    try {
+      const j = JSON.parse((await this.kv.get(LAST_ACCOUNT_KEY)) ?? 'null') as LastAccount | null;
+      return j && ['signed-out', 'switching', 'expired'].includes(j.reason) ? { email: typeof j.email === 'string' ? j.email : null, reason: j.reason } : null;
+    } catch { return null; }
+  }
+
+  /**
+   * Remembers who is signed in. When it's someone else than before (or nobody), everything cached for the previous
+   * account is dropped first: libraries, "already saved" answers, folders and tags, the picked library, alert
+   * notifications. The first run after an update adopts what is there (it belongs to whoever is signed in).
+   * Answers the member with their display name (from their profile, read again every 10 minutes).
+   */
+  private async noteMember(m: Member | null): Promise<Member | null> {
+    const before = await this.cachedMember();
+    if (before && before.id !== m?.id) await this.resetAccountData();
+    if (!m) {
+      if (before) {
+        await this.kv.remove(ACCOUNT_KEY);
+        if (!(await this.kv.get(LAST_ACCOUNT_KEY))) await this.kv.set(LAST_ACCOUNT_KEY, JSON.stringify({ email: before.email, reason: 'expired' } satisfies LastAccount));
+      }
+      return null;
+    }
+    const next: Member = { ...m, name: (before?.id === m.id ? before.name : null) ?? m.name };
+    if (JSON.stringify(next) !== JSON.stringify(before)) await this.kv.set(ACCOUNT_KEY, JSON.stringify(next));
+    if (await this.kv.get(LAST_ACCOUNT_KEY)) await this.kv.remove(LAST_ACCOUNT_KEY);
+    if (Date.now() - this.nameAt > NAME_FRESH_MS || before?.id !== m.id) void this.refreshName(m.id);
+    return next;
+  }
+
+  /** The name the member chose in the web app (profiles.display_name), shown in the account menu. */
+  private async refreshName(id: string) {
+    this.nameAt = Date.now();
+    try {
+      const sb = await this.sb();
+      const { data, error } = await withTimeout(sb.from('profiles').select('display_name').eq('id', id).maybeSingle(), TIMEOUTS.lookup);
+      const name = (data as { display_name?: string | null } | null)?.display_name?.trim();
+      if (error || !name) return;
+      const cur = await this.cachedMember();
+      if (cur?.id === id && cur.name !== name) await this.kv.set(ACCOUNT_KEY, JSON.stringify({ ...cur, name: name.slice(0, 80) }));
+    } catch { this.nameAt = 0; }
+  }
+
+  /** Drops everything this browser keeps for one account (the outbox keeps its saves, each marked with its owner). */
+  private async resetAccountData() {
+    this.libsCache = null; this.known.clear(); this.extrasCache.clear(); this.account = null; this.nameAt = 0;
+    await this.session.remove(PICKED_KEY).catch(() => undefined);
+    const config = await loadConfig(this.kv);
+    if (config?.defaultLibraryId) { const { defaultLibraryId: _drop, ...rest } = config; await saveConfig(this.kv, rest); }
+    await Promise.all([ENRICH_KEY, SNAP_KEY, NOTIFIED_KEY].map((k) => this.kv.remove(k)));
   }
 
   async signIn(email: string, password: string) {
     const { error } = await (await this.sb()).auth.signInWithPassword({ email: email.trim(), password });
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(friendlyError(error.message));
+    await this.noteMember(await this.member());
   }
 
   async signUp(email: string, password: string, displayName: string) {
     const { data, error } = await (await this.sb()).auth.signUp({
       email: email.trim(), password, options: { data: { display_name: displayName.trim() } },
     });
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(friendlyError(error.message));
+    if (data.session) await this.noteMember(await this.member());
     return { needsConfirmation: !data.session };
   }
 
-  async signOut() { await (await this.sb()).auth.signOut(); }
+  /**
+   * Signs this browser out (scope local: the web app and phones stay signed in; it used to sign out every device, and
+   * offline it did nothing at all). The stored login goes even when the library can't be reached. Saves still waiting
+   * in the outbox stay, marked as this account's, and are sent only when it signs in again. `switching` only changes
+   * what the sign-in screen says next.
+   */
+  async signOut(switching = false): Promise<void> {
+    const config = await this.connection();
+    const m = await this.member();
+    if (m) await claimUnowned(this.db, m);
+    this.signingOut = true;
+    try {
+      const sb = await this.sb();
+      await withTimeout(sb.auth.signOut({ scope: 'local' }), TIMEOUTS.session).catch(() => undefined);
+      const key = config ? sessionStorageKey(config.supabaseUrl) : null;
+      if (key && (await this.kv.get(key)) !== null) await this.kv.remove(key);
+    } finally { this.signingOut = false; }
+    await this.resetAccountData();
+    await this.kv.remove(ACCOUNT_KEY);
+    await this.kv.set(LAST_ACCOUNT_KEY, JSON.stringify({ email: m?.email ?? null, reason: switching ? 'switching' : 'signed-out' } satisfies LastAccount));
+  }
+
+  /** Deletes saves that wait for another account to sign in (a shared computer). Answers how many went. */
+  async discardHeld(): Promise<number> {
+    const m = await this.member();
+    const ids = (await this.db.queue.toArray()).filter((i) => !ownedBy(i, m?.id ?? '')).map((i) => i.client_id);
+    await this.db.queue.bulkDelete(ids);
+    return ids.length;
+  }
 
   /** True when Google sign-in is turned on in this Supabase project. */
   async googleAvailable(): Promise<boolean> {
@@ -147,7 +287,9 @@ export class Service {
     if (!this.oauth) throw new Error('Google sign-in is not available here');
     const sb = await this.sb();
     const redirectTo = this.oauth.redirectUrl();
-    const { data, error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo, skipBrowserRedirect: true } });
+    // select_account: Google always shows its account list, so "Switch account" can pick another Google account
+    // (chrome.identity keeps Google's own sign-in, which otherwise signs the last account straight back in)
+    const { data, error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo, skipBrowserRedirect: true, queryParams: { prompt: 'select_account' } } });
     if (error || !data?.url) throw new Error(error?.message ?? 'Could not start Google sign-in');
     const config = await loadConfig(this.kv);
     if (!config || !data.url.startsWith(`${config.supabaseUrl}/auth/v1/authorize`)) throw new Error('Unexpected sign-in address');
@@ -162,7 +304,8 @@ export class Service {
     const code = params.get('code');
     if (!code) throw new Error('Google sign-in did not return a code');
     const ex = await sb.auth.exchangeCodeForSession(code);
-    if (ex.error) throw new Error(ex.error.message);
+    if (ex.error) throw new Error(friendlyError(ex.error.message));
+    await this.noteMember(await this.member());
   }
 
   /** The signed-in member's id from the stored session (no network call), with a time limit. */
@@ -198,10 +341,9 @@ export class Service {
 
   async createLibrary(name: string): Promise<Library> {
     const sb = await this.sb();
-    const { data: u } = await sb.auth.getUser();
-    if (!u.user) throw new Error('Sign in first');
+    const owner = await this.userId();
     const id = this.uuid();
-    const { error } = await sb.from('libraries').insert({ id, name: name.trim(), owner_id: u.user.id });
+    const { error } = await withTimeout(sb.from('libraries').insert({ id, name: name.trim(), owner_id: owner }), TIMEOUTS.save, SLOW);
     if (error) throw new Error(error.message);
     this.libsCache = null;
     await this.pickLibrary(id);
@@ -287,22 +429,27 @@ export class Service {
     if ('error' in target) return { ok: false, error: target.error };
     const payload = this.payloadFor(req, target.library_id);
     if ('error' in payload) return { ok: false, error: payload.error };
-    await enqueue(this.db, payload);
+    // Shown in the Library already (the page button looked it up): the answer says "Already in", not "Saved to"
+    const before = this.known.get(`${target.library_id}:${payload.platform}:${payload.platform_id}`)?.value ?? null;
+    await enqueue(this.db, payload, target.member);
     const r = await this.sendNow();
-    const outcome = await this.outcomeOf(payload, target, r);
+    const outcome = await this.outcomeOf(payload, target, r, before?.videoId);
     if (outcome.ok && outcome.status === 'saved' && req.transcript?.trim()) void this.saveTranscript(outcome.videoId, req.transcript);
     return outcome;
   }
 
   /** The library a save goes to, checked against the member's libraries when they can be had in time (the server still checks). */
-  private async saveTarget(wanted?: string): Promise<{ library_id: string; lib: Library | undefined } | { error: string }> {
+  private async saveTarget(wanted?: string): Promise<{ library_id: string; lib: Library | undefined; member: Member } | { error: string }> {
+    // Signed out: say so at once (a save used to go into the outbox and be refused, or wait for the next account)
+    const member = await this.member();
+    if (!member) return { error: SIGNED_OUT };
     const library_id = wanted ?? (await this.currentLibrary()).libraryId;
     if (!library_id) return { error: 'Pick a library in the extension first' };
     const libs = await this.librariesForSave();
     const lib = libs?.find((l) => l.id === library_id);
     if (libs && !lib) return { error: 'That library is no longer yours to save into' };
     if (lib && lib.role === 'viewer') return { error: 'You can view this library but not save to it' };
-    return { library_id, lib };
+    return { library_id, lib, member };
   }
 
   private payloadFor(req: SaveRequest, library_id: string): SavePayload | { error: string } {
@@ -319,17 +466,17 @@ export class Service {
   }
 
   /** What became of one queued save after a send: saved, refused by the server, or still waiting (sent later). */
-  private async outcomeOf(payload: SavePayload, target: { library_id: string; lib: Library | undefined }, r: Awaited<ReturnType<Service['sendNow']>>): Promise<SaveOutcome> {
+  private async outcomeOf(payload: SavePayload, target: { library_id: string; lib: Library | undefined }, r: Awaited<ReturnType<Service['sendNow']>>, knownId?: string): Promise<SaveOutcome> {
     const sent = r.sent.find((s) => s.client_id === payload.client_id);
     const libraryName = target.lib?.name ?? 'your library';
     if (sent) {
       this.known.set(`${target.library_id}:${payload.platform}:${payload.platform_id}`, { at: Date.now(), value: { videoId: sent.video_id, libraryId: target.library_id, libraryName, savedBy: null, savedAt: new Date().toISOString(), mine: true, title: payload.title ?? null } });
-      return { ok: true, status: 'saved', libraryName, videoId: sent.video_id, libraryId: target.library_id, canEdit: target.lib?.role !== 'viewer' };
+      return { ok: true, status: 'saved', libraryName, videoId: sent.video_id, libraryId: target.library_id, canEdit: target.lib?.role !== 'viewer', ...(knownId === sent.video_id ? { existed: true } : {}) };
     }
     const left = await this.db.queue.get(payload.client_id);
     if (left?.status === 'failed') {
       await this.db.queue.delete(payload.client_id);
-      return { ok: false, error: `The library refused this save: ${left.last_error ?? 'unknown reason'}` };
+      return { ok: false, error: `The library refused this save: ${friendlyError(left.last_error ?? 'unknown reason')}` };
     }
     return { ok: true, status: 'queued', libraryName, reason: left?.last_error ?? ('error' in r ? r.error : undefined) };
   }
@@ -354,7 +501,7 @@ export class Service {
     }
     if (direct.length) {
       const now = Date.now(); // kept in paste order (the outbox sends oldest first)
-      await this.db.queue.bulkPut(direct.map(({ payload }, i) => ({ client_id: payload.client_id, payload, created_at: now + i, attempts: 0, status: 'pending' as const })));
+      await this.db.queue.bulkPut(direct.map(({ payload }, i) => ({ client_id: payload.client_id, payload, created_at: now + i, attempts: 0, status: 'pending' as const, owner: target.member.id, owner_email: target.member.email })));
       const r = await this.sendNow();
       for (const d of direct) out.set(d.url, await this.outcomeOf(d.payload, target, r));
     }
@@ -373,10 +520,12 @@ export class Service {
    * library (any of their libraries). Never throws: offline, it shows only the outbox.
    */
   async recent(limit = RECENT_COUNT): Promise<RecentItem[]> {
-    const queued = await this.db.queue.orderBy('created_at').reverse().limit(limit).toArray();
+    const me = await this.member();
+    if (!me) return []; // another account's saves are never listed
+    const queued = (await this.db.queue.orderBy('created_at').reverse().toArray()).filter((q) => ownedBy(q, me.id)).slice(0, limit);
     const items: RecentItem[] = queued.map((q) => ({
       key: q.client_id, platform: q.payload.platform, url: q.payload.url, title: q.payload.title ?? q.payload.caption?.slice(0, 120) ?? null,
-      status: q.status === 'failed' ? 'failed' : 'waiting', detail: q.last_error, at: new Date(q.created_at).toISOString(),
+      status: q.status === 'failed' ? 'failed' : 'waiting', detail: q.last_error ? friendlyError(q.last_error) : undefined, at: new Date(q.created_at).toISOString(),
     }));
     if (items.length < limit) {
       try {
@@ -396,7 +545,8 @@ export class Service {
   /** Drops a save the library refused, from this browser's outbox. */
   async dismissQueued(client_id: string): Promise<void> {
     const item = await this.db.queue.get(client_id);
-    if (item?.status === 'failed') await this.db.queue.delete(client_id);
+    const me = await this.member();
+    if (item?.status === 'failed' && ownedBy(item, me?.id ?? '')) await this.db.queue.delete(client_id);
   }
 
   /** YouTube captions, sent after the save so they never slow it down. Best effort: without them the AI uses the caption. */
@@ -419,7 +569,7 @@ export class Service {
     try {
       const sb = await this.sb();
       const { data } = await withTimeout(sb.auth.getSession(), TIMEOUTS.session, 'Checking your sign-in took too long');
-      if (!data.session) return { ok: false, error: 'Sign in first' };
+      if (!data.session) return { ok: false, error: SIGNED_OUT };
       const res = await this.fetcher(`${config.supabaseUrl}/functions/v1/quick-save`, {
         method: 'POST', signal: AbortSignal.timeout(TIMEOUTS.save),
         headers: { Authorization: `Bearer ${data.session.access_token}`, apikey: config.anonKey, 'Content-Type': 'application/json' },
@@ -436,6 +586,8 @@ export class Service {
   /** Is this video already in the default library, and who saved it? Cached for 10 minutes; null when not saved or unknown. */
   async lookup(platform: string, platform_id: string, fresh = false): Promise<KnownVideo | null> {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(platform_id)) return null;
+    // Signed out: nothing is "already saved" (a cached answer from the last account must not show)
+    if (!(await this.member().catch(() => null))) return null;
     const lib = (await this.currentLibrary().catch(() => null))?.libraryId ?? (await loadConfig(this.kv))?.defaultLibraryId;
     if (!lib) return null;
     const key = `${lib}:${platform}:${platform_id}`;
@@ -445,7 +597,10 @@ export class Service {
       const sb = await this.sb();
       const uid = await this.userId();
       const { data, error } = await withTimeout(sb.from('videos').select('id, library_id, created_at, saved_by, title, profiles(display_name), libraries(name)')
-        .eq('library_id', lib).eq('platform', platform).eq('platform_id', platform_id).limit(1), TIMEOUTS.lookup);
+        .eq('library_id', lib).eq('platform', platform).eq('platform_id', platform_id)
+        // A removed video, or a competitor post that only came in from tracking, isn't in the Library: show "Save"
+        // (saving it brings it back), not "Saved" for a video the Library doesn't show
+        .is('archived_at', null).eq('source', 'saved').limit(1), TIMEOUTS.lookup);
       if (error) return null;
       const row = (data as any[] | null)?.[0];
       const value: KnownVideo | null = row ? { videoId: row.id, libraryId: row.library_id, libraryName: row.libraries?.name ?? '', savedBy: row.profiles?.display_name ?? null, savedAt: row.created_at, mine: row.saved_by === uid, title: row.title ?? null } : null;
@@ -464,6 +619,10 @@ export class Service {
 
   private async doFlush() {
     const sb = await this.sb();
+    // Saves go out only with the login of the member who made them; signed out, they all wait
+    const me = await this.member();
+    if (!me) return { sent: [], failed: 0, waiting: 0 };
+    await claimUnowned(this.db, me);
     return flush(this.db, async (p: SavePayload) => {
       const call: any = sb.rpc('save_video', { p });
       // Abort the request itself when it runs out of time (the queue keeps the save for the next try)
@@ -478,7 +637,7 @@ export class Service {
       // Fill details from official sources; a failure here doesn't undo the save, and it is tried again (retryEnrich).
       void this.enrich(data as string);
       return data as string;
-    });
+    }, me.id);
   }
 
   /** Changes the list of videos waiting for details, one change at a time. */
@@ -537,13 +696,14 @@ export class Service {
   /** Unread outlier alerts in every library this person belongs to, newest first. */
   async alerts(): Promise<AlertItem[]> {
     const sb = await this.sb();
-    const { data: u } = await sb.auth.getUser();
-    if (!u.user) return [];
+    // Signed out: no alerts (and no network wait: the badge and the popup ask for these)
+    const me = await this.member();
+    if (!me) return [];
     const libs = await this.libraries();
     if (libs.length === 0) return [];
     const { data, error } = await sb.from('alerts')
       .select('id, ratio, created_at, library_id, videos(id, platform, format, url, title, caption, thumbnail_url, accounts(handle))')
-      .in('library_id', libs.map((l) => l.id)).not('read_by', 'cs', `{${u.user.id}}`)
+      .in('library_id', libs.map((l) => l.id)).not('read_by', 'cs', `{${me.id}}`)
       .order('created_at', { ascending: false }).limit(50);
     if (error) throw new Error(error.message);
     return (data ?? []).map((a: any) => ({
@@ -565,7 +725,8 @@ export class Service {
   /** Sends a TikTok profile's visible posts to every library that tracks it, at most every 6 hours per profile. */
   async profileSnapshot(snap: ProfileSnapshot): Promise<number> {
     if (!(await loadConfig(this.kv))) return 0;
-    const seen: Record<string, number> = JSON.parse((await this.kv.get(SNAP_KEY)) ?? '{}');
+    let seen: Record<string, number> = {};
+    try { seen = JSON.parse((await this.kv.get(SNAP_KEY)) ?? '{}') ?? {}; } catch { /* start again */ }
     const key = `${snap.platform}:${snap.handle.toLowerCase()}`;
     if (Date.now() - (seen[key] ?? 0) < SNAP_EVERY_MS) return 0;
     const sb = await this.sb();
@@ -672,8 +833,7 @@ export class Service {
   async search(q: string, library_id?: string): Promise<SearchHit[]> {
     const clean = cleanQuery(q);
     if (clean.length < 2) return [];
-    const config = await loadConfig(this.kv);
-    const lib = library_id ?? config?.defaultLibraryId;
+    const lib = library_id ?? (await this.libraryNow());
     if (!lib) throw new Error('Pick a library first');
     const sb = await this.sb();
     const p = likePattern(clean);
@@ -692,16 +852,25 @@ export class Service {
     return ((data ?? []) as any[]).map(toHit);
   }
 
+  /**
+   * The library search, the Inbox count and the Track button use: the one remembered here, else (right after signing in,
+   * when nothing is remembered yet) the account's current library. They used to show nothing until the popup was opened.
+   */
+  private async libraryNow(): Promise<string | null> {
+    const saved = (await loadConfig(this.kv))?.defaultLibraryId;
+    if (saved) return saved;
+    return (await this.currentLibrary().catch(() => null))?.libraryId ?? null;
+  }
+
   /** Videos waiting in the default library's Inbox (null when it can't be told: signed out, offline, no library). */
   async inboxCount(): Promise<number | null> {
     try {
-      const config = await loadConfig(this.kv);
-      if (!config?.defaultLibraryId) return null;
+      if (!(await this.member())) return null;
+      const lib = await this.libraryNow();
+      if (!lib) return null;
       const sb = await this.sb();
-      const { data: s } = await withTimeout(sb.auth.getSession(), TIMEOUTS.session);
-      if (!s.session) return null;
       const { count, error } = await withTimeout(sb.from('videos').select('id', { count: 'exact', head: true })
-        .eq('library_id', config.defaultLibraryId).eq('in_inbox', true).is('archived_at', null), TIMEOUTS.recent);
+        .eq('library_id', lib).eq('in_inbox', true).is('archived_at', null), TIMEOUTS.recent);
       return error ? null : count ?? 0;
     } catch { return null; }
   }
@@ -709,12 +878,12 @@ export class Service {
   /** Is the creator behind this profile link tracked in the default library? Null when it isn't a profile link or can't be told. */
   async accountStatus(url: string): Promise<AccountStatus | null> {
     const a = parseAccountLink(url);
-    const config = await loadConfig(this.kv);
-    if (!a || !config?.defaultLibraryId) return null;
+    const lib = a ? await this.libraryNow() : null;
+    if (!a || !lib) return null;
     try {
       const sb = await this.sb();
       const find = (col: 'handle' | 'url', value: string) => withTimeout(sb.from('accounts').select('id, tracked, display_name, last_error')
-        .eq('library_id', config.defaultLibraryId!).eq('platform', a.platform).eq(col, value).order('tracked', { ascending: false }).limit(1), TIMEOUTS.lookup);
+        .eq('library_id', lib).eq('platform', a.platform).eq(col, value).order('tracked', { ascending: false }).limit(1), TIMEOUTS.lookup);
       const { data, error } = await find('handle', a.handle);
       if (error) return null;
       let row = (data as any[] | null)?.[0];
@@ -815,7 +984,8 @@ export class Service {
       case 'state': return this.state();
       case 'sign-in': return this.signIn(msg.email, msg.password);
       case 'sign-up': return this.signUp(msg.email, msg.password, msg.displayName);
-      case 'sign-out': return this.signOut();
+      case 'sign-out': return this.signOut(msg.switching === true);
+      case 'discard-held': return this.discardHeld();
       case 'google-available': return this.googleAvailable();
       case 'sign-in-google': return this.signInWithGoogle();
       case 'libraries': return this.libraries();

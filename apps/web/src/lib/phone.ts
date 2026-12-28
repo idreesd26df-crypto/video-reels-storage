@@ -41,6 +41,24 @@ export function storedAccessToken(now = Date.now()): string | null {
   } catch { return null; }
 }
 
+/** The key supabase-js keeps this browser's login under (its default for the project address). */
+export function authStorageKey(): string | null {
+  const c = loadWebConfig();
+  if (!c) return null;
+  try { return `sb-${new URL(c.supabaseUrl).hostname.split('.')[0]}-auth-token`; } catch { return null; }
+}
+
+/** Who is signed in here, read from the stored login without the network (expired or not). Null when signed out. */
+export function storedUser(storage: Pick<Storage, 'getItem'> = localStorage): { id: string; email: string | null } | null {
+  const key = authStorageKey();
+  if (!key) return null;
+  try {
+    const j = JSON.parse(storage.getItem(key) ?? 'null');
+    const u = (j?.user ? j : j?.currentSession)?.user;
+    return u && typeof u.id === 'string' ? { id: u.id, email: typeof u.email === 'string' ? u.email : null } : null;
+  } catch { return null; }
+}
+
 async function accessToken(timeoutMs = TIMEOUTS.session): Promise<string> {
   try {
     const { data, error } = await withTimeout(sb().auth.getSession(), timeoutMs, 'session check timed out');

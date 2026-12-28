@@ -8,3 +8,4 @@ export * from './readers/profile';
 export * from './connection';
 export * from './timing';
 export * from './products';
+export * from './errors';

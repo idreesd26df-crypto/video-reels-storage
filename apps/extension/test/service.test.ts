@@ -41,7 +41,7 @@ describe('Service.save', () => {
     const sent = (f.rpc.mock.calls[0] as unknown[])[1] as { p: Record<string, unknown> };
     expect(sent.p).toMatchObject({ library_id: LIB, platform_id: '7300000000000000001', tags: [{ kind: 'hook', name: 'question' }] });
     expect(f.invoke).toHaveBeenCalledWith('enrich-video', { body: { videoId: 'video-1' } });
-    expect(await counts(db)).toEqual({ pending: 0, failed: 0 });
+    expect(await counts(db)).toMatchObject({ pending: 0, failed: 0 });
   });
 
   it('refuses for a viewer before sending anything', async () => {
@@ -55,14 +55,14 @@ describe('Service.save', () => {
     const f = fakeClient({ rpc: async () => ({ data: null, error: { message: 'TypeError: Failed to fetch' } }) });
     const r = await new Service(kv, db, () => f.client).save({ read });
     expect(r).toEqual({ ok: true, status: 'queued', libraryName: 'Test library', reason: "Couldn't reach the library" });
-    expect(await counts(db)).toEqual({ pending: 1, failed: 0 });
+    expect(await counts(db)).toMatchObject({ pending: 1, failed: 0 });
   });
 
   it('reports a server refusal instead of pretending it was saved', async () => {
     const f = fakeClient({ rpc: async () => ({ data: null, error: { code: '42501', message: 'new row violates row-level security policy' } }) });
     const r = await new Service(kv, db, () => f.client).save({ read });
     expect(r.ok).toBe(false);
-    expect(await counts(db)).toEqual({ pending: 0, failed: 0 });
+    expect(await counts(db)).toMatchObject({ pending: 0, failed: 0 });
   });
 
   it('rejects a page that gave no usable link', async () => {
@@ -140,7 +140,7 @@ describe('Google sign-in (v0.3)', () => {
     const { f, exchange } = googleClient();
     const o = oauth(`${redirect}?code=made-up-code`);
     await new Service(kv, db, () => f.client, undefined, o).signInWithGoogle();
-    expect(f.client.auth.signInWithOAuth).toHaveBeenCalledWith({ provider: 'google', options: { redirectTo: redirect, skipBrowserRedirect: true } });
+    expect(f.client.auth.signInWithOAuth).toHaveBeenCalledWith({ provider: 'google', options: { redirectTo: redirect, skipBrowserRedirect: true, queryParams: { prompt: 'select_account' } } });
     expect(o.open).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/abcd1234\.supabase\.co\/auth\/v1\/authorize/));
     expect(exchange).toHaveBeenCalledWith('made-up-code');
   });

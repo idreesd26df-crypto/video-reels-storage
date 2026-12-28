@@ -23,6 +23,8 @@ export interface OutboxItem {
   leaseUntil?: number;
   error?: string;
   result?: Pick<SaveResult, 'video_id' | 'library_id' | 'library_name' | 'message' | 'saved_by_name'>;
+  /** The account that made the save: it is only sent with that account's login (kept while another one is signed in). */
+  owner?: string;
 }
 
 export interface OutboxDeps {
@@ -34,6 +36,8 @@ export interface OutboxDeps {
   clearTimer?: (t: unknown) => void;
   concurrency?: number;
   key?: string;
+  /** The signed-in account's id (null when signed out: nothing is sent). Left out, every save is sent (tests). */
+  owner?: () => string | null;
 }
 
 export const OUTBOX_KEY = 'vl-outbox';
@@ -47,6 +51,10 @@ const MAX_PENDING = 300;
 
 export const isPending = (i: OutboxItem) => i.status === 'sending' || i.status === 'waiting';
 export const isDone = (i: OutboxItem) => i.status === 'saved' || i.status === 'exists';
+/** Saves this account may see and send: its own, and ones from before 0.8.2 that carry no owner. */
+export const ownedBy = (i: OutboxItem, owner: string | null | undefined) => owner === undefined || (owner !== null && (!i.owner || i.owner === owner));
+/** The outbox as one account sees it. */
+export const visibleTo = (items: OutboxItem[], owner: string | null | undefined) => items.filter((i) => ownedBy(i, owner));
 
 export interface Outbox {
   items(): OutboxItem[];
@@ -61,6 +69,11 @@ export interface Outbox {
   changed(): void;
   /** Resolves when nothing is being sent by this tab (tests). */
   idle(): Promise<void>;
+  /**
+   * Signing out: this account's finished saves are cleared, and the ones still waiting are kept, marked as its own, so
+   * they are sent only when it signs in again (never with the next account's login). Answers how many wait.
+   */
+  signOut(owner: string): number;
 }
 
 export function createOutbox(deps: OutboxDeps): Outbox {
@@ -99,6 +112,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     let next = Infinity;
     for (const i of read()) {
       if (inFlight.has(i.id)) continue;
+      if (!ownedBy(i, deps.owner?.())) continue;
       if (i.status === 'waiting') next = Math.min(next, i.nextAt);
       else if (i.status === 'sending') next = Math.min(next, i.leaseUntil ?? 0);
     }
@@ -131,13 +145,16 @@ export function createOutbox(deps: OutboxDeps): Outbox {
   function pump() {
     const t = now();
     const claimed: OutboxItem[] = [];
+    const me = deps.owner?.();
+    if (me === null) { schedule(); return; } // signed out: everything waits
     mutate((list) => {
       for (const i of list) {
         if (inFlight.size + claimed.length >= concurrency) break;
-        if (inFlight.has(i.id)) continue;
+        if (inFlight.has(i.id) || !ownedBy(i, me)) continue;
         const due = (i.status === 'waiting' && i.nextAt <= t) || (i.status === 'sending' && (i.leaseUntil ?? 0) <= t);
         if (!due) continue;
         i.status = 'sending'; i.leaseUntil = t + LEASE_MS; i.updatedAt = t;
+        if (me && !i.owner) i.owner = me; // a save from before 0.8.2 belongs to whoever sends it first
         claimed.push({ ...i });
       }
     });
@@ -159,7 +176,8 @@ export function createOutbox(deps: OutboxDeps): Outbox {
           if (list.some((i) => i.id === id)) continue;
           ids.push(id);
           // leaseUntil 0: due at once
-          list.push({ id, link: e.link, req: { ...e.req, client_id: id }, status: 'sending', attempts: 0, createdAt: t, updatedAt: t, nextAt: t, leaseUntil: 0 });
+          const owner = deps.owner?.() ?? undefined;
+          list.push({ id, link: e.link, req: { ...e.req, client_id: id }, status: 'sending', attempts: 0, createdAt: t, updatedAt: t, nextAt: t, leaseUntil: 0, ...(owner ? { owner } : {}) });
         }
       });
       pump();
@@ -185,6 +203,19 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     subscribe(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },
     changed() { cache = null; listeners.forEach((l) => l()); schedule(); },
     async idle() { while (inFlight.size) await Promise.all([...inFlight.values()]); },
+    signOut(owner) {
+      let waiting = 0;
+      mutate((list) => {
+        for (let n = list.length - 1; n >= 0; n--) {
+          const i = list[n]!;
+          if (!ownedBy(i, owner)) continue;
+          if (isDone(i)) { list.splice(n, 1); continue; }
+          i.owner = owner; waiting++;
+        }
+      });
+      if (timer != null) { clearTimer(timer); timer = null; }
+      return waiting;
+    },
   };
 }
 

@@ -74,3 +74,31 @@ describe('quick-save answers fast', () => {
     expect(sent.p).toMatchObject({ saved_via: 'extension', format: 'short' });
   });
 });
+
+describe('0.8.2: who a save key belongs to (the Android app shows "Connected as …")', () => {
+  const ask = (body: unknown, key = 'vlk_' + 'a'.repeat(48)) => handler(new Request('https://madeupproject01.supabase.co/functions/v1/quick-save?format=text', {
+    method: 'POST', headers: { 'x-save-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }));
+  it('names the account, part of its email and the library saves go to', async () => {
+    routes = async (u) => {
+      if (u.endsWith('/rest/v1/rpc/use_save_key')) return json('00000000-0000-4000-8000-0000000000a1');
+      if (u.includes('/rest/v1/profiles')) return json([{ display_name: 'Alex Demo', default_library_id: '00000000-0000-4000-8000-0000000000aa' }]);
+      if (u.includes('/rest/v1/libraries')) return json([{ name: 'Made Up Library' }]);
+      if (u.includes('/auth/v1/admin/users/00000000-0000-4000-8000-0000000000a1')) return json({ email: 'alex.demo@example.com' });
+      return never();
+    };
+    const res = await ask({ whoami: true });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('Connected as Alex Demo (a•••@example.com) · saves go to Made Up Library');
+  });
+  it('a key that is not valid says so (the phone then offers to paste a new one)', async () => {
+    routes = async (u) => (u.endsWith('/rest/v1/rpc/use_save_key') ? json({ message: 'save key not valid', code: 'VL401' }, 400) : never());
+    const res = await ask({ whoami: true });
+    expect(res.status).toBe(401);
+    expect(await res.text()).toMatch(/not valid/);
+  });
+  it('without a save key it asks for one', async () => {
+    const res = await post({ whoami: true });
+    expect(res.status).toBe(400);
+  });
+});

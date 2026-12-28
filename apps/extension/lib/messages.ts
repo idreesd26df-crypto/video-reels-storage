@@ -25,7 +25,8 @@ export type Msg =
   | { type: 'state' }
   | { type: 'sign-in'; email: string; password: string }
   | { type: 'sign-up'; email: string; password: string; displayName: string }
-  | { type: 'sign-out' }
+  | { type: 'sign-out'; switching?: boolean }
+  | { type: 'discard-held' }
   | { type: 'google-available' }
   | { type: 'sign-in-google' }
   | { type: 'libraries' }
@@ -98,9 +99,15 @@ export interface State {
   configured: boolean;
   signedIn: boolean;
   email?: string;
+  userId?: string;
+  /** The name chosen in the web app, else the one from Google or sign-up. */
+  displayName?: string;
+  /** Signed out: who was signed in last and why (the sign-in screen says so). */
+  lastAccount?: import('./account').LastAccount | null;
   defaultLibraryId?: string;
   webAppUrl?: string;
-  queue: { pending: number; failed: number };
+  /** pending and failed: this account's saves in the outbox; held: saves waiting for another account to sign in. */
+  queue: { pending: number; failed: number; held?: number };
 }
 
 export type SaveOutcome =

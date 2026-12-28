@@ -147,6 +147,9 @@ try {
     await ctx2.addInitScript(([sb, a, token, uid, e]) => {
       if (window.top !== window) return; // embedded players (stubbed away) have no storage of their own
       localStorage.setItem('vl-web-config', JSON.stringify({ supabaseUrl: sb, anonKey: a }));
+      // 0.8.2: after Sign out / Switch account the made-up login is not put back on the next load
+      if (sessionStorage.getItem('vl-signed-out')) sessionStorage.setItem('e2e-out', '1');
+      if (sessionStorage.getItem('e2e-out')) return;
       localStorage.setItem('sb-uscxrjuwvhhoufkdkpnf-auth-token', JSON.stringify({ access_token: token, refresh_token: 'made-up-refresh', expires_at: e, expires_in: 3600, token_type: 'bearer', user: { id: uid, email: 'alex.demo@example.com', aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-12-01T00:00:00Z' } }));
     }, [SB, anon, jwt, UID, exp]);
     const p2 = await ctx2.newPage();
@@ -388,12 +391,36 @@ try {
       check(ok && wide && tiny.length === 0, `${name}: ${route} renders${wide ? '' : ' (TOO WIDE)'}${mobile ? `, tap targets 44 px${tiny.length ? ` (too small: ${tiny.slice(0, 6).join(', ')})` : ''}` : ''}`);
       if (mobile) await p2.screenshot({ path: join(out, `${name}-all-${route}.png`), fullPage: true });
     }
+    // 0.8.2: who is signed in, Switch account and Sign out, on phones (Settings and More) and on desktop (sidebar)
+    await p2.goto(`${APP}#/settings`);
+    const card = p2.getByRole('region', { name: 'Your account' });
+    check(await card.waitFor({ timeout: 8000 }).then(() => true, () => false) && await card.getByText('alex.demo@example.com').isVisible()
+      && await card.getByRole('button', { name: 'Switch account' }).isVisible() && await card.getByRole('button', { name: 'Sign out' }).isVisible(), `${name}: Settings shows who is signed in with Switch account and Sign out`);
+    if (mobile) {
+      await p2.goto(`${APP}#/more`);
+      const more = p2.getByRole('region', { name: 'Your account' });
+      check(await more.waitFor({ timeout: 8000 }).then(() => true, () => false) && await more.getByRole('button', { name: 'Switch account' }).isVisible(), `${name}: More (phone) has Switch account and Sign out`);
+      await p2.screenshot({ path: join(out, `${name}-more-account.png`), fullPage: true });
+    } else {
+      check(await p2.locator('.sidebar-foot').getByRole('button', { name: 'Switch account' }).isVisible() && await p2.locator('.sidebar-foot').getByRole('button', { name: 'Sign out' }).isVisible(), `${name}: the sidebar has Switch account and Sign out`);
+    }
     await p2.goto(`${APP}#/library`);
     // Offline banner
     await ctx2.setOffline(true);
     check(await p2.getByText(/You're offline/).waitFor({ timeout: 3000 }).then(() => true, () => false), `${name}: going offline shows a banner`);
     await ctx2.setOffline(false);
     check(errors2.length === 0, `${name}: no page errors signed in${errors2.length ? ' ' + errors2[0] : ''}`);
+    // Switch account: back to sign-in, which says who was signed out and offers Google's account list
+    if (mobile) { await p2.goto(`${APP}#/more`); await p2.getByRole('region', { name: 'Your account' }).getByRole('button', { name: 'Switch account' }).click(); }
+    else await p2.locator('.sidebar-foot').getByRole('button', { name: 'Switch account' }).click();
+    const switched = await p2.getByRole('heading', { name: 'Sign in with another account' }).waitFor({ timeout: 10000 }).then(() => true, () => false);
+    check(switched && await p2.getByText(/Signed out of alex\.demo@example\.com/).isVisible(), `${name}: Switch account signs out and says who was signed out`);
+    check(await p2.evaluate(() => !localStorage.getItem('sb-uscxrjuwvhhoufkdkpnf-auth-token') && !localStorage.getItem('vl-web-library')), `${name}: the login and this account's choices are gone from the browser`);
+    await p2.screenshot({ path: join(out, `${name}-switched.png`) });
+    const oauth = p2.waitForRequest((r) => r.url().includes('/auth/v1/authorize'), { timeout: 8000 }).catch(() => null);
+    await p2.getByRole('button', { name: 'Continue with Google' }).click();
+    const req = await oauth;
+    check(!!req && new URL(req.url()).searchParams.get('prompt') === 'select_account', `${name}: Google sign-in asks Google to show its account list`);
     await ctx2.close();
   }
 } catch (e) {
@@ -420,14 +447,23 @@ if (existsSync(join(extDir, 'popup.html')) && (!process.env.ONLY || process.env.
         const hits = [{ id: '22222222-2222-4222-8222-222222222222', platform: 'tiktok', format: 'short', url: 'https://www.tiktok.com/@made.up/video/7400000000000000001', title: 'POV: this made-up blender replaced my juicer', thumbnail_url: null, creator: '@made.up.shop', tags: ['pov', 'demo'], inInbox: true, at: new Date().toISOString() },
           { id: '22222222-2222-4222-8222-222222222223', platform: 'youtube', format: 'long', url: 'https://www.youtube.com/watch?v=madeupid002', title: 'Made-up blender review', thumbnail_url: null, creator: 'Made-up Kitchen', tags: [], inInbox: false, at: new Date(Date.now() - 86400000).toISOString() }];
         const answers = {
-          state: { configured: true, signedIn: true, email: 'alex.demo@example.com', defaultLibraryId: LIBID, webAppUrl: 'https://example.com', queue: { pending: 0, failed: 0 } },
+          state: { configured: true, signedIn: true, email: 'alex.demo@example.com', userId: 'user-alex', displayName: 'Alex Demo', defaultLibraryId: LIBID, webAppUrl: 'https://example.com', queue: { pending: 1, failed: 0, held: 0 } },
+          'google-available': true,
           libraries: [{ id: LIBID, name: 'Kitchen gadgets swipe file', role: 'owner' }], 'library-extras': { folders: [], tags: [] }, alerts: [], recent: [], 'inbox-count': 12,
           'get-prefs': { badge: 'both', quickPanel: true, trackButton: true }, 'get-ai': { order: ['nano', 'gemini', 'ollama'] },
           'account-status': { platform: 'youtube', handle: '@madeupchef', accountId: null, tracked: false, lastError: null },
         };
+        // Signed out in another page of the extension (the popup): the stub says so here too
+        const signedOut = (switching) => ({ configured: true, signedIn: false, queue: { pending: 0, failed: 0, held: 1 }, lastAccount: { email: 'alex.demo@example.com', reason: switching ? 'switching' : 'signed-out' } });
+        if (localStorage.getItem('e2e-signed-out')) answers.state = signedOut(localStorage.getItem('e2e-signed-out') === 'switching');
         window.__sent = [];
         window.chrome = {
-          runtime: { id: 'madeup', getManifest: () => ({ version: '0.7.0', content_scripts: [] }), sendMessage: async (m) => { window.__sent.push(m.type); return { ok: true, data: m.type === 'search' ? hits.filter((h) => h.title.toLowerCase().includes(m.q.toLowerCase().split(' ')[0])) : answers[m.type] ?? null }; } },
+          runtime: { id: 'madeup', getManifest: () => ({ version: '0.8.2', content_scripts: [] }), sendMessage: async (m) => {
+            window.__sent.push(m.type);
+            if (m.type === 'sign-out') { answers.state = signedOut(m.switching); localStorage.setItem('e2e-signed-out', m.switching ? 'switching' : 'signed-out'); }
+            return { ok: true, data: m.type === 'search' ? hits.filter((h) => h.title.toLowerCase().includes(m.q.toLowerCase().split(' ')[0])) : answers[m.type] ?? null };
+          } },
+          storage: { onChanged: { addListener() {}, removeListener() {} } },
           tabs: { query: async () => [{ id: 1, url: 'https://www.youtube.com/@MadeUpChef' }], create: async () => ({}), sendMessage: async () => null },
           scripting: { executeScript: async () => [] },
           commands: { getAll: async () => [{ name: '_execute_action', shortcut: 'Alt+Shift+V' }, { name: 'quick-save', shortcut: 'Alt+Shift+S' }, { name: 'open-library', shortcut: 'Alt+Shift+L' }, { name: 'track-account', shortcut: '' }] },
@@ -465,7 +501,25 @@ if (existsSync(join(extDir, 'popup.html')) && (!process.env.ONLY || process.env.
       await opt.setViewportSize({ width: 1100, height: 900 });
       await opt.goto(`${EXT}options.html`);
       check(await opt.getByRole('heading', { name: 'Video Library settings' }).waitFor({ timeout: 10000 }).then(() => true, () => false) && await opt.getByText('Keyboard shortcuts').isVisible(), `extension ${scheme}: the options page opens with settings and shortcuts`);
+      check(await opt.getByRole('region', { name: 'Your account' }).getByText('Alex Demo').isVisible(), `extension ${scheme}: the options page shows who is signed in`);
       await opt.screenshot({ path: join(out, `extension-${scheme}-options.png`), fullPage: true });
+      // 0.8.2: the account button: who is signed in, Switch account, Sign out
+      await page.bringToFront();
+      check(await page.getByRole('region', { name: 'Your account' }).getByText('alex.demo@example.com', { exact: true }).isVisible() && await page.getByRole('region', { name: 'Your account' }).getByRole('button', { name: 'Switch account' }).isVisible(), `extension ${scheme}: Settings shows who is signed in with Switch account`);
+      check(await page.getByText("1 save hasn't sent yet").first().isVisible(), `extension ${scheme}: it says an unsent save stays for this account`);
+      await page.getByRole('button', { name: 'Account: Alex Demo' }).click();
+      const menu = page.getByRole('menu', { name: 'Account' });
+      check(await menu.isVisible() && await menu.getByText('Alex Demo').isVisible() && await menu.getByRole('menuitem', { name: 'Switch account' }).isVisible() && await menu.getByRole('menuitem', { name: 'Sign out' }).isVisible(), `extension ${scheme}: the account button opens name, email, Switch account and Sign out`);
+      check(!(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), `extension ${scheme}: the account menu fits 380 px`);
+      await page.screenshot({ path: join(out, `extension-${scheme}-account.png`) });
+      await menu.getByRole('menuitem', { name: 'Switch account' }).click();
+      const back = await page.getByRole('heading', { name: 'Sign in with another account' }).waitFor({ timeout: 5000 }).then(() => true, () => false);
+      check(back && await page.getByText(/Signed out of alex\.demo@example\.com\. Pick another Google account/).isVisible() && await page.getByRole('button', { name: 'Continue with Google' }).isVisible(),
+        `extension ${scheme}: Switch account shows sign-in with Google and says who was signed out`);
+      check(await page.getByText(/1 save made with a•••@example\.com will send when that account signs in again/).isVisible(), `extension ${scheme}: saves of the last account are said to wait for it`);
+      await page.screenshot({ path: join(out, `extension-${scheme}-switched.png`) });
+      await opt.reload();
+      check(await opt.getByRole('button', { name: 'Continue with Google' }).waitFor({ timeout: 8000 }).then(() => true, () => false), `extension ${scheme}: the options page offers sign-in when signed out`);
       check(errs.length === 0, `extension ${scheme}: no page errors${errs.length ? ' ' + errs[0] : ''}`);
       await ctx.close();
     }

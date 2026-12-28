@@ -148,6 +148,58 @@ final class Saver {
 
   /** The same, with a note for the video (null for none). */
   static Outbox.Result send(String address, String key, String text, String via, String notes, int connectMs, int readMs) {
+    try {
+      JSONObject body = new JSONObject();
+      body.put("text", text.length() > 2000 ? text.substring(0, 2000) : text);
+      body.put("saved_via", via);
+      if (notes != null && !notes.trim().isEmpty()) body.put("notes", notes.trim().length() > 5000 ? notes.trim().substring(0, 5000) : notes.trim());
+      return postBody(address, key, body, connectMs, readMs);
+    } catch (Exception e) {
+      return new Outbox.Result(0, "No connection.");
+    }
+  }
+
+  /**
+   * Asks the library whose save key this is ("Connected as Alex Demo (a•••@example.com) · saves go to viral").
+   * status 401 means the key was cancelled or mistyped. Runs on a background thread.
+   */
+  static Outbox.Result whoami(String address, String key, int connectMs, int readMs) {
+    try {
+      JSONObject body = new JSONObject();
+      body.put("whoami", true);
+      return postBody(address, key, body, connectMs, readMs);
+    } catch (Exception e) {
+      return new Outbox.Result(0, "No connection.");
+    }
+  }
+
+  /** "Connected as …" for the key saved on this phone, remembered so the screen shows it without a connection. */
+  static Outbox.Result checkKey(Context c) {
+    SharedPreferences p = prefs(c);
+    String address = address(p), key = p.getString("key", "");
+    if (!validAddress(address) || !validKey(key)) return new Outbox.Result(400, "Paste your save key first.");
+    Outbox.Result r = whoami(address, key, CONNECT_MS, READ_MS);
+    if (r.sent() && r.message.startsWith("Connected as")) p.edit().putString("account", r.message).putString("accountKey", key).apply();
+    else if (r.status == 401) p.edit().remove("account").remove("accountKey").apply();
+    return r;
+  }
+
+  /** The remembered "Connected as …" line, only while it belongs to the key saved now. */
+  static String account(SharedPreferences p) {
+    String key = p.getString("key", "");
+    return !key.isEmpty() && key.equals(p.getString("accountKey", "")) ? p.getString("account", "") : "";
+  }
+
+  /**
+   * Takes the save key off this phone (to use another account's): the "Connected as" line, the saves still waiting to
+   * send with it and the recent list go too, so nothing of the old account is sent with the next key.
+   */
+  static void removeKey(Context c) {
+    prefs(c).edit().remove("key").remove("account").remove("accountKey").remove("outbox").remove("recent").apply();
+  }
+
+  /** POSTs a JSON body to the save address with the key, with time limits. status 0 = no answer (offline or timed out). */
+  static Outbox.Result postBody(String address, String key, JSONObject body, int connectMs, int readMs) {
     HttpURLConnection conn = null;
     try {
       String target = address.contains("?") ? address : address + "?format=text";
@@ -159,10 +211,6 @@ final class Saver {
       conn.setRequestProperty("Content-Type", "application/json");
       conn.setRequestProperty("x-save-key", key);
       conn.setDoOutput(true);
-      JSONObject body = new JSONObject();
-      body.put("text", text.length() > 2000 ? text.substring(0, 2000) : text);
-      body.put("saved_via", via);
-      if (notes != null && !notes.trim().isEmpty()) body.put("notes", notes.trim().length() > 5000 ? notes.trim().substring(0, 5000) : notes.trim());
       OutputStream out = conn.getOutputStream();
       out.write(body.toString().getBytes("UTF-8"));
       out.close();

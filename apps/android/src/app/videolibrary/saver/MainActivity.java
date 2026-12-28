@@ -22,6 +22,10 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
   private LinearLayout recentBox;
   private int pad;
+  private TextView accountLine;
+  private Button removeKey;
+  private EditText keyField;
+  private TextView statusLine;
 
   @Override protected void onCreate(Bundle state) {
     super.onCreate(state);
@@ -40,9 +44,17 @@ public class MainActivity extends Activity {
 
     // The save address comes from the library built into this app; only the save key is pasted
     final EditText key = field("Save key (vlk_…)", prefs.getString("key", ""), true);
+    keyField = key;
     box.addView(key);
 
+    // Whose library this key saves to, and how to use another account's key instead
+    accountLine = new TextView(this);
+    accountLine.setPadding(0, pad / 2, 0, 0);
+    accountLine.setTextSize(15);
+    box.addView(accountLine);
+
     final TextView status = new TextView(this);
+    statusLine = status;
     status.setPadding(0, pad / 2, 0, pad / 2);
     status.setText(!builtIn ? "This build has no library address." : Saver.configured(this) ? "Ready. Share a video to Video Library." : "Paste your save key to finish.");
 
@@ -62,13 +74,44 @@ public class MainActivity extends Activity {
         String a = Saver.address(prefs), k = key.getText().toString().trim();
         if (!Saver.validAddress(a)) { status.setText("This build has no library address."); return; }
         if (!Saver.validKey(k)) { status.setText("The save key starts with vlk_ followed by 48 letters and digits."); return; }
-        prefs.edit().putString("address", a).putString("key", k).apply();
-        status.setText("Saved. Share a video to Video Library, or use the Save link tile.");
-        Toast.makeText(MainActivity.this, "Settings saved", Toast.LENGTH_SHORT).show();
+        final String old = prefs.getString("key", "");
+        final String addr = a, newKey = k;
+        // Another account's key: saves still waiting would otherwise go out with it, into the wrong library
+        int waiting = Saver.outbox(MainActivity.this).size();
+        if (!old.isEmpty() && !old.equals(k) && waiting > 0) {
+          confirm("Use the new save key?", waiting + (waiting == 1 ? " save is" : " saves are") + " still waiting to send with the old key. "
+              + "They are removed so they don't go into the new key's library.", "Use new key", new Runnable() {
+            public void run() { Saver.removeKey(MainActivity.this); storeKey(prefs, addr, newKey); }
+          });
+          return;
+        }
+        if (!old.equals(k)) { prefs.edit().remove("recent").apply(); renderRecent(); }
+        storeKey(prefs, addr, newKey);
       }
     });
     box.addView(save);
+
+    removeKey = new Button(this, null, android.R.attr.borderlessButtonStyle);
+    removeKey.setText("Remove save key");
+    removeKey.setContentDescription("Remove save key, to use another account's key");
+    removeKey.setOnClickListener(new View.OnClickListener() {
+      public void onClick(View v) {
+        int waiting = Saver.outbox(MainActivity.this).size();
+        String more = waiting > 0 ? " " + waiting + (waiting == 1 ? " save still waiting to send is" : " saves still waiting to send are") + " removed too." : "";
+        confirm("Remove the save key?", "This phone stops saving to that account until you paste a key again. Recent saves are cleared." + more,
+            "Remove", new Runnable() {
+          public void run() {
+            Saver.removeKey(MainActivity.this);
+            keyField.setText("");
+            statusLine.setText("Save key removed. Paste another account's key from its web app (Settings, Save keys) to save there.");
+            renderAccount(); renderRecent();
+          }
+        });
+      }
+    });
+    box.addView(removeKey);
     box.addView(status);
+    renderAccount();
 
     TextView tile = new TextView(this);
     tile.setText("Save without the Share menu: pull down Quick Settings, tap the pencil, and drag the \"Save link\" tile up. "
@@ -88,10 +131,56 @@ public class MainActivity extends Activity {
     setContentView(scroll);
   }
 
+  /** Saves the key, then asks the library whose it is (shown as "Connected as …"). */
+  private void storeKey(SharedPreferences prefs, String address, String key) {
+    prefs.edit().putString("address", address).putString("key", key).apply();
+    statusLine.setText("Saved. Share a video to Video Library, or use the Save link tile.");
+    Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show();
+    renderAccount();
+    checkAccount();
+  }
+
+  /** "Connected as …" (known from the last check) and the Remove button, once a key is saved. */
+  private void renderAccount() {
+    if (accountLine == null) return;
+    SharedPreferences p = Saver.prefs(this);
+    boolean has = Saver.validKey(p.getString("key", ""));
+    String who = Saver.account(p);
+    accountLine.setVisibility(has ? View.VISIBLE : View.GONE);
+    accountLine.setText(who.isEmpty() ? "Save key added. Checking whose it is…" : who);
+    removeKey.setVisibility(has ? View.VISIBLE : View.GONE);
+  }
+
+  /** Asks the library whose key this is (background thread), then shows it. Offline it keeps the last answer. */
+  private void checkAccount() {
+    if (!Saver.configured(this)) return;
+    final Activity self = this;
+    new Thread(new Runnable() {
+      public void run() {
+        final Outbox.Result r = Saver.checkKey(self);
+        runOnUiThread(new Runnable() {
+          public void run() {
+            renderAccount();
+            if (r.status == 401) accountLine.setText("This save key no longer works (it was cancelled or mistyped). Make a new one in the web app, Settings, Save keys.");
+            else if (!r.sent() && Saver.account(Saver.prefs(self)).isEmpty()) accountLine.setText("Save key added. Couldn't check whose it is right now.");
+          }
+        });
+      }
+    }).start();
+  }
+
+  private void confirm(String title, String message, String yes, final Runnable then) {
+    new android.app.AlertDialog.Builder(this).setTitle(title).setMessage(message)
+        .setPositiveButton(yes, new android.content.DialogInterface.OnClickListener() { public void onClick(android.content.DialogInterface d, int w) { then.run(); } })
+        .setNegativeButton("Cancel", null).show();
+  }
+
   /** Opening the app also sends any saves kept on the phone. */
   @Override protected void onResume() {
     super.onResume();
     renderRecent();
+    renderAccount();
+    if (Saver.configured(this) && Saver.account(Saver.prefs(this)).isEmpty()) checkAccount();
     if (!Saver.configured(this) || Saver.outbox(this).size() == 0) return;
     final Activity self = this;
     new Thread(new Runnable() {
