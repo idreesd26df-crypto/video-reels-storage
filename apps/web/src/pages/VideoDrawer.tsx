@@ -25,7 +25,7 @@ interface CommentRow { id: string; body: string; created_at: string; user_id: st
 export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; onClose: () => void; onChanged: () => void }) {
   const { library, libraries, userId, setLibraryId } = useSession();
   const lib = library!;
-  const edit = canEdit(lib);
+  const edit = canEdit(lib), plan = canEdit(lib, 'pipeline'), sell = canEdit(lib, 'products');
   const toast = useToast();
   const dialog = useDialog();
 
@@ -185,13 +185,13 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
             <a className="btn btn-secondary btn-sm" href={v.url} target="_blank" rel="noreferrer noopener"><ExternalLink /> Open original</a>
             {downloadable(v) && <button className="btn btn-secondary btn-sm" onClick={() => setSaving(true)} title="Without the watermark, in the best quality or a smaller one"><Download /> Download</button>}
             {saving && <JobModal kind="video" items={[{ platform: v.platform, url: v.url, label: v.title ?? 'Video' }]} onClose={() => setSaving(false)} />}
-            {edit && <button className="btn btn-primary btn-sm" onClick={() => setIdeaOpen(true)} title="Plan your own version: angle, product, who makes it and when"><Lightbulb /> Save idea</button>}
+            {plan && <button className="btn btn-primary btn-sm" onClick={() => setIdeaOpen(true)} title="Plan your own version: angle, product, who makes it and when"><Lightbulb /> Save idea</button>}
             {edit && (v.platform === 'youtube' || v.platform === 'tiktok') && (
               <button className="btn btn-secondary btn-sm" onClick={refresh} disabled={refreshing} title="Get the title, thumbnail, creator and latest views again">
                 {refreshing ? <span className="spinner" /> : <RefreshCw />} Refresh details
               </button>
             )}
-            {edit && <button className="btn btn-ghost btn-sm danger-text" onClick={remove}><Trash2 /> Delete</button>}
+            {edit && (!lib.areas || v.saved_by === userId) && <button className="btn btn-ghost btn-sm danger-text" onClick={remove}><Trash2 /> Delete</button>}
           </div>
         </div>
       </div>
@@ -251,7 +251,7 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
         {!aiDraft && saved?.hook && (
           <div className="row wrap">
             <button className="btn btn-ghost btn-sm" onClick={async () => toast((await copyText(saved.hook!)) ? 'Hook copied' : 'Copy failed', 'info')}><Copy /> Copy hook</button>
-            {edit && <button className="btn btn-ghost btn-sm" onClick={() => void addToPipeline(saved.hook)}><CalendarPlus /> Use this hook</button>}
+            {plan && <button className="btn btn-ghost btn-sm" onClick={() => void addToPipeline(saved.hook)}><CalendarPlus /> Use this hook</button>}
           </div>
         )}
         {!aiDraft && !saved && !aiBusy && <p className="faint small">{v.transcript ? 'Transcript saved. ' : ''}No breakdown yet.{edit ? ' It uses the caption, title and transcript.' : ''}</p>}
@@ -267,13 +267,13 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
         <div className="stack-sm">
           <h3>Products</h3>
           <div className="row wrap">{linked.length === 0 && <span className="faint small">None linked.</span>}
-            {linked.map((p) => <span key={p.id} className="chip">{p.name}{edit && <button className="chip-x" onClick={() => unlinkProduct(p.id)} aria-label={`Unlink ${p.name}`}><X /></button>}</span>)}</div>
-          {edit && unlinked.length > 0 && (
+            {linked.map((p) => <span key={p.id} className="chip">{p.name}{sell && <button className="chip-x" onClick={() => unlinkProduct(p.id)} aria-label={`Unlink ${p.name}`}><X /></button>}</span>)}</div>
+          {sell && unlinked.length > 0 && (
             <select className="select" value="" onChange={(e) => linkProduct(e.target.value)} aria-label="Link a product">
               <option value="">Link a product…</option>{unlinked.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           )}
-          {edit && <PasteProduct libraryId={lib.id} videoId={v.id} compact onSaved={() => { onChanged(); void video.reload(); void products.reload(); }} />}
+          {sell && <PasteProduct libraryId={lib.id} videoId={v.id} compact onSaved={() => { onChanged(); void video.reload(); void products.reload(); }} />}
         </div>
       </section>
 
@@ -309,7 +309,7 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
         </form>
       </section>
       {ideaOpen && (
-        <ItemModal item={null} libraryId={lib.id} people={people.data ?? []} canEdit={edit} heading="Save idea"
+        <ItemModal item={null} libraryId={lib.id} people={people.data ?? []} canEdit={plan} heading="Save idea"
           defaults={{ stage: 'saved', video_id: v.id, assignee_id: userId, product_id: linked[0]?.id ?? null,
             title: `My version: ${(v.title ?? v.caption ?? 'saved video').replace(/\s+/g, ' ').slice(0, 100)}`,
             hook: saved?.hook ?? hookCandidate(v)?.text ?? null }}

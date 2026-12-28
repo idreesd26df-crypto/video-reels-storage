@@ -33,7 +33,7 @@ export function describeBox(text: string): { links: string[]; truncated: boolean
 export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: boolean }) {
   const { libraries, library: current, displayName, email, provider } = useSession();
   const { items, box } = useOutbox();
-  const writable = (libraries ?? []).filter(canEdit);
+  const writable = (libraries ?? []).filter((l) => canEdit(l));
   const last = lastChoice();
   const [text, setText] = useState(shared ?? '');
   const [libId, setLibId] = useState(() => canEdit(current) ? current!.id : writable.find((l) => l.id === last.library_id)?.id ?? writable[0]?.id ?? '');

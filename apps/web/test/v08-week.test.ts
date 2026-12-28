@@ -10,7 +10,7 @@ const people: Person[] = [
 ];
 const it_ = (id: string, due: string | null, assignee: string | null, stage: PipelineItem['stage'] = 'saved'): PipelineItem => ({
   id, stage, title: `Idea ${id}`, due_date: due, assignee_id: assignee, version: 1, video_id: null, hook: null, notes: null, script: null,
-  product_id: null, platforms: [], repurpose: {}, videos: null,
+  product_id: null, platforms: [], repurpose: {}, videos: null, kind: 'content', series: null, work: {},
 });
 
 describe('week plan', () => {

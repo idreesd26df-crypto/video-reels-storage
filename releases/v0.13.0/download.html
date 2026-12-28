@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#5b4cf0">
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/png" href="./icons/favicon-48.png">
+<title>Get Video Library</title>
+<style>
+  :root { color-scheme: light dark; --bg:#0e0e12; --card:#17171d; --line:#2a2a33; --text:#ececf1; --muted:#a0a0ad; --accent:#7c6cf6; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f6f6f9; --card:#ffffff; --line:#e3e3ea; --text:#16161c; --muted:#5d5d6b; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 20px 64px; }
+  header { display:flex; align-items:center; gap:12px; margin-bottom:8px; }
+  header img { width:40px; height:40px; border-radius:10px; }
+  h1 { font-size:26px; margin:0; }
+  .lead { color:var(--muted); margin:4px 0 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px; margin:16px 0; }
+  h2 { font-size:19px; margin:0 0 6px; }
+  .sub { color:var(--muted); margin:0 0 14px; font-size:14px; }
+  ol { margin:0; padding-left:22px; } li { margin:6px 0; }
+  .btn { display:inline-block; background:var(--accent); color:#fff; text-decoration:none; font-weight:600; padding:10px 16px; border-radius:10px; margin:4px 8px 12px 0; }
+  .btn.ghost { background:transparent; color:var(--text); border:1px solid var(--line); }
+  code { background:rgba(124,108,246,.14); padding:1px 6px; border-radius:6px; font-size:14px; }
+  .note { color:var(--muted); font-size:14px; margin-top:12px; }
+  nav a { color:var(--accent); margin-right:14px; font-size:14px; }
+</style>
+</head>
+<body>
+<main>
+  <header><img src="./icons/icon-192.png" alt=""><h1>Get Video Library</h1></header>
+  <p class="lead">Save competitor videos, hooks and formats into one library you share with friends. Everything here is free.</p>
+  <nav><a href="#new">What's new</a><a href="#laptop">Laptop</a><a href="#android">Android</a><a href="#iphone">iPhone</a><a href="#friends">Friends joining</a></nav>
+
+  <div class="card">
+    <h2>Open the library</h2>
+    <p class="sub">Works in any browser on a laptop or phone.</p>
+    <a class="btn" href="./">Open Video Library</a>
+  </div>
+
+  <div class="card" id="new">
+    <h2>New in 0.13.0</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>Add many:</b> up to 200 ideas at once in the pipeline: a pasted list, the episodes of a series, or every hook with every angle for an ad, with posting days filled in.</li>
+      <li><b>Channels:</b> all your own channels and accounts in one list, videos shared out between them, and which one is running out of videos.</li>
+      <li><b>Types and steps:</b> social videos, AI ads and UGC, AI films and dramas, and shop videos each have their own steps. Next step shows what to do now, job by job.</li>
+      <li><b>Shots:</b> a shot list with picture, clip and voice prompts that keep the same characters and look, for one idea or a whole series.</li>
+      <li><b>Select:</b> move, assign, date or delete many ideas in one go.</li>
+      <li><b>Results:</b> note views, ad spend and sales, and see which hook or ad won.</li>
+      <li><b>Access for each person:</b> manager, editor, viewer, or a team member who sees only their own tasks and the parts you switch on. Pause someone without removing them.</li>
+      <li><b>Work:</b> give tasks with a deadline, get the finished work back as a link, approve it or send it back, and see how everyone is doing.</li>
+      <li><b>Who added it:</b> a name on every video, product, idea, channel and creator.</li>
+      <li><b>Find channels:</b> YouTube channels like the ones you follow, to track with one press.</li>
+    </ul>
+    <p class="muted" style="margin-bottom:0">The extension and the Android app work as before; no need to update them.</p>
+  </div>
+
+  <div class="card">
+    <h2>New in 0.12.0</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>Film:</b> a teleprompter for your script, on any idea in the pipeline. Works on phones and keeps the screen on.</li>
+      <li><b>Post it:</b> caption and hashtags fitted to each platform, ready to copy, with its upload page and a Posted tick.</li>
+      <li><b>Test the other hooks:</b> one idea for each hook of a script, to see which opening wins.</li>
+      <li><b>To my calendar:</b> your posting plan as a file for your phone's calendar.</li>
+      <li><b>Android app:</b> fixed closing with an error on Android 14 and newer when a save had to wait for a connection.</li>
+      <li><b>iPhone:</b> the Library page fits the screen again.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>New in 0.11.0</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>Download all:</b> every video of a TikTok or Instagram creator, or the newest ones, into a folder of their own. In the web app, up to 20 creators at once.</li>
+      <li><b>Best quality first:</b> one tap takes the highest quality the site offers; the menu lists every other one.</li>
+      <li><b>Download in the web app:</b> on a video, on ticked videos, and on a creator. The extension does the work in a window.</li>
+      <li><b>Fresher numbers:</b> Refresh reads TikTok and Instagram profiles again, and Insights shows posts a day.</li>
+    </ul>
+    <p class="note">Chrome's new permission, "Manage your downloads", saves files into folders without asking each time. Only download what you have the right to use; sites can limit accounts that load hundreds of videos in one go.</p>
+  </div>
+
+  <div class="card">
+    <h2>New in 0.10.0</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>Download:</b> on TikTok and Instagram videos, one tap saves the video without the added watermark. The arrow beside it offers the other qualities (up to 1080p), the cover at full size and the caption.</li>
+      <li><b>Auto scroll:</b> goes to the next video by itself on TikTok, Reels and YouTube Shorts. Set the speed, the wait after each scroll, and whether each video finishes first. Esc stops it.</li>
+    </ul>
+    <p class="note">Only download what you have the right to use. TikTok and Instagram can limit accounts that scroll by themselves for long, so use Auto scroll while you are watching.</p>
+  </div>
+
+  <div class="card">
+    <h2>New in 0.9.3</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li>"Send stats to Competitors" keeps the cover of every video you saved from that creator, not only the most viewed ones.</li>
+      <li>Instagram Reels without a caption show their date instead of "Untitled video".</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>New in 0.9.2</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li>Sort a creator's TikTok or Instagram page as it loads: a full grid of covers by views, likes, comments, shares, saves, engagement or date.</li>
+      <li>Saved TikTok and Instagram videos keep their cover picture.</li>
+      <li>Competitors show the creator's picture, bio, niche and link next to followers, posts and views.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>New in 0.9.1</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>Busy AI:</b> when the free AI is busy, the app tries again a few times by itself, then says "The AI is busy right now. Try again in a minute." instead of "Gemini answered 503".</li>
+      <li><b>No alert flood:</b> tracking a new creator no longer raises dozens of outlier alerts from old videos. The first check only learns the creator's usual views; after that, alerts are for videos from the last 14 days, at most 3 per creator per check, best first.</li>
+      <li><b>Engagement %</b> for big videos shows real figures like 0.027% instead of 0.0%.</li>
+      <li><b>Instagram profiles:</b> posts and following show again next to followers.</li>
+      <li><b>TikTok:</b> the Save and "+ Tag &amp; note" buttons move beside the comments panel instead of covering it.</li>
+      <li><b>Products:</b> the same product is listed once, without a web address or "Unavailable" in its name, and with tracking removed from its link.</li>
+      <li><b>Week plan:</b> people's names show in full.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>New in 0.9.0</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>Creator stats:</b> on a TikTok profile, an Instagram profile (the Reels tab works now) or a YouTube channel, the extension shows <b>Creator stats &amp; sort</b> above the Track button: followers or subscribers, following, total likes, videos uploaded and, for YouTube, total views.</li>
+      <li><b>Sort a creator's videos:</b> the same panel lists the videos the page has loaded with views, likes, comments, shares, saves, engagement % and date. Sort by any of them, most or fewest first, and hide videos under a number of views. Scroll the profile to load more; the list grows as you scroll. TikTok's own page is never reordered.</li>
+      <li><b>Keep them:</b> <b>Save selected to Inbox</b>, <b>Save top 10</b>, or <b>Send stats to Competitors</b> (the creator's numbers and all loaded videos, in one go).</li>
+      <li><b>Competitors page:</b> each creator is a card with followers or subscribers, videos, total likes or views, when it was checked and where the numbers came from, and their <b>Top 5</b> or <b>Lowest 5</b> videos. <b>All videos</b> opens every known video of that creator, sortable by views, likes, comments, engagement or date, either way.</li>
+      <li><b>Library sorting:</b> newest or oldest saves, most or fewest views, most or fewest likes, most comments, engagement % and outlier score. Videos with no number yet always go last. New <b>YouTube Shorts</b> filter.</li>
+      <li><b>Fixed:</b> "+ Tag &amp; note" showed (half off the window) on TikTok profiles; Instagram's Reels tab had no Track button.</li>
+    </ul>
+    <p class="note">What each platform gives for free: <b>YouTube</b> (official API): subscribers (rounded by YouTube), videos, total views, and each video's views, likes and comments; refreshed within 30 days. <b>Instagram</b> (official API, Business and Creator accounts only): followers, posts, likes and comments, and views for Reels only; or what the profile page shows. <b>TikTok</b> has no free API for other creators: numbers come only from the profile page you have open (followers, following, total likes, videos, and each loaded video's views, likes, comments, shares and saves). Nothing is crawled or scrolled for you. A number that isn't known shows "—", never 0. Engagement is calculated by Video Library.</p>
+  </div>
+
+  <div class="card">
+    <h2>New in 0.8.4</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>Save products from YouTube and Instagram:</b> on a YouTube video or Short, the extension shows <b>Products (N)</b> with the products YouTube shows for it (the product shelf, the <b>View products</b> list once open) and shop links in the description. On an Instagram Reel or post, open its product tags (<b>View products</b>, the shopping bag) and they show up too. Tick the ones you want and press <b>Save</b>: they go to Products, linked to the video. Nothing found? <b>Add product by hand</b>, with the video's link filled in.</li>
+      <li><b>Products remember the video they were found in</b>, and the Products page shows it. Paste a product with <b>Found in video</b> in the web app too.</li>
+      <li><b>Fixed:</b> a brand new save could say "Already in …" (two open tabs sent it at once), which also left TikTok saves without a title and picture. Titles no longer show broken hashtags like "#c#carterpcstech #".</li>
+      <li><b>Always clear which account you're in:</b> the extension and the web app say "Saving to &lt;library&gt; · signed in as &lt;you&gt; (Google)" or "(email)". A Google account and an email-and-password account are two different accounts, each with its own libraries.</li>
+    </ul>
+    <p class="note">What can't be read: YouTube's official data has no products, and Instagram's official data only has product tags for your own posts, so other people's tags are read from the page you have open, and only once their product list is open. </p>
+  </div>
+
+  <div class="card">
+    <h2>New in 0.8.3</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>Saving on the Save page is much faster:</b> a YouTube, TikTok or Instagram video link is now saved straight into your library in one quick step, instead of waiting for a helper on the server to start up (that could take a few seconds). TikTok and Instagram <i>share</i> links (vm.tiktok.com and the like) still go through the server, which opens them first.</li>
+      <li><b>You see it at once:</b> the save shows straight away as <b>Saving…</b> with the video's platform and ID, then <b>Saved</b>. Title, thumbnail and views fill in a moment later by themselves.</li>
+      <li><b>The app opens faster</b> on a device you've used before: it no longer waits for the network before showing your libraries.</li>
+    </ul>
+    <p class="note">Only the web app changed. The extension (0.8.2) and the Android app (0.8.2) stay the same.</p>
+  </div>
+
+  <div class="card">
+    <h2>New in 0.8.2</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>Sign out and Switch account in the extension:</b> the round button at the top right of the popup (and the Settings tab, and the settings page) shows who is signed in, with <b>Switch account</b> and <b>Sign out</b>. Google now shows its account list, so you can pick another Google account. Saves that hadn't sent yet stay for the account that made them and are never sent as someone else.</li>
+      <li><b>Saving a video again brings it back:</b> a video you removed from the Library, or one that came in from competitor tracking, said "Saved" but stayed hidden. Saving it now puts it back in the Library. The page button only says "Saved" for videos the Library shows.</li>
+      <li><b>Web app:</b> <b>Switch account</b> next to Sign out (on phones under More and in Settings). Signing out clears this browser's choices for that account and turns off push alerts for that account on this device. Signing out of one device no longer signs you out everywhere, and works offline.</li>
+      <li><b>Android app:</b> shows which account the save key belongs to ("Connected as …"), and <b>Remove save key</b> to use another account's key.</li>
+      <li><b>Fixed:</b> plain words instead of raw errors ("Wrong email or password" instead of "Invalid login credentials"); the popup no longer waits half a minute offline; the toolbar count and search work right after signing in; the web app no longer spins forever when your libraries can't be read.</li>
+    </ul>
+    <p class="note">Updating: unzip the new extension over the old folder, then press the reload arrow on <code>chrome://extensions</code>. Install the new APK over the old app (same signature, your save key stays).</p>
+  </div>
+
+  <div class="card">
+    <h2>New in 0.8.1</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>One library everywhere:</b> the library you pick in the web app is now the one the extension and your phone save into. Picking another library in the extension popup changes it for that browser until you close it.</li>
+      <li><b>Clear Save button on YouTube:</b> it sits on the video you're watching (not over the list of other videos), names that video, and after saving says which library it went to. Click it again to open the video there.</li>
+      <li><b>Titles, not codes:</b> a YouTube video opened by clicking around YouTube is saved with its title, and the popup shows the title instead of the video's code.</li>
+      <li><b>Links open the right library:</b> opening a saved video from the extension switches the web app to the library it's in, instead of saying it is gone. The Library list also refreshes when you come back to the tab.</li>
+    </ul>
+    <p class="note">Updating: unzip the new extension over the old folder, then press the reload arrow on <code>chrome://extensions</code>. The Android app is unchanged (0.8.0).</p>
+  </div>
+
+  <div class="card">
+    <h2>New in 0.8.0</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>Hook swipe file:</b> on Hooks, tick the hooks you like (or use everything shown) and get them grouped by hook type: <b>Copy all</b>, Markdown, a spreadsheet, or a page to print or save as PDF. <b>Suggest type</b> asks the free AI which hook type an untyped hook is.</li>
+      <li><b>Save idea:</b> on any video, plan your own version with an angle, the product, who makes it, its status (idea, scripted, made, posted) and a day. The new <b>Week plan</b> shows who is making what each day.</li>
+      <li><b>Save product (extension):</b> on a TikTok video that shows a TikTok Shop product, or on a TikTok product page, press <b>Save product</b>. It goes to Products, linked to the video, with the price as the page shows it. Only what the page already shows is read.</li>
+      <li><b>Paste a product:</b> in the web app, paste a product link (and a name) on Products or on a video.</li>
+      <li><b>Made for phones:</b> pick your library on a phone, bigger buttons, dialogs that open from the bottom, Save that stays in reach.</li>
+      <li><b>Fixed:</b> music-video titles like "Song (Official Video) (4K Remaster)" give a hook again; a TikTok or Instagram video opened without a page reload no longer saves the previous video's caption; the video panel no longer shows the previous video when you move quickly; the Android app tells you at once when a shared link isn't a video; the extension's retries and alerts keep running after Chrome restarts.</li>
+    </ul>
+    <p class="note">Updating: unzip the new extension over the old folder, then press the reload arrow on <code>chrome://extensions</code>. Install the new APK over the old app.</p>
+  </div>
+
+  <div class="card">
+    <h2>New in 0.7.0</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>Tag while you save (extension):</b> after the instant save, press <b>+ Tag &amp; note</b> on the page to pick hook and format chips, add a note or a folder. The save never waits for it.</li>
+      <li><b>Track a creator from their profile:</b> on a YouTube channel, TikTok profile or Instagram profile, press <b>Track</b> (or Alt+Shift+T) and they're in Competitors.</li>
+      <li><b>Search your library from the toolbar:</b> titles, captions, notes, creators and tags; Enter opens it in the library. The icon shows unread alerts, else how many videos wait in your Inbox.</li>
+      <li><b>Extension settings page</b> with your shortcuts (Alt+Shift+V popup, S save, L library, T track) and what the page button and the icon count show.</li>
+      <li><b>Android app:</b> your recent saves with how each went, an <b>Add note</b> button right after you share, and dark mode.</li>
+      <li><b>Cleaner Hooks:</b> real opening lines only. Long YouTube videos use their title, never a description line full of links or credits.</li>
+      <li><b>Fixed:</b> short horizontal YouTube videos (like a 19-second clip) were called Shorts; the app now opens faster (pages load as you open them); and more.</li>
+    </ul>
+    <p class="note">Updating: unzip the new extension over the old folder, then press the reload arrow on <code>chrome://extensions</code>. Chrome may ask to allow the new keyboard shortcuts; nothing else changes. Install the new APK over the old app.</p>
+  </div>
+
+  <div class="card">
+    <h2>New in 0.6.0</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>Hooks:</b> every opening line your team saved, best performers first. Copy one, or press <b>Use this hook</b> to start your next idea with it.</li>
+      <li><b>Make my version:</b> on any video, the free AI writes 3 hook options, a beat-by-beat outline, text on screen and a call to action for your product, then saves it to the pipeline.</li>
+      <li><b>Creator brief:</b> a UGC brief to send a creator (persona, shot list, b-roll, do's and don'ts), ready to copy or print.</li>
+      <li><b>Products:</b> views gained this week, the best hook, how many creators sell it, what a sale pays you, and your winning angle.</li>
+      <li><b>Competitor insights:</b> how often they post, their usual views, how often they hit an outlier, and their best day and time in your time zone.</li>
+      <li><b>Posting plan:</b> drag ideas between days, tick TikTok, Reels and Shorts as you post each one, quick dates, and CSV export.</li>
+      <li><b>Share a folder</b> read-only with a client or creator (no sign-in), and <b>Refresh details</b> for videos saved before their title arrived.</li>
+      <li><b>Fixed:</b> big numbers like 6.28B views now show right everywhere, notes no longer jump to the next video, and much more.</li>
+    </ul>
+    <p class="note">Updating: unzip the new extension over the old folder, then press the reload arrow on <code>chrome://extensions</code>. Install the new APK over the old app.</p>
+  </div>
+
+  <div class="card">
+    <h2>New in extension 0.5.1</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>Fixed:</b> after updating the extension, the popup no longer says "No video on this page" on a video, and the page's Save button no longer sticks on "Saving…". Tabs that were already open get the new version by themselves; no page reload needed.</li>
+      <li>The Save button never spins for long: if the extension doesn't answer, it says so and you can click to retry.</li>
+      <li><b>Popup on any page:</b> paste one or many video links to save them, see your last 8 saves with Open links, and an <b>Open library</b> button.</li>
+    </ul>
+    <p class="note">Updating from 0.5.0 or older: unzip the new file over the old folder, then press the reload arrow on <code>chrome://extensions</code>. Chrome shows no new permission prompt; the extension now uses the "scripting" permission to put its Save button back into tabs that were already open.</p>
+  </div>
+
+  <div class="card">
+    <h2>New in 0.5.0</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>Save is instant.</b> Press Save (or Enter) and paste the next link straight away; saves go out in the background and retry by themselves. <b>Recent saves</b> shows each one: sending, saved, already in the library, or why it failed with Retry.</li>
+      <li><b>Paste many links at once</b> (one per line, up to 50) to save them all.</li>
+      <li><b>Extension:</b> Saved as soon as the library has it, a clear reason and Retry if not, <b>Saved by &lt;name&gt;</b> on videos already in your library, and right-click any video link: <b>Save link to Video Library</b>.</li>
+      <li><b>Android app:</b> saves made with no signal are kept on the phone and sent when you're back online.</li>
+      <li><b>Library:</b> search every word (press <code>/</code>), filter by who saved it and when, select several to tag, move, archive or add to the pipeline, <code>j</code>/<code>k</code> to move, Copy hook and Copy link on each card.</li>
+      <li><b>This week:</b> the week's biggest outliers and most viewed saves, and who saved most.</li>
+    </ul>
+    <p class="note">Already set up? Update the extension: unzip the new file over the old folder, then press the reload arrow on <code>chrome://extensions</code>. Install the new APK over the old app.</p>
+  </div>
+
+  <div class="card" id="laptop">
+    <h2>Laptop: Chrome extension</h2>
+    <p class="sub">Adds a Save button on TikTok, Instagram and YouTube pages.</p>
+    <a class="btn" href="./downloads/video-library-extension-0.13.0.zip" download>Download the extension (zip)</a>
+    <ol>
+      <li>Unzip the file into a folder you'll keep, for example Documents/Video Library extension.</li>
+      <li>In Chrome, go to <code>chrome://extensions</code> and turn on <b>Developer mode</b> (top right).</li>
+      <li>Press <b>Load unpacked</b> and pick that folder.</li>
+      <li>Click the extension's icon and sign in with <b>Continue with Google</b>, or with your email and password. New here? Create an account the same way.</li>
+    </ol>
+  </div>
+
+  <div class="card" id="android">
+    <h2>Android</h2>
+    <p class="sub">The web app installs like an app and shows up in the Share menu.</p>
+    <ol>
+      <li>Open the library in Chrome on your phone, tap the menu (three dots), then <b>Install app</b>.</li>
+      <li>Sign in with Google or your email and password. From TikTok, Instagram or YouTube, tap <b>Share</b> and pick <b>Video Library</b>. The video lands in your Inbox.</li>
+    </ol>
+    <p class="sub" style="margin-top:14px">Optional: the helper app adds one-tap saving and a Quick Settings tile.</p>
+    <a class="btn ghost" href="./downloads/video-library-android-0.12.0.apk" download>Download the Android helper app (APK)</a>
+    <ol>
+      <li><b>Had the helper app before 0.12.0?</b> Remove it first: this version is signed with a new key, so Android won't install it over the old one. Saves still waiting on the phone go with it, so open the old app once while online before removing it.</li>
+      <li>Open the downloaded file. Android asks once to allow installs from Chrome or Files; allow it.</li>
+      <li>In the web app, open <b>More &gt; Save from your phone</b> and make a save key.</li>
+      <li>Open the helper app and paste the save key.</li>
+    </ol>
+  </div>
+
+  <div class="card" id="iphone">
+    <h2>iPhone</h2>
+    <p class="sub">There's no App Store app; the web app plus a Shortcut does the same job.</p>
+    <ol>
+      <li>Open the library in <b>Safari</b>, tap <b>Share</b>, then <b>Add to Home Screen</b>. Open it from the home screen and sign in with Google or your email and password.</li>
+      <li>In the app, open <b>More &gt; Save from your phone</b>. Make a save key in <b>Settings &gt; Save keys</b>.</li>
+      <li>Follow the steps on that screen to build the "Save to Video Library" Shortcut (about 5 minutes). It appears in the Share menu of TikTok, Instagram and YouTube.</li>
+      <li>Optional: set the second Shortcut on <b>Back Tap</b> (Settings &gt; Accessibility &gt; Touch &gt; Back Tap) or the Action button, to save a copied link without the Share menu.</li>
+    </ol>
+  </div>
+
+  <div class="card" id="friends">
+    <h2>Friends joining a library</h2>
+    <ol>
+      <li><b>Owner:</b> in the web app, open <b>Members</b>, press <b>Invite someone</b>, choose what they can open and send them the link. Links work once and last 7 days.</li>
+      <li><b>Friend:</b> just open this site or the invite link and sign up with <b>Continue with Google</b>, or with your own email and password.</li>
+      <li><b>Friend:</b> you're added to the library, and saves show up for everyone live.</li>
+    </ol>
+    <p class="note">An invite link adds you to the shared library once you've signed in.</p>
+  </div>
+</main>
+</body>
+</html>

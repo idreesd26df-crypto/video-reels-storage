@@ -37,14 +37,17 @@ export function libraryCsv(rows: VideoRow[], folders: { id: string; name: string
 export interface CsvItem {
   title: string; stage: string; due_date: string | null; assignee_id: string | null; platforms?: string[] | null; hook?: string | null;
   notes?: string | null; product_id?: string | null; repurpose?: Record<string, boolean> | null; videos?: { url?: string | null } | null;
+  kind?: string; series?: string | null; work?: { result?: { link?: string; views?: number; spend?: number; sales?: number }; channels?: Record<string, string | null> };
 }
-export function pipelineCsv(items: CsvItem[], people: { user_id: string; display_name: string }[] = [], products: { id: string; name: string }[] = []): string {
+export function pipelineCsv(items: CsvItem[], people: { user_id: string; display_name: string }[] = [], products: { id: string; name: string }[] = [], channels: { id: string; name: string }[] = []): string {
   const who = new Map(people.map((p) => [p.user_id, p.display_name]));
   const prod = new Map(products.map((p) => [p.id, p.name]));
-  return toCsv(['Title', 'Stage', 'Due', 'Assigned to', 'Post on', 'Posted on', 'Hook', 'Product', 'Notes', 'Reference video'],
+  return toCsv(['Title', 'Stage', 'Due', 'Assigned to', 'Post on', 'Posted on', 'Hook', 'Product', 'Notes', 'Reference video', 'Type', 'Series', 'Posted link', 'Views', 'Spent', 'Sales', 'Channels'],
     items.map((i) => [i.title, i.stage, i.due_date, i.assignee_id ? who.get(i.assignee_id) ?? null : null, (i.platforms ?? []).join('; '),
       Object.entries(i.repurpose ?? {}).filter(([, done]) => done).map(([p]) => p).join('; '), i.hook ?? null,
-      i.product_id ? prod.get(i.product_id) ?? null : null, i.notes ?? null, i.videos?.url ?? null]));
+      i.product_id ? prod.get(i.product_id) ?? null : null, i.notes ?? null, i.videos?.url ?? null,
+      i.kind ?? null, i.series ?? null, i.work?.result?.link ?? null, i.work?.result?.views ?? null, i.work?.result?.spend ?? null, i.work?.result?.sales ?? null,
+      channels.filter((c) => i.work?.channels && c.id in i.work.channels).map((c) => c.name).join('; ')]));
 }
 
 /** Downloads any text file (Markdown, plain text) with a safe file name. */

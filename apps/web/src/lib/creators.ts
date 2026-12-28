@@ -11,6 +11,8 @@ export interface CreatorRow {
   stats_source?: string | null; stats_checked_at?: string | null;
   /** 0.9.2 (absent before that database update) */
   bio?: string | null; avatar_url?: string | null; category?: string | null; bio_link?: string | null; verified?: boolean | null;
+  /** 0.13 */
+  platform_account_id?: string | null; added_by?: string | null; added_at?: string | null;
   account_snapshots: { followers: number | null; taken_at: string }[];
   videos: { count: number }[];
 }
@@ -22,7 +24,7 @@ export interface TopVideo {
 
 const BASE = 'id, platform, handle, display_name, url, tracked, post_limit, updated_at, last_checked_at, last_error, account_snapshots(followers, taken_at), videos(count)';
 const WITH_STATS = `${BASE}, followers, following, total_likes, video_count, total_views, stats_source, stats_checked_at`;
-const WITH_PROFILE = `${WITH_STATS}, bio, avatar_url, category, bio_link, verified`;
+const WITH_PROFILE = `${WITH_STATS}, bio, avatar_url, category, bio_link, verified, platform_account_id, added_by, added_at`;
 
 /** Is this the database saying the 0.9.0 update isn't in yet (a column or function it doesn't know)? */
 export function missingUpdate(e: { code?: string; message?: string } | null | undefined): boolean {

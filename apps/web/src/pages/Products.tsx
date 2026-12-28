@@ -7,6 +7,7 @@ import { productBoard, sortBoard, type BoardSort, type ResearchProduct, type Res
 import { canEdit, useSession } from '../lib/session';
 import { go } from '../lib/router';
 import { Empty, Field, Modal, Notice, PlatformBadge, SkeletonRows, Thumb, useDialog, useToast } from '../ui/kit';
+import { AddedBy } from '../ui/added-by';
 import { PasteProduct } from './PasteProduct';
 import { sourceLabel } from '../lib/products';
 import { copyText } from './Assist';
@@ -22,14 +23,14 @@ type LinkRow = { product_id: string; videos: (Pick<VideoRow, 'id' | 'title' | 'c
 
 /** Product research for TikTok Shop and affiliate products: what each one earns, the videos selling it, momentum and the angle that works. */
 export function ProductsPage() {
-  const { library } = useSession();
+  const { library, userId } = useSession();
   const lib = library!;
-  const edit = canEdit(lib);
+  const edit = canEdit(lib, 'products');
   const toast = useToast();
   const dialog = useDialog();
   const products = useLive(async () => {
     const q = (cols: string) => sb().from('products').select(cols).eq('library_id', lib.id).order('name');
-    const first = await q('id, name, url, price, currency, price_text, commission_pct, shop_name, notes, winning_angle, source_video_id, source');
+    const first = await q('id, name, url, price, currency, price_text, commission_pct, shop_name, notes, winning_angle, source_video_id, source, added_by, added_at');
     // Before the 0.8.4 database update there is no source column, before 0.8 no price_text; the board still loads
     if (first.error && /source/.test(first.error.message)) return must(q('id, name, url, price, currency, price_text, commission_pct, shop_name, notes, winning_angle')) as unknown as Promise<ResearchProduct[]>;
     if (first.error && /price_text/.test(first.error.message)) return must(q('id, name, url, price, currency, commission_pct, shop_name, notes, winning_angle')) as unknown as Promise<ResearchProduct[]>;
@@ -109,7 +110,7 @@ export function ProductsPage() {
                 <div className="row-xs">
                   {r.product.url && /^https?:\/\//i.test(r.product.url) && <a className="btn btn-ghost btn-icon btn-sm" href={r.product.url} target="_blank" rel="noreferrer noopener" aria-label={`Open ${r.product.name} page`}><ExternalLink /></a>}
                   {edit && <button className="btn btn-ghost btn-icon btn-sm" onClick={() => setOpen(r.product)} aria-label={`Edit ${r.product.name}`}><Pencil /></button>}
-                  {edit && <button className="btn btn-ghost btn-icon btn-sm" onClick={() => remove(r.product, r.videos.length)} aria-label={`Delete ${r.product.name}`}><Trash2 /></button>}
+                  {edit && (!lib.areas || r.product.added_by === userId) && <button className="btn btn-ghost btn-icon btn-sm" onClick={() => remove(r.product, r.videos.length)} aria-label={`Delete ${r.product.name}`}><Trash2 /></button>}
                 </div>
               </div>
               <dl className="stats stats-4">
@@ -148,6 +149,7 @@ export function ProductsPage() {
               ) : <p className="faint small">No videos linked yet. Open a video in the library and link this product.</p>}
               <ProductSource product={r.product} videos={r.videos} />
               {r.product.notes && <p className="muted small prewrap">{r.product.notes}</p>}
+              <AddedBy lib={lib.id} by={r.product.added_by} at={r.product.added_at} />
             </li>
           ))}
         </ul>

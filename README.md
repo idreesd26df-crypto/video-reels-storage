@@ -12,12 +12,22 @@ What's new in v0.8:
 - **Hook swipe file.** Tick hooks on the Hooks page (or use everything shown) and export them grouped by hook type:
   **Copy all**, Markdown, CSV, or a printable page (save as PDF). **Suggest type** asks the server's free Gemini key for a
   hook type (one call per press, inside the daily limit of 100 tag suggestions).
-- **Save idea and Week plan.** From any video: angle, product, owner, status (Idea → Scripted → Filmed → Posted) and a day,
+- **Save idea and Week plan.** From any video: angle, product, owner, status (Idea → Scripted → Made → Posted) and a day,
   on the pipeline tables. **Week plan** shows each person's ideas by day (a list on phones) and ideas without a day.
 - **Products from the page (extension).** On a TikTok video showing a TikTok Shop product, or a TikTok product page,
   **Save product** puts it in Products (name, price as shown, clean link) and links it to the video (saving the video
   first if needed). Only what the open page shows is read; nothing is fetched. The web app pastes a product by link and name.
 - **Phone-first web app:** library picker on phones, 44 px tap targets, bottom-sheet dialogs, Save kept in reach.
+
+What's new in v0.13:
+- **Pipeline for bulk work.** Each idea has a type (social video, AI ad / UGC, AI film / drama, shop video) with its own
+  steps, a series or campaign, a shot list with prompts for AI tools, and how it did once posted. **Add many** makes up to
+  200 ideas at once; **Channels** shows which of your own accounts
+  needs videos; **Select** changes many; **Next step** groups ideas by the job they need; **Results** ranks them.
+- **Team.** Access per person (Manager, Editor, Team member with only the parts you switch on, Viewer; pause any time),
+  enforced by the database (`role_in`, `in_area`, `can_add`, `can_manage`). **Work** gives out tasks and collects the results
+  by link: approve or send back. Everything says who added it.
+- **Find channels** in Competitors: YouTube channels about the same thing (official search, 20 a day each).
 
 What's new in v0.10:
 - **Download** on TikTok and Instagram videos: one tap saves the video without the added watermark; the arrow next to it
@@ -76,13 +86,13 @@ What's in v0.2:
    each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.12.0.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.13.0.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.12.0.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.13.0.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
@@ -411,7 +421,7 @@ Every build talks to one library only, so nobody pastes a Project URL or key, an
   a tap adds one as an AI tag (dashed). It stops at the daily limit.
 - **Save idea** (video panel) opens the idea dialog with the title, kept AI hook (or the video's own hook), first linked
   product and you as owner filled in; ideas have an **angle** (new `pipeline_items.angle`). Stage names read Idea,
-  Scripted, Filmed, Posted. **Week plan** (`#/week`): owners and editors by day, "Nobody yet" for unassigned ideas or
+  Scripted, Made (Filmed before 0.13), Posted. **Week plan** (`#/week`): owners and editors by day, "Nobody yet" for unassigned ideas or
   people who left, previous/next week, + on each day, ideas without a day.
 - **Products:** `save_product(p jsonb)` (security invoker, owners and editors only): finds the product by link (any
   case) or, without a link, by name; fills only empty price, currency, price text and shop (what someone typed is

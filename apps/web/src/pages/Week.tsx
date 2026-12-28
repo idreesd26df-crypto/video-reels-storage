@@ -12,11 +12,11 @@ import { ItemModal } from './ItemModal';
 const stageLabel = (s: Stage) => STAGES.find((x) => x.id === s)?.label ?? s;
 const dayName = (ymd: string, style: 'short' | 'long' = 'short') => new Date(`${ymd}T00:00:00`).toLocaleDateString(undefined, { weekday: style, day: 'numeric', month: 'short' });
 
-/** What each person is making this week: ideas by owner and day (idea → scripted → filmed → posted). */
+/** What each person is making this week: ideas by owner and day (idea → scripted → made → posted). */
 export function WeekPage() {
   const { library, userId } = useSession();
   const lib = library!;
-  const edit = canEdit(lib);
+  const edit = canEdit(lib, 'pipeline');
   const today = localDate();
   const [monday, setMonday] = useState(() => mondayOf(today));
   const items = useLive(() => loadItems(lib.id), ['pipeline_items'], lib.id);

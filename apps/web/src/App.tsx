@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { savingLine } from '@vl/core';
-import { Bell, CalendarDays, Clapperboard, KanbanSquare, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu, Trophy, AlertCircle, Quote, CalendarRange } from 'lucide-react';
+import { Bell, CalendarDays, Clapperboard, KanbanSquare, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu, Trophy, AlertCircle, Quote, CalendarRange, ClipboardCheck, LockKeyhole } from 'lucide-react';
 import { connectBuiltIn, googleEnabled, loadWebConfig, refreshBuiltIn, rememberInvite, sb, takeRememberedInvite } from './lib/client';
 import { go, parseHash, useRoute } from './lib/router';
 import { libraryForVideo } from './lib/current-library';
@@ -9,6 +9,9 @@ import { SessionProvider, useSession } from './lib/session';
 import { DialogProvider, Empty, Field, GoogleMark, Logo, Notice, OfflineBanner, PageBoundary, Spinner, ToastProvider, useToast, Avatar } from './ui/kit';
 import { isShareToken } from './lib/share-token';
 import { useUnreadAlerts } from './lib/alerts';
+import { useWorkCount } from './lib/work-count';
+import { canAdd, canSee, type Area } from './lib/team';
+import type { Library } from './lib/model';
 import { startOutbox, useOutbox } from './lib/use-outbox';
 import { outboxCounts } from './lib/outbox';
 import { AccountActions, AccountCard } from './ui/account';
@@ -41,6 +44,7 @@ const ActivityPage = page(() => import('./pages/Activity'), 'ActivityPage');
 const ImportPage = page(() => import('./pages/Import'), 'ImportPage');
 const PhoneSetupPage = page(() => import('./pages/PhoneSetup'), 'PhoneSetupPage');
 const DigestPage = page(() => import('./pages/Digest'), 'DigestPage');
+const WorkPage = page(() => import('./pages/Work'), 'WorkPage');
 const WeekPage = page(() => import('./pages/Week'), 'WeekPage');
 
 /** Shown for the moment a page's code is downloading. */
@@ -183,7 +187,8 @@ const NAV: { path: string; label: string; icon: typeof Bell; group?: boolean }[]
   { path: 'hooks', label: 'Hooks', icon: Quote },
   { path: 'accounts', label: 'Competitors', icon: Radar },
   { path: 'alerts', label: 'Alerts', icon: Bell },
-  { path: 'week', label: 'Week plan', icon: CalendarRange, group: true },
+  { path: 'work', label: 'Work', icon: ClipboardCheck, group: true },
+  { path: 'week', label: 'Week plan', icon: CalendarRange },
   { path: 'pipeline', label: 'Pipeline', icon: KanbanSquare },
   { path: 'calendar', label: 'Calendar', icon: CalendarDays },
   { path: 'products', label: 'Products', icon: ShoppingBag },
@@ -192,11 +197,20 @@ const NAV: { path: string; label: string; icon: typeof Bell; group?: boolean }[]
   { path: 'settings', label: 'Settings', icon: SettingsIcon },
 ];
 
+/** The part of the library each page belongs to (0.13); the others are open to everyone in it. */
+const PART: Record<string, Area> = { save: 'library', import: 'library', inbox: 'library', library: 'library', video: 'library', study: 'library', digest: 'library', hooks: 'library', activity: 'library',
+  accounts: 'competitors', alerts: 'competitors', week: 'pipeline', pipeline: 'pipeline', calendar: 'pipeline', products: 'products' };
+/** May this person open the page? Someone with limited access only opens what the owner switched on. */
+const opens = (l: Library | null, page: string) => { const a = PART[page]; return !l?.areas || !a || (page === 'save' || page === 'import' ? canAdd(l, a) : canSee(l, a)); };
+
 function Shell() {
-  const { libraries, librariesError, library, setLibraryId, displayName, email, reloadLibraries, userId, provider } = useSession();
+  const { libraries, librariesError, library, setLibraryId, displayName, email, reloadLibraries, userId, provider, paused } = useSession();
   const route = useRoute();
   const toast = useToast();
-  const page = route[0] ?? 'library';
+  const page = route[0] ?? (canSee(library, 'library') || !library ? 'library' : 'work');
+  const allowed = opens(library, page);
+  // The start page and a fresh invite open the library; without it, that is Work
+  useEffect(() => { if (library && page === 'library' && !allowed) go('work'); }, [library, page, allowed]);
   // Once the shell is up, fetch the pages people open most so the first switch doesn't wait
   useEffect(() => {
     const warm = () => { LibraryPage.preload(); InboxPage.preload(); SavePage.preload(); AlertsPage.preload(); };
@@ -204,6 +218,7 @@ function Shell() {
     if (idle) idle(warm); else { const t = window.setTimeout(warm, 1500); return () => clearTimeout(t); }
   }, []);
   const unread = useUnreadAlerts(library?.id ?? null, userId);
+  const todo = useWorkCount(library, userId);
 
   // A video shared to the app before sign-in, and saves made with no connection
   const [shared] = useState(() => { const t = sessionStorage.getItem('vl-shared'); sessionStorage.removeItem('vl-shared'); return t ?? undefined; });
@@ -253,8 +268,8 @@ function Shell() {
     </AuthCard>
   );
   if (libraries === null) return <div className="auth-wrap"><Spinner /></div>;
-  if (page === 'study' && library) return <PageBoundary><Suspense fallback={<PageLoading />}><StudyPage key={library.id} folderId={route[1]} /></Suspense></PageBoundary>;
-  if (libraries.length === 0 && page !== 'settings') return <FirstLibrary />;
+  if (page === 'study' && library && allowed) return <PageBoundary><Suspense fallback={<PageLoading />}><StudyPage key={library.id} folderId={route[1]} /></Suspense></PageBoundary>;
+  if (libraries.length === 0 && page !== 'settings') return <FirstLibrary paused={paused > 0} />;
 
   return (
     <div className="shell">
@@ -262,11 +277,12 @@ function Shell() {
         <div className="row brand"><Logo /><strong>Video Library</strong></div>
         <LibraryPicker />
         <ul className="nav">
-          {NAV.map(({ path, label, icon: Icon, group }) => (
+          {NAV.filter((n) => opens(library, n.path)).map(({ path, label, icon: Icon, group }) => (
             <li key={path} className={group ? 'nav-group' : undefined}>
               <a href={`#/${path}`} className={page === path ? 'active' : ''} aria-current={page === path ? 'page' : undefined}>
                 <Icon aria-hidden /> <span className="grow">{label}</span>
                 {path === 'alerts' && unread > 0 && <span className="count" aria-label={`${unread} unread`}>{unread}</span>}
+                {path === 'work' && todo > 0 && <span className="count" aria-label={`${todo} waiting for you`}>{todo}</span>}
                 {path === 'save' && <OutboxBadge />}
               </a>
             </li>
@@ -289,7 +305,9 @@ function Shell() {
         )}
         {/* A video opens over the library: the same page, so its search and filters stay */}
         <PageBoundary key={page === 'video' ? 'library' : page}><Suspense fallback={<PageLoading />}>
-        {page === 'settings' && route[1] === 'new' ? <SettingsPage creating /> : !library ? <Spinner /> : (
+        {page === 'settings' && route[1] === 'new' ? <SettingsPage creating /> : !library ? <Spinner /> : !allowed ? (
+          <Empty icon={<LockKeyhole />} title="This part isn’t open to you" action={<a className="btn btn-secondary" href="#/work">Go to your tasks</a>}>The owner of {library.name} decides who opens what.</Empty>
+        ) : (
           page === 'save' ? <SavePage key={library.id} shared={shared} autoPaste={route[1] === 'paste'} /> :
           page === 'inbox' ? <InboxPage key={library.id} /> :
           page === 'digest' ? <DigestPage key={library.id} /> :
@@ -300,6 +318,7 @@ function Shell() {
           page === 'library' || page === 'video' ? <LibraryPage key={library.id} openVideo={page === 'video' ? route[1] : undefined} /> :
           page === 'accounts' ? (route[1] ? <CreatorPage key={`${library.id}-${route[1]}`} id={route[1]} /> : <AccountsPage key={library.id} />) :
           page === 'alerts' ? <AlertsPage key={library.id} /> :
+          page === 'work' ? <WorkPage key={library.id} /> :
           page === 'week' ? <WeekPage key={library.id} /> :
           page === 'pipeline' ? <PipelinePage key={library.id} /> :
           page === 'calendar' ? <CalendarPage key={library.id} /> :
@@ -312,11 +331,12 @@ function Shell() {
         </Suspense></PageBoundary>
       </main>
       <nav className="tabbar" aria-label="Phone">
-        <a href="#/inbox" className={page === 'inbox' ? 'active' : ''}><Inbox aria-hidden /><span>Inbox</span></a>
-        <a href="#/library" className={page === 'library' || page === 'video' ? 'active' : ''}><Clapperboard aria-hidden /><span>Library</span></a>
-        <a href="#/save" className={`tab-save ${page === 'save' ? 'active' : ''}`} aria-label="Save a video"><PlusCircle aria-hidden /><span>Save</span><OutboxBadge /></a>
-        <a href="#/alerts" className={page === 'alerts' ? 'active' : ''}><Bell aria-hidden /><span>Alerts</span>{unread > 0 && <span className="count">{unread}</span>}</a>
-        <a href="#/more" className={page === 'more' || (!['inbox', 'library', 'video', 'save', 'alerts'].includes(page)) ? 'active' : ''}><Menu aria-hidden /><span>More</span></a>
+        {library?.areas ? <a href="#/work" className={page === 'work' ? 'active' : ''}><ClipboardCheck aria-hidden /><span>Work</span>{todo > 0 && <span className="count">{todo}</span>}</a>
+          : <a href="#/inbox" className={page === 'inbox' ? 'active' : ''}><Inbox aria-hidden /><span>Inbox</span></a>}
+        {opens(library, 'library') && <a href="#/library" className={page === 'library' || page === 'video' ? 'active' : ''}><Clapperboard aria-hidden /><span>Library</span></a>}
+        {opens(library, 'save') && <a href="#/save" className={`tab-save ${page === 'save' ? 'active' : ''}`} aria-label="Save a video"><PlusCircle aria-hidden /><span>Save</span><OutboxBadge /></a>}
+        {opens(library, 'alerts') && <a href="#/alerts" className={page === 'alerts' ? 'active' : ''}><Bell aria-hidden /><span>Alerts</span>{unread > 0 && <span className="count">{unread}</span>}</a>}
+        <a href="#/more" className={page === 'more' || (!['inbox', 'library', 'video', 'save', 'alerts', ...(library?.areas ? ['work'] : [])].includes(page)) ? 'active' : ''}><Menu aria-hidden /><span>More</span></a>
       </nav>
     </div>
   );
@@ -345,28 +365,30 @@ function OutboxBadge() {
 }
 
 function MorePage() {
-  const { displayName, email } = useSession();
+  const { displayName, email, library, userId } = useSession();
+  const todo = useWorkCount(library, userId);
   return (
     <div className="page page-narrow">
       <header className="page-head"><div><h1>More</h1></div></header>
       <AccountCard name={displayName} email={email} />
       <div className="card stack more-library"><LibraryPicker /></div>
       <ul className="more-list card">
-        {NAV.filter((n) => !['save', 'inbox', 'library', 'alerts'].includes(n.path)).map(({ path, label, icon: Icon }) => (
-          <li key={path}><a href={`#/${path}`}><Icon aria-hidden /> {label}</a></li>
+        {NAV.filter((n) => !['save', 'inbox', 'library', 'alerts'].includes(n.path) && opens(library, n.path)).map(({ path, label, icon: Icon }) => (
+          <li key={path}><a href={`#/${path}`}><Icon aria-hidden /> {label}{path === 'work' && todo > 0 && <span className="count">{todo}</span>}</a></li>
         ))}
-        <li><a href="#/study"><Clapperboard aria-hidden /> Study mode</a></li>
+        {opens(library, 'study') && <li><a href="#/study"><Clapperboard aria-hidden /> Study mode</a></li>}
         <li><a href="#/phone-setup"><PlusCircle aria-hidden /> Save from your phone</a></li>
       </ul>
     </div>
   );
 }
 
-function FirstLibrary() {
+function FirstLibrary({ paused }: { paused?: boolean }) {
   const { userId, reloadLibraries, setLibraryId, email } = useSession();
   const [name, setName] = useState(''); const [error, setError] = useState('');
   return (
     <AuthCard title="Create your first library" sub="A library is a shared swipe file. You can invite friends to it next.">
+      {paused && <Notice kind="info">Your access to a shared library is paused. Its owner can switch it back on.</Notice>}
       <form className="stack" onSubmit={async (e) => {
         e.preventDefault();
         const id = crypto.randomUUID();

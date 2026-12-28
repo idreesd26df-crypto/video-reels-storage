@@ -3,6 +3,7 @@ import { startLibrary } from './current-library';
 import { friendlyError } from '@vl/core';
 import { sb } from './client';
 import type { Library } from './model';
+import { canAdd, type Area } from './team';
 
 interface Ctx {
   /** How this account signs in: "google" or "email" (0.8.4), shown next to the library saves go to. */
@@ -14,6 +15,8 @@ interface Ctx {
   /** Why the library list couldn't be read (offline, the server down); null while fine. */
   librariesError: string | null;
   library: Library | null;
+  /** How many libraries this person is paused in: they don't show, and the app says why (0.13). */
+  paused: number;
   setLibraryId: (id: string) => void;
   reloadLibraries: () => Promise<void>;
   reloadProfile: () => Promise<void>;
@@ -42,18 +45,20 @@ export function SessionProvider({ userId, email, provider, children }: { userId:
   const [libraries, setLibraries] = useState<Library[] | null>(() => cachedLibraries(userId));
   const [libraryId, setLibraryIdState] = useState(() => localStorage.getItem('vl-web-library') ?? '');
   const [displayName, setDisplayName] = useState('');
+  const [paused, setPaused] = useState(0);
   const [librariesError, setLibrariesError] = useState<string | null>(null);
   /** The account's current library (profiles.default_library_id), shared with the extension and the phone; undefined until read. */
   const [account, setAccount] = useState<string | null | undefined>(undefined);
   const started = useRef(false);
 
   const reloadLibraries = useCallback(async () => {
-    const { data, error } = await sb().from('library_members').select('role, libraries(id, name, outlier_threshold)').eq('user_id', userId);
+    const { data, error } = await sb().from('library_members').select('role, areas, manager, paused, libraries(id, name, outlier_threshold)').eq('user_id', userId);
     if (error) throw new Error(error.message);
     setLibrariesError(null);
-    const list = (data ?? []).flatMap((r: any) => (r.libraries ? [{ id: r.libraries.id, name: r.libraries.name, role: r.role, outlier_threshold: Number(r.libraries.outlier_threshold) }] : []))
+    const list = (data ?? []).flatMap((r: any) => (r.libraries ? [{ id: r.libraries.id, name: r.libraries.name, role: r.role, areas: r.areas ?? null, manager: !!r.manager, outlier_threshold: Number(r.libraries.outlier_threshold) }] : []))
       .sort((a: Library, b: Library) => a.name.localeCompare(b.name));
     setLibraries(list);
+    setPaused((data ?? []).filter((r: any) => r.paused).length);
     cacheLibraries(userId, list);
     setLibraryIdState((cur) => (list.some((l: Library) => l.id === cur) ? cur : list[0]?.id ?? ''));
   }, [userId]);
@@ -99,10 +104,11 @@ export function SessionProvider({ userId, email, provider, children }: { userId:
 
   const library = libraries?.find((l) => l.id === libraryId) ?? null;
   return (
-    <SessionCtx.Provider value={{ userId, email, provider, displayName, libraries, librariesError, library, setLibraryId, reloadLibraries, reloadProfile }}>
+    <SessionCtx.Provider value={{ userId, email, provider, displayName, libraries, librariesError, library, paused, setLibraryId, reloadLibraries, reloadProfile }}>
       {children}
     </SessionCtx.Provider>
   );
 }
 
-export const canEdit = (l: Library | null) => l?.role === 'owner' || l?.role === 'editor';
+/** May this person add and change things in this part of the library? */
+export const canEdit = (l: Library | null, area: Area = 'library') => canAdd(l, area);

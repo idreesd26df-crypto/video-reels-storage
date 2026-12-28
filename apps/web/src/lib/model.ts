@@ -1,7 +1,8 @@
 import { engagementRate, formatCount as coreFormatCount, toCount, type Platform, type TagKind } from '@vl/core';
 
 export type Role = 'owner' | 'editor' | 'viewer';
-export interface Library { id: string; name: string; role: Role; outlier_threshold: number }
+/** `areas` (0.13): null means the whole library; a list is what a team member with limited access may open (lib/team.ts). */
+export interface Library { id: string; name: string; role: Role; outlier_threshold: number; areas?: string[] | null; manager?: boolean }
 
 export interface VideoRow {
   id: string;
@@ -23,6 +24,7 @@ export interface VideoRow {
   account_id: string | null;
   accounts: { handle: string; display_name: string | null } | null;
   profiles: { display_name: string } | null;
+  saved_by?: string | null;
   video_stats: { views: number | null; likes: number | null; comments: number | null; shares?: number | null; taken_at: string }[];
   video_tags: { added_by: 'member' | 'ai'; tags: { id: string; kind: TagKind; name: string } | null }[];
   /** One alert per video at most, so the API returns an object or null (older shapes: an array). */
@@ -32,7 +34,7 @@ export interface VideoRow {
   breakdowns?: { hook: string | null } | { hook: string | null }[] | null;
 }
 
-export const VIDEO_SELECT = 'id, platform, platform_id, format, source, url, title, caption, notes, thumbnail_url, published_at, created_at, folder_id, account_id, in_inbox, archived_at, saved_via, ' +
+export const VIDEO_SELECT = 'id, platform, platform_id, format, source, url, title, caption, notes, thumbnail_url, published_at, created_at, folder_id, account_id, in_inbox, archived_at, saved_via, saved_by, ' +
   'accounts(handle, display_name), profiles(display_name), video_stats(views, likes, comments, shares, taken_at), ' +
   'video_tags(added_by, tags(id, kind, name)), alerts(ratio), video_products(products(id, name))';
 
@@ -201,7 +203,7 @@ export { parseAccountLink as parseAccountUrl } from '../../../../supabase/functi
 
 export type Stage = 'saved' | 'scripted' | 'made' | 'posted';
 export const STAGES: { id: Stage; label: string }[] = [
-  { id: 'saved', label: 'Idea' }, { id: 'scripted', label: 'Scripted' }, { id: 'made', label: 'Filmed' }, { id: 'posted', label: 'Posted' },
+  { id: 'saved', label: 'Idea' }, { id: 'scripted', label: 'Scripted' }, { id: 'made', label: 'Made' }, { id: 'posted', label: 'Posted' },
 ];
 
 /** Days shown in a month grid, starting on Monday, as YYYY-MM-DD strings. */

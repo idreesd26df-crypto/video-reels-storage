@@ -56,7 +56,7 @@ describe('CSV export', () => {
   it('exports the pipeline with people, products and where it was posted', () => {
     const csv = pipelineCsv([{ title: 'My version', stage: 'scripted', due_date: '2026-12-30', assignee_id: 'u1', platforms: ['tiktok', 'reels'], repurpose: { tiktok: true, reels: false }, hook: 'Stop buying smoothies', product_id: 'p1', notes: null, videos: { url: 'https://example.com/ref' } }],
       [{ user_id: 'u1', display_name: 'Sam Demo' }], [{ id: 'p1', name: 'Made-up blender' }]);
-    expect(csv.split('\r\n')[1]).toBe('My version,scripted,2026-12-30,Sam Demo,tiktok; reels,tiktok,Stop buying smoothies,Made-up blender,,https://example.com/ref');
+    expect(csv.split('\r\n')[1]).toBe('My version,scripted,2026-12-30,Sam Demo,tiktok; reels,tiktok,Stop buying smoothies,Made-up blender,,https://example.com/ref,,,,,,,');
   });
 });
 

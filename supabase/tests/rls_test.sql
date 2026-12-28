@@ -618,5 +618,149 @@ reset role;
 delete from storage.objects where bucket_id = 'covers';
 delete from libraries where id = '11111111-1111-1111-1111-11111111192a';
 
+-- 0.13.0: what sort of video an idea is, its series, and the work on it
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into libraries (id, name, owner_id) values ('11111111-1111-1111-1111-11111111130a', 'Pipeline test', '00000000-0000-0000-0000-00000000000a');
+insert into invites (code, library_id, role, created_by) values ('view130', '11111111-1111-1111-1111-11111111130a', 'viewer', '00000000-0000-0000-0000-00000000000a');
+insert into pipeline_items (library_id, title) values ('11111111-1111-1111-1111-11111111130a', 'Plain');
+select pg_temp.check((select kind = 'content' and work = '{}' and series is null from pipeline_items where title = 'Plain'), 'v0.13: an idea added the old way is a social video');
+insert into pipeline_items (library_id, title, kind, series, work) values ('11111111-1111-1111-1111-11111111130a', 'Ep 1', 'film', 'Made-up drama', '{"done":["script"],"shots":[{"picture":"a door"}]}');
+select pg_temp.check((select work->'shots'->0->>'picture' from pipeline_items where title = 'Ep 1') = 'a door', 'v0.13: an idea keeps its shot list');
+select pg_temp.refused($$insert into pipeline_items (library_id, title, kind) values ('11111111-1111-1111-1111-11111111130a', 'x', 'opera')$$, 'v0.13: an unknown sort of video');
+select pg_temp.refused($$insert into pipeline_items (library_id, title, work) values ('11111111-1111-1111-1111-11111111130a', 'x', '[]')$$, 'v0.13: work that is not an object');
+select pg_temp.refused($$insert into pipeline_items (library_id, title, series) values ('11111111-1111-1111-1111-11111111130a', 'x', repeat('a', 121))$$, 'v0.13: a series name over 120 characters');
+insert into channels (library_id, name, platform, url) values ('11111111-1111-1111-1111-11111111130a', 'Made-up gadgets 1', 'tiktok', 'https://www.tiktok.com/@made.up.one');
+select pg_temp.refused($$insert into channels (library_id, name, platform, url) values ('11111111-1111-1111-1111-11111111130a', 'x', 'tiktok', 'javascript:alert(1)')$$, 'v0.13: a channel link that is not a web address');
+select pg_temp.refused($$insert into channels (library_id, name, platform) values ('11111111-1111-1111-1111-11111111130a', 'x', 'myspace')$$, 'v0.13: a channel on an unknown platform');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select count(*) from channels) = 0, 'v0.13: an outsider sees no channels');
+select pg_temp.refused($$insert into channels (library_id, name, platform) values ('11111111-1111-1111-1111-11111111130a', 'x', 'tiktok')$$, 'v0.13: an outsider adding a channel');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select accept_invite('view130');
+select pg_temp.check((select count(*) from channels) = 1, 'v0.13: a viewer sees the channels');
+select pg_temp.refused($$insert into channels (library_id, name, platform) values ('11111111-1111-1111-1111-11111111130a', 'x', 'tiktok')$$, 'v0.13: a viewer adding a channel');
+delete from channels where library_id = '11111111-1111-1111-1111-11111111130a';
+select pg_temp.check((select count(*) from channels) = 1, 'v0.13: a viewer cannot delete a channel');
+select pg_temp.refused($$insert into pipeline_items (library_id, title, kind) values ('11111111-1111-1111-1111-11111111130a', 'x', 'ad')$$, 'v0.13: a viewer adding an idea');
+update pipeline_items set series = 'viewer' where library_id = '11111111-1111-1111-1111-11111111130a';
+select pg_temp.check((select count(*) from pipeline_items where series = 'viewer') = 0, 'v0.13: a viewer cannot change the work');
+reset role;
+delete from libraries where id = '11111111-1111-1111-1111-11111111130a';
+
+-- 0.13.0 team: managers, team members with chosen areas, pausing, tasks, who added what
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into libraries (id, name, owner_id) values ('11111111-1111-1111-1111-11111111131a', 'Team test', '00000000-0000-0000-0000-00000000000a');
+insert into invites (code, library_id, role, manager, areas, created_by) values
+  ('mgr131', '11111111-1111-1111-1111-11111111131a', 'editor', true, null, '00000000-0000-0000-0000-00000000000a'),
+  ('team131', '11111111-1111-1111-1111-11111111131a', 'editor', true, '{}', '00000000-0000-0000-0000-00000000000a');
+insert into channels (id, library_id, name, platform) values ('88888888-8888-8888-8888-88888888131a', '11111111-1111-1111-1111-11111111131a', 'One', 'tiktok'),
+  ('88888888-8888-8888-8888-88888888131b', '11111111-1111-1111-1111-11111111131a', 'Two', 'tiktok');
+insert into products (id, library_id, name) values ('77777777-7777-7777-7777-77777777131a', '11111111-1111-1111-1111-11111111131a', 'Made-up lamp'),
+  ('77777777-7777-7777-7777-77777777131b', '11111111-1111-1111-1111-11111111131a', 'Made-up cup');
+select save_video(jsonb_build_object('library_id', '11111111-1111-1111-1111-11111111131a', 'platform', 'tiktok', 'platform_id', '7413100000000000001', 'format', 'short',
+  'url', 'https://www.tiktok.com/@made.up/video/7413100000000000001', 'title', 'Owner video', 'author_handle', 'made.up', 'client_id', gen_random_uuid(), 'stats', jsonb_build_object('views', 10)));
+insert into pipeline_items (id, library_id, title, product_id, video_id, work) values
+  ('99999999-9999-9999-9999-99999999131a', '11111111-1111-1111-1111-11111111131a', 'Given idea', '77777777-7777-7777-7777-77777777131a', null, '{}'),
+  ('99999999-9999-9999-9999-99999999131b', '11111111-1111-1111-1111-11111111131a', 'Other idea', null, null, '{"channels":{"88888888-8888-8888-8888-88888888131a":null}}');
+select pg_temp.check((select added_by from products where name = 'Made-up lamp') = '00000000-0000-0000-0000-00000000000a', 'v0.13 team: a product knows who added it');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select accept_invite('mgr131');
+insert into products (library_id, name, added_by) values ('11111111-1111-1111-1111-11111111131a', 'Forged', '00000000-0000-0000-0000-00000000000a');
+update products set added_by = '00000000-0000-0000-0000-00000000000a' where name = 'Forged';
+select pg_temp.check((select added_by from products where name = 'Forged') = '00000000-0000-0000-0000-00000000000b', 'v0.13 team: nobody signs with another name');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select accept_invite('team131');
+select pg_temp.check((select role::text || manager::text from library_members where library_id = '11111111-1111-1111-1111-11111111131a') = 'viewerfalse', 'v0.13 team: a team member with no areas is never a manager or an editor, and sees only their own membership');
+select pg_temp.check((select count(*) from libraries where id = '11111111-1111-1111-1111-11111111131a') = 1, 'v0.13 team: a team member sees that the library exists');
+select pg_temp.check((select count(*) from library_people('11111111-1111-1111-1111-11111111131a')) = 3, 'v0.13 team: a team member knows the names');
+create or replace function pg_temp.seen131() returns bigint language sql as $$
+  select (select count(*) from videos where library_id = l) + (select count(*) from video_stats where library_id = l) + (select count(*) from products where library_id = l) + (select count(*) from accounts where library_id = l)
+    + (select count(*) from pipeline_items where library_id = l) + (select count(*) from channels where library_id = l) + (select count(*) from tasks where library_id = l) + (select count(*) from activity where library_id = l)
+    + (select count(*) from invites where library_id = l) from (select '11111111-1111-1111-1111-11111111131a'::uuid l) x $$;
+select pg_temp.check(pg_temp.seen131() = 0, 'v0.13 team: with no areas and no tasks a team member sees nothing');
+select pg_temp.refused($$insert into products (library_id, name) values ('11111111-1111-1111-1111-11111111131a', 'x')$$, 'v0.13 team: a team member adding to an area that is off');
+select pg_temp.refused($$insert into pipeline_items (library_id, title) values ('11111111-1111-1111-1111-11111111131a', 'x')$$, 'v0.13 team: a team member adding an idea');
+update library_members set areas = null, role = 'editor' where user_id = auth.uid() and library_id = '11111111-1111-1111-1111-11111111131a';
+select pg_temp.check((select areas from library_members where library_id = '11111111-1111-1111-1111-11111111131a') = '{}', 'v0.13 team: nobody widens their own access');
+select pg_temp.refused($$insert into tasks (library_id, title, assignee_id) values ('11111111-1111-1111-1111-11111111131a', 'x', '00000000-0000-0000-0000-00000000000c')$$, 'v0.13 team: a team member giving out tasks');
+-- The manager gives a task
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+insert into tasks (id, library_id, item_id, step, title, assignee_id, due) values ('66666666-6666-6666-6666-66666666131a', '11111111-1111-1111-1111-11111111131a', '99999999-9999-9999-9999-99999999131a', 'edit', 'Edit it', '00000000-0000-0000-0000-00000000000c', current_date);
+select pg_temp.refused($$insert into tasks (library_id, title, assignee_id) values ('11111111-1111-1111-1111-11111111131a', 'x', '00000000-0000-0000-0000-00000000000d')$$, 'v0.13 team: a task for someone outside the library');
+select pg_temp.refused($$insert into tasks (library_id, title, assignee_id, link) values ('11111111-1111-1111-1111-11111111131a', 'x', '00000000-0000-0000-0000-00000000000c', 'javascript:alert(1)')$$, 'v0.13 team: a task link that is not a web address');
+select pg_temp.refused($$select submit_task('66666666-6666-6666-6666-66666666131a', 'https://example.com/a', null)$$, 'v0.13 team: handing in someone else''s task');
+update library_members set paused = true where user_id = '00000000-0000-0000-0000-00000000000c' and library_id = '11111111-1111-1111-1111-11111111131a';
+delete from library_members where user_id = '00000000-0000-0000-0000-00000000000c' and library_id = '11111111-1111-1111-1111-11111111131a';
+select pg_temp.check((select not paused from library_members where user_id = '00000000-0000-0000-0000-00000000000c' and library_id = '11111111-1111-1111-1111-11111111131a'), 'v0.13 team: a manager neither pauses nor removes people');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select pg_temp.check((select string_agg(title, ',') from pipeline_items where library_id = '11111111-1111-1111-1111-11111111131a') = 'Given idea', 'v0.13 team: the idea behind a task is visible, the others are not');
+select pg_temp.check((select string_agg(name, ',') from products where library_id = '11111111-1111-1111-1111-11111111131a') = 'Made-up lamp', 'v0.13 team: and its product');
+update tasks set status = 'done' where id = '66666666-6666-6666-6666-66666666131a';
+select pg_temp.check((select status from tasks where id = '66666666-6666-6666-6666-66666666131a') = 'todo', 'v0.13 team: nobody approves by editing the row');
+select pg_temp.refused($$select review_task('66666666-6666-6666-6666-66666666131a', true, null)$$, 'v0.13 team: approving one''s own work without being a manager');
+select pg_temp.refused($$select submit_task('66666666-6666-6666-6666-66666666131a', '', ' ')$$, 'v0.13 team: handing in nothing');
+select pg_temp.refused($$select submit_task('66666666-6666-6666-6666-66666666131a', 'javascript:alert(1)', null)$$, 'v0.13 team: handing in something that is not a web link');
+select submit_task('66666666-6666-6666-6666-66666666131a', 'https://example.com/cut-1', 'First cut');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.refused($$select review_task('66666666-6666-6666-6666-66666666131a', false, '')$$, 'v0.13 team: sending work back without saying why');
+select review_task('66666666-6666-6666-6666-66666666131a', false, 'Faster start');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select pg_temp.check((select status || sent_back || feedback from tasks where id = '66666666-6666-6666-6666-66666666131a') = 'changes1Faster start', 'v0.13 team: the person reads what to change');
+select submit_task('66666666-6666-6666-6666-66666666131a', 'https://example.com/cut-2', null);
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select review_task('66666666-6666-6666-6666-66666666131a', true, null);
+select review_task('66666666-6666-6666-6666-66666666131a', true, null);
+select pg_temp.check((select work->'done' from pipeline_items where title = 'Given idea') = '["edit"]', 'v0.13 team: approving ticks the step once');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select pg_temp.refused($$select submit_task('66666666-6666-6666-6666-66666666131a', 'https://example.com/late', null)$$, 'v0.13 team: handing in again after approval');
+-- Areas, one at a time (only the owner sets them)
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+select pg_temp.refused($$update library_members set areas = '{everything}' where user_id = '00000000-0000-0000-0000-00000000000c' and library_id = '11111111-1111-1111-1111-11111111131a'$$, 'v0.13 team: an unknown area');
+update library_members set areas = '{ch:88888888-8888-8888-8888-88888888131a}' where user_id = '00000000-0000-0000-0000-00000000000c' and library_id = '11111111-1111-1111-1111-11111111131a';
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select pg_temp.check((select string_agg(name, ',') from channels where library_id = '11111111-1111-1111-1111-11111111131a') = 'One'
+  and (select count(*) from pipeline_items where library_id = '11111111-1111-1111-1111-11111111131a') = 2, 'v0.13 team: one channel opens that channel and its ideas');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+update library_members set areas = '{library}' where user_id = '00000000-0000-0000-0000-00000000000c' and library_id = '11111111-1111-1111-1111-11111111131a';
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select pg_temp.check((select count(*) from videos where library_id = '11111111-1111-1111-1111-11111111131a') = 1 and (select count(*) from video_stats where library_id = '11111111-1111-1111-1111-11111111131a') = 1
+  and (select count(*) from accounts where library_id = '11111111-1111-1111-1111-11111111131a') = 1 and (select count(*) from products where name = 'Made-up cup') = 0, 'v0.13 team: seeing the Library opens videos, their numbers and creators, not the products');
+update videos set title = 'changed' where library_id = '11111111-1111-1111-1111-11111111131a';
+select pg_temp.check((select title from videos where library_id = '11111111-1111-1111-1111-11111111131a') = 'Owner video', 'v0.13 team: seeing is not changing');
+select pg_temp.refused($$select save_link(jsonb_build_object('library_id', '11111111-1111-1111-1111-11111111131a', 'platform', 'tiktok', 'platform_id', '7413100000000000009', 'url', 'https://www.tiktok.com/@made.up/video/7413100000000000009'))$$, 'v0.13 team: saving with only a look at the Library');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+update library_members set areas = '{library+,products+}' where user_id = '00000000-0000-0000-0000-00000000000c' and library_id = '11111111-1111-1111-1111-11111111131a';
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select save_link(jsonb_build_object('library_id', '11111111-1111-1111-1111-11111111131a', 'platform', 'tiktok', 'platform_id', '7413100000000000009', 'url', 'https://www.tiktok.com/@made.up/video/7413100000000000009'));
+select save_video(jsonb_build_object('library_id', '11111111-1111-1111-1111-11111111131a', 'platform', 'tiktok', 'platform_id', '7413100000000000010', 'format', 'short',
+  'url', 'https://www.tiktok.com/@made.new/video/7413100000000000010', 'title', 'Team video', 'author_handle', 'made.new', 'client_id', gen_random_uuid(), 'stats', jsonb_build_object('views', 5), 'tags', '[{"kind":"custom","name":"team"}]'::jsonb));
+insert into products (library_id, name) values ('11111111-1111-1111-1111-11111111131a', 'Team product');
+update videos set saved_by = auth.uid() where title = 'Owner video';
+delete from videos where library_id = '11111111-1111-1111-1111-11111111131a';
+delete from products where library_id = '11111111-1111-1111-1111-11111111131a';
+select pg_temp.check((select string_agg(title, ',') from videos where library_id = '11111111-1111-1111-1111-11111111131a') = 'Owner video'
+  and (select count(*) from products where name in ('Team product')) = 0 and (select count(*) from products where library_id = '11111111-1111-1111-1111-11111111131a') = 3, 'v0.13 team: a team member adds, and deletes only what they added');
+select pg_temp.refused($$insert into pipeline_items (library_id, title) values ('11111111-1111-1111-1111-11111111131a', 'x')$$, 'v0.13 team: other areas stay closed');
+-- Pausing
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+update library_members set paused = true where user_id = '00000000-0000-0000-0000-00000000000c' and library_id = '11111111-1111-1111-1111-11111111131a';
+select pg_temp.refused($$insert into tasks (library_id, title, assignee_id) values ('11111111-1111-1111-1111-11111111131a', 'x', '00000000-0000-0000-0000-00000000000c')$$, 'v0.13 team: a task for a paused person');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select pg_temp.check(pg_temp.seen131() = 0 and (select count(*) from libraries where id = '11111111-1111-1111-1111-11111111131a') = 0, 'v0.13 team: a paused person sees nothing, not even their tasks');
+select pg_temp.check((select paused from library_members where library_id = '11111111-1111-1111-1111-11111111131a'), 'v0.13 team: but learns that they are paused');
+do $$ begin
+  perform save_link(jsonb_build_object('library_id', '11111111-1111-1111-1111-11111111131a', 'platform', 'tiktok', 'platform_id', '7413100000000000011', 'url', 'https://www.tiktok.com/@made.up/video/7413100000000000011'));
+exception when others then null; end $$;
+reset role;
+select pg_temp.check((select count(*) from videos where library_id = '11111111-1111-1111-1111-11111111131a' and platform_id = '7413100000000000011') = 0, 'v0.13 team: a paused person''s phone saves nothing here');
+update library_members set paused = false, areas = null, role = 'viewer' where user_id = '00000000-0000-0000-0000-00000000000c' and library_id = '11111111-1111-1111-1111-11111111131a';
+set role authenticated;
+select pg_temp.check((select count(*) from products where library_id = '11111111-1111-1111-1111-11111111131a') = 3, 'v0.13 team: back as a viewer, everything shows again');
+select pg_temp.refused($$insert into products (library_id, name) values ('11111111-1111-1111-1111-11111111131a', 'x')$$, 'v0.13 team: a viewer still adds nothing');
+reset role;
+delete from libraries where id = '11111111-1111-1111-1111-11111111131a';
+
 select 'ALL ROLE TESTS PASSED' as result;
 

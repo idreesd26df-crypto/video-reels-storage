@@ -1,5 +1,52 @@
 # Video Library changelog
 
+## 0.13.0 (web app and database), December 2026
+
+The pipeline, for making videos in bulk:
+
+- **Types and steps.** An idea is a social video, an AI ad / UGC, an AI film / drama or a shop video, each with its own steps
+  (brief, script, characters, shots, pictures, clips, voices, edit, claims and AI label check...). When the steps of a stage
+  are ticked the idea moves on by itself. Ideas from before are social videos and need no ticking.
+- **Add many.** Up to 200 ideas at once: a list (typed, or from any AI chat with a ready prompt), numbered episodes, or ad
+  versions (every hook with every angle). Spreads them over days, with or without weekends, and between people.
+- **Channels.** Add all the channels and accounts you post on at once (pasted links or names), each with its videos a week.
+  The Channels view shows which one is running out: planned in the next 7 days against its goal, ready to post, late, and
+  planned until when. Ideas go on one or many channels, each with its own Posted tick; Add many and Select share ideas out
+  (one channel each, every channel with its own days) or put every video on all of them. The app does not post by itself.
+- **Series or campaign** on each idea, to filter by. **Next episode** adds the one after the last, with the same look;
+  **Make another** repeats an idea that worked.
+- **Shots.** What each picture shows, what moves, what is said, how long. The look (characters, place, light) goes into every
+  prompt, and can be put into the whole series. Copies prompts for any AI picture, video and voice tool; reads an AI
+  chat's answer; starts from the script. No AI runs on the server for this.
+- **Next step** view: ideas by the job they need next, so all voices or all edits are done in one go.
+- **Results** view: views, ad spend and sales of posted ideas, the best first in each series (by sales for each 1 spent).
+- **Select** many ideas: move, assign, type, platforms, dates, series, shot lists as a text file, delete.
+- Search and filters by type, series, person and late ones. The CSV has the type, series and results, and only what is shown.
+- **Fixed:** on phones, a finger on a card could not scroll the board (hold a card to drag it). Libraries with more than
+  1000 ideas show all of them. The stage "Filmed" is now called "Made".
+
+Working as a team:
+
+- **Access per person** (Members): Manager (changes everything, gives out tasks, approves work), Editor, Team member (only
+  their own tasks, plus the parts you switch on: Library, Competitors, Products, Pipeline, or just some of your channels;
+  each "can see" or "can see and add") and Viewer. Pause someone without removing them. Invites carry the access. The
+  database enforces it, not only the app. Everyone who was in a library keeps the access they had.
+- **Names.** Videos, products, ideas, channels and tracked creators say who added them and when.
+- **Tasks** (new **Work** page): give a whole idea, or one step of it, to one or more people with a deadline and
+  instructions; many ideas at once with Select. They see the idea's script, shots and links with the task, and hand it in
+  with a link (Google Drive, Dropbox...) and a note. Approve it, which ticks the step and moves the idea on, or send it back
+  with a comment. Files are not uploaded to the library.
+- **Results of the team:** approved, on time, sent back, late and waiting for each person, with the views and sales of the
+  videos they worked on.
+- **Alerts** on phones and computers that have them switched on: a new task, work handed in, work sent back or approved.
+- **Find channels** (Competitors): YouTube channels with recent videos about the same thing, with YouTube's own numbers, to
+  track with one press. 20 searches a day each, through YouTube's free official search. For TikTok and Instagram it opens
+  their own search. Whether a channel is monetized is not shown: only the channel's owner can know that.
+
+To install: run `20270104000014_v0130_pipeline.sql`, then `20270105000015_v0130_team.sql`; deploy `enrich-video`,
+`track-accounts`, `quick-save` and `telegram-webhook`; then upload the web build. The extension has no other changes and the
+Android app stays at 0.12.0.
+
 ## 0.12.0 (web app, Android app and extension), December 2026
 
 - **Film.** Open an idea in the pipeline and press Film: a teleprompter with the hook, the script and the call to action, or

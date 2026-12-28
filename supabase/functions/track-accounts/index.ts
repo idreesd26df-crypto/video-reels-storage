@@ -2,7 +2,7 @@
 // Called by the Cloudflare cron worker with the shared secret. Uses the service key, so it checks the secret first.
 import { Rest } from '../_shared/rest.ts';
 import { enrichVideo, formatRecheckQuery, missingDetailsQuery } from '../_shared/enrich-run.ts';
-import { appLink, pushToUsers } from '../_shared/push-run.ts';
+import { appLink, pushToUsers, mayOpen } from '../_shared/push-run.ts';
 import {
   alertMessage, channelLookup, formatCorrection, formatFromSignals, igDiscoveryUrl, igErrorMessage, IG_MEDIA_FIELDS, parseChannel, parseIgDiscovery,
   parsePlaylistVideoIds, parseYouTubeVideos, youtubeUrl, YT_VIDEO_PARTS,
@@ -180,7 +180,7 @@ Deno.serve(async (req) => {
     const pending: any[] = await db.select('alerts',
       'notified_at=is.null&select=id,ratio,library_id,libraries(name),videos(title,url,accounts(display_name,handle))&order=created_at.asc&limit=50');
     for (const al of pending) {
-      const members: any[] = await db.select('library_members', `library_id=eq.${al.library_id}&select=profiles(telegram_chat_id)`);
+      const members: any[] = await db.select('library_members', `library_id=eq.${al.library_id}&${mayOpen('competitors')}&select=profiles(telegram_chat_id)`);
       const text = alertMessage({
         library: al.libraries?.name ?? 'Library', account: al.videos?.accounts?.display_name ?? al.videos?.accounts?.handle ?? null,
         title: al.videos?.title ?? null, ratio: Number(al.ratio), url: al.videos?.url ?? '',
@@ -202,7 +202,7 @@ Deno.serve(async (req) => {
   const toPush: any[] = await db.select('alerts',
     'pushed_at=is.null&select=id,ratio,library_id,videos(title,url,accounts(display_name,handle))&order=created_at.asc&limit=50');
   for (const al of toPush) {
-    const members: any[] = await db.select('library_members', `library_id=eq.${al.library_id}&select=user_id`);
+    const members: any[] = await db.select('library_members', `library_id=eq.${al.library_id}&${mayOpen('competitors')}&select=user_id`);
     const who = al.videos?.accounts?.display_name ?? al.videos?.accounts?.handle ?? 'A tracked account';
     report.pushesSent += await pushToUsers(db, members.map((m) => m.user_id), {
       title: `${Number(al.ratio)}x usual views`, body: `${who}: ${al.videos?.title ?? al.videos?.url ?? 'a new post'}`.slice(0, 180),
