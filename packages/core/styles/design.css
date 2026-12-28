@@ -3,10 +3,10 @@
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --bg: #f7f7f8; --surface: #ffffff; --surface-2: #f1f1f4; --surface-3: #e8e8ed;
-  --text: #17171c; --text-2: #55555f; --text-3: #8a8a96;
+  --text: #17171c; --text-2: #55555f; --text-3: #63636f;
   --border: #e3e3e8; --border-strong: #cfcfd8;
   --accent: #5b4cf0; --accent-hover: #4a3be0; --accent-soft: #eeecfe; --accent-text: #ffffff;
-  --success: #15803d; --success-soft: #e7f6ec; --warning: #b45309; --warning-soft: #fdf3e3; --danger: #c42b2b; --danger-soft: #fdecec;
+  --success: #15803d; --success-soft: #e7f6ec; --warning: #b45309; --warning-soft: #fdf3e3; --danger: #c42b2b; --danger-text: #ffffff; --danger-soft: #fdecec;
   --youtube: #e0262d; --tiktok: #111111; --instagram: #c13584;
   --r-sm: 6px; --r: 8px; --r-lg: 12px; --r-full: 999px;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
@@ -17,9 +17,9 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0e0e12; --surface: #16161c; --surface-2: #1d1d25; --surface-3: #262630;
-    --text: #ededf2; --text-2: #a9a9b6; --text-3: #75757f; --border: #2a2a34; --border-strong: #3a3a46;
+    --text: #ededf2; --text-2: #a9a9b6; --text-3: #93939f; --border: #2a2a34; --border-strong: #3a3a46;
     --accent: #8b80ff; --accent-hover: #9d94ff; --accent-soft: #24213f; --accent-text: #0e0e12;
-    --success: #4ade80; --success-soft: #12291b; --warning: #fbbf24; --warning-soft: #2c2210; --danger: #f87171; --danger-soft: #2f1414;
+    --success: #4ade80; --success-soft: #12291b; --warning: #fbbf24; --warning-soft: #2c2210; --danger: #f87171; --danger-text: #0e0e12; --danger-soft: #2f1414;
     --tiktok: #f2f2f2;
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4); --shadow: 0 4px 16px rgba(0, 0, 0, .45); --shadow-lg: 0 16px 48px rgba(0, 0, 0, .6);
     color-scheme: dark;
@@ -27,9 +27,9 @@
 }
 :root[data-theme="dark"] {
   --bg: #0e0e12; --surface: #16161c; --surface-2: #1d1d25; --surface-3: #262630;
-  --text: #ededf2; --text-2: #a9a9b6; --text-3: #75757f; --border: #2a2a34; --border-strong: #3a3a46;
+  --text: #ededf2; --text-2: #a9a9b6; --text-3: #93939f; --border: #2a2a34; --border-strong: #3a3a46;
   --accent: #8b80ff; --accent-hover: #9d94ff; --accent-soft: #24213f; --accent-text: #0e0e12;
-  --success: #4ade80; --success-soft: #12291b; --warning: #fbbf24; --warning-soft: #2c2210; --danger: #f87171; --danger-soft: #2f1414;
+  --success: #4ade80; --success-soft: #12291b; --warning: #fbbf24; --warning-soft: #2c2210; --danger: #f87171; --danger-text: #0e0e12; --danger-soft: #2f1414;
   --tiktok: #f2f2f2; color-scheme: dark;
 }
 
@@ -54,7 +54,7 @@ a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: un
 .btn-secondary { background: var(--surface); color: var(--text); border-color: var(--border-strong); box-shadow: var(--shadow-sm); }
 .btn-secondary:hover:not(:disabled) { background: var(--surface-2); }
 .btn-ghost { background: transparent; color: var(--text-2); } .btn-ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
-.btn-danger { background: var(--danger-soft); color: var(--danger); } .btn-danger:hover:not(:disabled) { background: var(--danger); color: #fff; }
+.btn-danger { background: var(--danger-soft); color: var(--danger); } .btn-danger:hover:not(:disabled) { background: var(--danger); color: var(--danger-text); }
 .btn-sm { height: 28px; padding: 0 10px; font-size: 12px; } .btn-lg { height: 40px; padding: 0 18px; font-size: 14px; }
 .btn-icon { width: 32px; padding: 0; } .btn-block { width: 100%; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
@@ -97,7 +97,7 @@ a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: un
 .badge-success { background: var(--success-soft); color: var(--success); } .badge-warning { background: var(--warning-soft); color: var(--warning); }
 .badge-danger { background: var(--danger-soft); color: var(--danger); } .badge-neutral { background: var(--surface-2); color: var(--text-2); }
 .badge-outlier { background: linear-gradient(135deg, #ff7a18, #ff3d71); color: #fff; }
-.count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-full); background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; }
+.count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-full); background: var(--danger); color: var(--danger-text); font-size: 11px; font-weight: 700; }
 
 /* Avatar */
 .avatar { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 700; flex: none; }
@@ -121,7 +121,7 @@ a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: un
 /* Toasts */
 .toasts { position: fixed; z-index: 1000; bottom: 20px; left: 50%; translate: -50% 0; display: grid; gap: 8px; }
 .toast { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: var(--r); background: var(--text); color: var(--bg); box-shadow: var(--shadow-lg); font-size: 13px; font-weight: 500; }
-.toast-error { background: var(--danger); color: #fff; }
+.toast-error { background: var(--danger); color: var(--danger-text); }
 
 /* Logo mark */
 .logo { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(135deg, var(--accent), #c04cf0); color: #fff; }

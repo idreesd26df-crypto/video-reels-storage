@@ -7,7 +7,7 @@ import { asAssist, assistText } from '../lib/assist';
 import { addDays, localDate } from '../lib/dates';
 import { STAGES, type Stage } from '../lib/model';
 import { go } from '../lib/router';
-import { Field, Modal, useToast } from '../ui/kit';
+import { Field, Modal, useDialog, useToast } from '../ui/kit';
 import { AssistView, copyText } from './Assist';
 
 /** Create (item = null) or edit a pipeline item: stage, date, owner, product, hook, where it gets posted (and whether it was), notes and any AI script. */
@@ -19,6 +19,7 @@ export function ItemModal({ item, libraryId, people, canEdit, defaults, heading,
   onClose: () => void; onSaved: () => void;
 }) {
   const toast = useToast();
+  const dialog = useDialog();
   const products = useLive(async () => must(sb().from('products').select('id, name').eq('library_id', libraryId).order('name')) as Promise<{ id: string; name: string }[]>, [], libraryId);
   const [title, setTitle] = useState(item?.title ?? defaults?.title ?? '');
   const [due, setDue] = useState(item?.due_date ?? defaults?.due_date ?? '');
@@ -60,7 +61,7 @@ export function ItemModal({ item, libraryId, people, canEdit, defaults, heading,
     } catch (err) { toast((err as Error).message, 'error'); onSaved(); } finally { setBusy(false); }
   }
   async function remove() {
-    if (!item || !confirm('Delete this item?')) return;
+    if (!item || !(await dialog.confirm({ title: 'Delete this idea?', text: 'This cannot be undone.', ok: 'Delete', danger: true }))) return;
     const { error } = await sb().from('pipeline_items').delete().eq('id', item.id);
     if (error) toast(error.message, 'error'); else { toast('Item deleted'); onSaved(); onClose(); }
   }

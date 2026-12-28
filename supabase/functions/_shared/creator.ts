@@ -15,7 +15,9 @@ export const YT_SCAN_MAX = 200;
 /** A full read of the newest 200 uploads at most once a week; other days only the newest `post_limit`. */
 export const YT_FULL_SCAN_EVERY_MS = 7 * 86400_000;
 
-export interface ChannelStats { id: string; title?: string; subscribers: number | null; video_count: number | null; total_views: number | null; hidden_subscribers: boolean }
+export interface ChannelStats {
+  /** The channel's description and picture (0.9.2). */
+  bio?: string; avatar_url?: string; id: string; title?: string; subscribers: number | null; video_count: number | null; total_views: number | null; hidden_subscribers: boolean }
 
 /** channels.list?part=statistics,snippet: subscribers (null when the owner hides them), public videos and channel views. */
 export function parseChannelStats(body: unknown): ChannelStats | null {
@@ -24,8 +26,12 @@ export function parseChannelStats(body: unknown): ChannelStats | null {
   if (!id || !/^UC[A-Za-z0-9_-]{22}$/.test(id)) return null;
   const st = obj(item.statistics);
   const hidden = st.hiddenSubscriberCount === true;
+  const thumbs = obj(obj(item.snippet).thumbnails);
+  const picture = s(obj(thumbs.medium).url) ?? s(obj(thumbs.default).url);
   return {
     id, ...(s(obj(item.snippet).title) ? { title: s(obj(item.snippet).title) } : {}),
+    ...(s(obj(item.snippet).description) ? { bio: s(obj(item.snippet).description)!.slice(0, 1000) } : {}),
+    ...(/^https:\/\//.test(picture ?? '') ? { avatar_url: picture } : {}),
     subscribers: hidden ? null : apiCount(st.subscriberCount),
     video_count: apiCount(st.videoCount), total_views: apiCount(st.viewCount), hidden_subscribers: hidden,
   };

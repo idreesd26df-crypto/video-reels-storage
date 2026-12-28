@@ -19,6 +19,8 @@ export interface FeedItem {
   published_at?: string;
   thumbnail_url?: string;
   views: number | null; likes: number | null; comments: number | null; shares: number | null; saves: number | null;
+  /** Length in seconds, when the page's own list says. */
+  seconds?: number;
   /** Pinned to the top of the profile (kept out of baselines; still listed). */
   pinned?: boolean;
   /** Where its numbers came from: a grid tile only shows views; the page's feed JSON has the rest. */
@@ -122,6 +124,14 @@ export function readTikTokCreator(doc: Document, url: URL): CreatorStats | null 
   return { platform: 'tiktok', handle, followers, following, total_likes: likes, video_count: null, total_views: null, source: 'tiktok_page' };
 }
 
+/** The picture a grid tile shows: an image (TikTok) or a background picture (Instagram). Only https addresses. */
+function tileCover(box: Element): string | undefined {
+  const img = box.querySelector('img');
+  const bg = Array.from(box.querySelectorAll<HTMLElement>('[style*="background-image"]')).map((e) => e.style.backgroundImage.match(/^url\(["']?(https:[^"')]+)["']?\)/)?.[1]).find(Boolean);
+  const src = img?.getAttribute('src') || bg || '';
+  return /^https:\/\/[^\s"'<>]{1,2040}$/.test(src) ? src : undefined;
+}
+
 /** The videos a TikTok profile grid shows now: id, link and the view count on the tile. */
 export function readTikTokTiles(doc: Document, handle: string): FeedItem[] {
   const seen = new Set<string>(); const out: FeedItem[] = [];
@@ -135,7 +145,7 @@ export function readTikTokTiles(doc: Document, handle: string): FeedItem[] {
     const pinned = !!box.querySelector('[data-e2e="video-card-badge"]') && /pinned/i.test(box.querySelector('[data-e2e="video-card-badge"]')?.textContent ?? '');
     const alt = box.querySelector('img')?.getAttribute('alt')?.trim();
     out.push({ platform: 'tiktok', platform_id: m[2]!, handle: h, url: `https://www.tiktok.com/@${h}/video/${m[2]}`,
-      ...(alt ? { caption: alt.slice(0, 500) } : {}), views, likes: null, comments: null, shares: null, saves: null, ...(pinned ? { pinned } : {}), from: 'tile' });
+      ...(alt ? { caption: alt.slice(0, 500) } : {}), ...(tileCover(box) ? { thumbnail_url: tileCover(box)! } : {}), views, likes: null, comments: null, shares: null, saves: null, ...(pinned ? { pinned } : {}), from: 'tile' });
     if (out.length >= 1000) break;
   }
   return out;
@@ -161,7 +171,7 @@ export function parseTikTokItemList(body: unknown): FeedItem[] {
       url: handle ? `https://www.tiktok.com/@${handle}/video/${id}` : `https://www.tiktok.com/@/video/${id}`,
       ...(typeof desc === 'string' && desc.trim() ? { caption: desc.trim().slice(0, 2000) } : {}),
       ...(created && created > 1e9 && created < 4e9 ? { published_at: new Date(created * 1000).toISOString() } : {}),
-      ...(typeof cover === 'string' && /^https:\/\//.test(cover) ? { thumbnail_url: cover } : {}),
+      ...(typeof cover === 'string' && /^https:\/\//.test(cover) ? { thumbnail_url: cover } : {}), ...videoLength(get(it, ['video', 'duration'])),
       views: pick('playCount', 'play_count'), likes: pick('diggCount', 'digg_count'), comments: pick('commentCount', 'comment_count'),
       shares: pick('shareCount', 'share_count'), saves: pick('collectCount', 'collect_count'),
       ...(get(it, ['isPinnedItem']) === true ? { pinned: true } : {}),
@@ -267,6 +277,21 @@ export function readInstagramCreator(doc: Document, url: URL): CreatorStats | nu
 
 const IG_CODE = /^[A-Za-z0-9_-]{5,40}$/;
 
+/** A Reels tile's views: the count after its eye icon. Pointing at a tile adds its likes and comments before that ("457k 10k 74m"). */
+function tileViews(a: Element): number | null {
+  const counts = Array.from(a.querySelectorAll('*')).filter((e) => !e.children.length && !e.closest('svg') && /^\d[\d.,\s\u00a0\u202f]*[kmb]?$/i.test((e.textContent ?? '').trim()));
+  const eye = a.querySelector('svg[aria-label*="view" i]');
+  const at = (eye ? counts.find((e) => eye.compareDocumentPosition(e) & 4) : undefined) ?? counts[counts.length - 1];
+  return parseCompactCount(at ? at.textContent : a.textContent);
+}
+
+/** The cover of one video when the page shows a tile of it (you came from the profile's grid, or it lists more videos). */
+export function coverOnPage(doc: Document, platformId: string): string | undefined {
+  if (!/^[A-Za-z0-9_-]{5,40}$/.test(platformId)) return undefined;
+  for (const a of Array.from(doc.querySelectorAll(`a[href*="/${platformId}"]`))) { const c = tileCover(a); if (c) return c; }
+  return undefined;
+}
+
 /** The Reels or posts an Instagram profile grid shows now; on the Reels tab each tile shows its views. */
 export function readInstagramTiles(doc: Document, handle: string): FeedItem[] {
   const seen = new Set<string>(); const out: FeedItem[] = [];
@@ -277,9 +302,9 @@ export function readInstagramTiles(doc: Document, handle: string): FeedItem[] {
     if (m[1] && m[1].toLowerCase() !== handle.toLowerCase()) continue;
     seen.add(m[3]!);
     // Reels tab tiles show views (an eye icon and "4.2m"); the posts grid shows no views at all, so those stay null
-    const views = m[2] === 'reel' || reelsTab ? parseCompactCount(a.textContent) : null;
+    const views = m[2] === 'reel' || reelsTab ? tileViews(a) : null;
     out.push({ platform: 'instagram', platform_id: m[3]!, handle: handle.toLowerCase(), url: `https://www.instagram.com/reel/${m[3]}/`,
-      views, likes: null, comments: null, shares: null, saves: null, from: 'tile' });
+      ...(tileCover(a) ? { thumbnail_url: tileCover(a)! } : {}), views, likes: null, comments: null, shares: null, saves: null, from: 'tile' });
     if (out.length >= 1000) break;
   }
   return out;
@@ -318,7 +343,7 @@ export function parseInstagramFeed(body: unknown, maxNodes = 30000): FeedItem[] 
           platform: 'instagram', platform_id: code, ...(uname ? { handle: uname } : {}), url: `https://www.instagram.com/reel/${code}/`,
           ...(typeof cap === 'string' && cap.trim() ? { caption: cap.trim().slice(0, 2000) } : {}),
           ...(taken && taken > 1e9 && taken < 4e9 ? { published_at: new Date(taken * 1000).toISOString() } : instagramIdTime(o.pk as string ?? o.id as string) ? { published_at: instagramIdTime(o.pk as string ?? o.id as string)! } : {}),
-          ...(typeof thumb === 'string' && /^https:\/\//.test(thumb) ? { thumbnail_url: thumb } : {}),
+          ...(typeof thumb === 'string' && /^https:\/\//.test(thumb) ? { thumbnail_url: thumb } : {}), ...videoLength(o.video_duration),
           views: hidden ? null : jsonCount(o.play_count) ?? jsonCount(o.ig_play_count) ?? jsonCount(o.view_count) ?? jsonCount(o.video_view_count),
           likes: hidden ? null : jsonCount(o.like_count) ?? jsonCount(get(o, ['edge_liked_by', 'count'])) ?? jsonCount(get(o, ['edge_media_preview_like', 'count'])),
           comments: jsonCount(o.comment_count) ?? jsonCount(get(o, ['edge_media_to_comment', 'count'])),
@@ -338,12 +363,15 @@ export function parseInstagramFeed(body: unknown, maxNodes = 30000): FeedItem[] 
 
 // ---------- combining and sorting ----------
 
+/** `{ seconds }` for a believable length (up to 3 hours), else nothing. */
+function videoLength(v: unknown): { seconds?: number } { return typeof v === 'number' && v >= 1 && v <= 10800 ? { seconds: Math.round(v) } : {}; }
+
 function mergeItem(a: FeedItem | undefined, b: FeedItem): FeedItem {
   if (!a) return b;
   const pick = <K extends keyof FeedItem>(k: K) => (b[k] ?? a[k]) as FeedItem[K];
   return {
     ...a, ...b,
-    handle: pick('handle'), caption: pick('caption'), published_at: pick('published_at'), thumbnail_url: pick('thumbnail_url'),
+    handle: pick('handle'), caption: pick('caption'), published_at: pick('published_at'), thumbnail_url: pick('thumbnail_url'), ...(pick('seconds') ? { seconds: pick('seconds') } : {}),
     views: b.views ?? a.views, likes: b.likes ?? a.likes, comments: b.comments ?? a.comments, shares: b.shares ?? a.shares, saves: b.saves ?? a.saves,
     pinned: a.pinned || b.pinned || undefined,
     url: a.url.includes('/@/') ? b.url : a.url,

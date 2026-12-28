@@ -122,13 +122,17 @@ if (!process.env.ONLY || process.env.ONLY.split(',').includes('extension')) {
       const kpi = (await shadow(tt.page, '.cpanel .kpi dd')).map((k) => k.text);
       check(JSON.stringify(kpi) === JSON.stringify(['1.23M', '321', '98.8M', '456']), `tiktok ${tag}: followers, following, total likes and videos from the page's own data (${kpi})`);
       const loaded = (await shadow(tt.page, '.cpanel .loaded'))[0]?.text ?? '';
-      check(/^3 videos loaded — scroll the page to load more/.test(loaded), `tiktok ${tag}: says how many are loaded and to scroll for more ("${loaded.slice(0, 60)}")`);
+      check(/^3 videos loaded — keep scrolling to load more/.test(loaded), `tiktok ${tag}: says how many are loaded and to scroll for more ("${loaded.slice(0, 60)}")`);
+      const cardsOf = async () => (await shadow(tt.page, '.cpanel .grid .ct')).map((c) => c.text);
+      check(JSON.stringify(await cardsOf()) === JSON.stringify(['Mini blender for dorm smoothies', 'Egg cooker test', 'Knife sharpener']), `tiktok ${tag}: opens as a grid of covers, most views first`);
+      await tt.page.screenshot({ path: join(out, `ext-tiktok-${vp.width}-${scheme}-grid.png`) });
+      await tt.page.evaluate(() => document.querySelector('[data-vl-version]').shadowRoot.querySelector('.cpanel .chip[data-key="list"]').click());
       const rows = async () => (await shadow(tt.page, '.cpanel tbody td.cap')).map((c) => c.text);
       check(JSON.stringify(await rows()) === JSON.stringify(['Mini blender for dorm smoothies', 'Egg cooker test', 'Knife sharpener']), `tiktok ${tag}: most views first`);
       const likes = (await shadow(tt.page, '.cpanel tbody tr td:nth-child(5)')).map((c) => c.text);
       check(JSON.stringify(likes) === JSON.stringify(['310K', '2.1K', '900']), `tiktok ${tag}: likes from TikTok's own list answer, read as the page fetched it (${likes})`);
       check(await tt.page.evaluate(() => performance.getEntriesByType('resource').filter((r) => r.name.includes('/api/post/item_list')).length) === 1, `tiktok ${tag}: no request of the extension's own (only the page's one list request)`);
-      await tt.page.evaluate(() => { const root = document.querySelector('[data-vl-version]').shadowRoot; const s = root.querySelector('.cpanel select'); s.value = 'likes'; s.dispatchEvent(new Event('change')); root.querySelector('.cpanel .dir').click(); });
+      await tt.page.evaluate(() => { const root = document.querySelector('[data-vl-version]').shadowRoot; const likes = () => root.querySelector('.cpanel .chip[data-key="likes"]').click(); likes(); likes(); });
       check(JSON.stringify(await rows()) === JSON.stringify(['Knife sharpener', 'Egg cooker test', 'Mini blender for dorm smoothies']), `tiktok ${tag}: fewest likes first`);
       w = await inWindow(tt.page);
       check(w.ok, `tiktok ${tag}: the panel is fully inside the window ${w.bad?.length ? JSON.stringify(w.bad) : ''}`);
@@ -152,6 +156,8 @@ if (!process.env.ONLY || process.env.ONLY.split(',').includes('extension')) {
       check((await shadow(ig.page, '.statsbtn'))[0]?.shown === true && (await inWindow(ig.page)).ok, `instagram ${tag}: stats button shows, nothing cut off`);
       await click(ig.page, '.statsbtn');
       await ig.page.waitForTimeout(400);
+      await ig.page.screenshot({ path: join(out, `ext-instagram-${vp.width}-${scheme}-grid.png`) });
+      await ig.page.evaluate(() => document.querySelector('[data-vl-version]').shadowRoot.querySelector('.cpanel .chip[data-key="list"]').click());
       const igk = (await shadow(ig.page, '.cpanel .kpi dd')).map((k) => k.text);
       check(JSON.stringify(igk) === JSON.stringify(['266M', '151', '32.3K', '—']), `instagram ${tag}: followers (exact from the header), following, posts; total likes "—" (${igk})`);
       check(/no account total/.test((await shadow(ig.page, '.cpanel .kpi .why'))[0]?.text ?? ''), `instagram ${tag}: with the reason`);
@@ -165,12 +171,14 @@ if (!process.env.ONLY || process.env.ONLY.split(',').includes('extension')) {
       check((await shadow(yt.page, '.statsbtn'))[0]?.shown === true && (await inWindow(yt.page)).ok, `youtube ${tag}: stats button shows on a channel page, nothing cut off`);
       await click(yt.page, '.statsbtn');
       await yt.page.waitForTimeout(500);
+      await yt.page.screenshot({ path: join(out, `ext-youtube-${vp.width}-${scheme}-grid.png`) });
+      await yt.page.evaluate(() => document.querySelector('[data-vl-version]').shadowRoot.querySelector('.cpanel .chip[data-key="list"]').click());
       const ytk = (await shadow(yt.page, '.cpanel .kpi dd')).map((k) => k.text);
       check(JSON.stringify(ytk) === JSON.stringify(['1.23M', '340', '98M', '—']), `youtube ${tag}: subscribers, videos and total views from the YouTube Data API (${ytk})`);
       check(/From YouTube’s official API · checked 3 h ago/.test((await shadow(yt.page, '.cpanel .src'))[0]?.text ?? ''), `youtube ${tag}: says where the numbers came from`);
       const ytRows = (await shadow(yt.page, '.cpanel tbody td.cap')).map((c) => c.text);
       check(ytRows[0] === 'I tested every made-up air fryer' && ytRows[2] === 'Made-up pantry tour', `youtube ${tag}: top videos by views, unknown last`);
-      check((await shadow(yt.page, '.cpanel .act')).map((b) => b.text).join() === 'Check now,Open Competitors', `youtube ${tag}: Check now (no saving from the page)`);
+      check((await shadow(yt.page, '.cpanel .act')).map((b) => b.text).join() === 'Check now,Export CSV,Open Competitors', `youtube ${tag}: Check now (no saving from the page)`);
       check(await yt.page.evaluate(() => window.__sent.some((m) => m.type === 'creator-info')), `youtube ${tag}: asked the library, not the page`);
       await yt.page.screenshot({ path: join(out, `ext-youtube-${vp.width}-${scheme}-panel.png`) });
       check(yt.errors.length === 0, `youtube ${tag}: no page errors ${yt.errors[0] ?? ''}`);
@@ -184,7 +192,7 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
   const server = http.createServer((req, res) => {
     const p = join(dist, decodeURIComponent(new URL(req.url, 'http://x').pathname));
-    const file = existsSync(p) && !p.endsWith('/') ? p : join(dist, 'index.html');
+    const file = existsSync(p) && !/[\\/]$/.test(p) ? p : join(dist, 'index.html');
     res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }); res.end(readFileSync(file));
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -200,12 +208,14 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
   const ACC = { tt: '00000000-0000-4000-8000-0000000000d1', yt: '00000000-0000-4000-8000-0000000000d2', ig: '00000000-0000-4000-8000-0000000000d3', ig2: '00000000-0000-4000-8000-0000000000d4' };
   const accounts = [
     { id: ACC.tt, platform: 'tiktok', handle: 'made.up.kitchen', display_name: 'Made-up Kitchen', url: 'https://www.tiktok.com/@made.up.kitchen', tracked: true, post_limit: 20, updated_at: iso(now), last_checked_at: null, last_error: null,
+      bio: 'Made-up recipes for tiny kitchens.\nNew video every Tuesday, one pan and no stress. Business: hello@example.com', category: null, bio_link: 'https://www.example.com/made-up-shop', verified: true, avatar_url: 'https://example.com/missing.jpg',
       followers: 1234567, following: 321, total_likes: '98765432', video_count: 456, total_views: null, stats_source: 'tiktok_page', stats_checked_at: iso(now - 2 * 3600_000), account_snapshots: [{ followers: 1234567, taken_at: iso(now - 2 * 3600_000) }], videos: [{ count: 6 }] },
     { id: ACC.yt, platform: 'youtube', handle: 'UCmadeupmadeupmadeup0001', display_name: 'Made-up Chef', url: 'https://www.youtube.com/@madeupchef', tracked: true, post_limit: 20, updated_at: iso(now), last_checked_at: iso(now - 3600_000), last_error: null,
       followers: 1230000, following: null, total_likes: null, video_count: 340, total_views: 98000000, stats_source: 'youtube_api', stats_checked_at: iso(now - 3600_000), account_snapshots: [], videos: [{ count: 3 }] },
     { id: ACC.ig, platform: 'instagram', handle: 'made.up.travel', display_name: null, url: 'https://www.instagram.com/made.up.travel/', tracked: true, post_limit: 20, updated_at: iso(now), last_checked_at: null, last_error: null,
       followers: null, following: null, total_likes: null, video_count: null, total_views: null, stats_source: null, stats_checked_at: null, account_snapshots: [], videos: [{ count: 0 }] },
     { id: ACC.ig2, platform: 'instagram', handle: 'made.up.cafe', display_name: 'Made-up Cafe', url: 'https://www.instagram.com/made.up.cafe/', tracked: false, post_limit: 20, updated_at: iso(now), last_checked_at: null, last_error: null,
+      bio: 'Coffee and cakes', category: 'Coffee shop', bio_link: null, verified: false, avatar_url: null,
       followers: 5100, following: 151, total_likes: null, video_count: 320, total_views: null, stats_source: 'instagram_api', stats_checked_at: iso(now - day), account_snapshots: [], videos: [{ count: 1 }] },
   ];
   const vid = (i, o) => ({ id: `00000000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`, platform: 'tiktok', platform_id: `74000000000000001${String(i).padStart(2, '0')}`, format: 'short', source: 'saved',
@@ -252,6 +262,8 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
         : table === 'profiles' ? [{ display_name: 'Alex Demo' }]
         : table === 'videos' ? (acc ? videos.filter((v) => v.account_id === acc) : videos)
         : table === 'accounts' ? accounts
+        : table === 'products' ? [{ id: '00000000-0000-4000-8000-0000000000e1', name: 'TEST product with a very long made-up name '.repeat(4).trim(), created_at: iso(now) }]
+        : table === 'folders' ? [{ id: '00000000-0000-4000-8000-0000000000f1', name: 'TEST folder' }]
         : [];
       return route.fulfill({ json: one ? (data[0] ?? null) : data });
     });
@@ -259,7 +271,7 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
 
   const browser = await launch();
   try {
-    for (const [name, viewport, mobile, scheme] of [['phone', { width: 390, height: 844 }, true, 'light'], ['small-phone', { width: 360, height: 740 }, true, 'dark'], ['desktop', { width: 1366, height: 900 }, false, 'light'], ['desktop-dark', { width: 1366, height: 900 }, false, 'dark']]
+    for (const [name, viewport, mobile, scheme] of [['phone', { width: 390, height: 844 }, true, 'light'], ['small-phone', { width: 360, height: 740 }, true, 'dark'], ['tablet', { width: 768, height: 1024 }, true, 'light'], ['desktop', { width: 1366, height: 725 }, false, 'light'], ['desktop-dark', { width: 1366, height: 900 }, false, 'dark']]
       .filter(([n]) => !process.env.ONLY || process.env.ONLY.split(',').includes(n))) {
       const ctx = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 1, serviceWorkers: 'block', colorScheme: scheme });
       await ctx.addInitScript(([sb, a, token, uid, e]) => {
@@ -310,7 +322,7 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       check(/Subscribers\s*1\.23M/i.test(await ytCard.locator('.creator-stats').innerText()) && /Total views\s*98M/i.test(await ytCard.locator('.creator-stats').innerText()) && /YouTube Data API/.test(await ytCard.innerText()),
         `${name}: YouTube card shows subscribers, videos and total views from the YouTube Data API`);
       const igCard = page.locator('.creator-card').filter({ hasText: '@made.up.travel' });
-      check(/Followers\s*—/i.test(await igCard.locator('.creator-stats').innerText()) && /Waiting for the first check/.test(await igCard.innerText()), `${name}: unknown numbers show "—" with a reason, never 0`);
+      check(await igCard.locator('.creator-stats').count() === 0 && /No numbers yet/.test(await igCard.innerText()) && await igCard.getByRole('button', { name: 'Get stats' }).isVisible(), `${name}: a creator without numbers shows one line and Get stats, not empty boxes`);
       const topNames = await ttCard.locator('.top-list a').allInnerTexts();
       check(topNames[0] === 'Mini blender for dorm smoothies' && topNames.length === 3, `${name}: Top 5 by views (${topNames.join(' | ')})`);
       await ttCard.getByRole('tab', { name: 'Lowest 5' }).click();
@@ -344,6 +356,24 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       check(!/saves/i.test((await page.locator('.creator-table th').allInnerTexts()).join(' ')) && await page.getByText(/YouTube Data API/).first().isVisible(), `${name}: YouTube creator page: no shares/saves columns, YouTube Data API named`);
       await page.getByLabel('Format').selectOption('short');
       check((await rowTitles()).join() === 'Made-up 30 second pasta', `${name}: Shorts only on a channel`);
+      // Every page fits, and the menu has a name for each link (0.9.2: tablets had icons only; the filters widened the page)
+      for (const route of ['save', 'inbox', 'library', 'digest', 'hooks', 'alerts', 'week', 'pipeline', 'calendar', 'products', 'activity', 'import', 'members', 'settings', 'phone-setup', 'more']) {
+        await page.goto(`${APP}#/${route}`);
+        await page.locator('main h1').first().waitFor({ timeout: 10000 }).catch(() => undefined);
+        await page.waitForTimeout(250);
+        check(await fits(), `${name}: ${route} fits the width`);
+        await page.screenshot({ path: join(out, `${name}-${route}.png`) });
+      }
+      check(await page.evaluate(() => Array.from(document.querySelectorAll('.sidebar a, .tabbar a')).filter((a) => a.getBoundingClientRect().width > 0).every((a) => a.innerText.trim())), `${name}: every menu link shows its name`);
+      if (!mobile) check(await page.evaluate(() => document.querySelector('.saving-to').getBoundingClientRect().bottom <= innerHeight), `${name}: the account stays in view in a short window`);
+      // Questions open in the app's own dialog; Escape closes them and nothing is sent
+      await page.goto(`${APP}#/library`);
+      await page.getByRole('button', { name: 'New folder' }).click();
+      const dlg = page.getByRole('dialog', { name: 'New folder' });
+      check(await dlg.isVisible() && await dlg.getByLabel('Folder name').evaluate((e) => e === document.activeElement), `${name}: New folder asks in the app, ready to type`);
+      await page.screenshot({ path: join(out, `${name}-dialog.png`) });
+      await page.keyboard.press('Escape');
+      check(await dlg.count() === 0, `${name}: Escape closes it`);
       check(errors.length === 0, `${name}: no page errors ${errors[0] ?? ''}`);
       await ctx.close();
     }

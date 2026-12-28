@@ -24,3 +24,12 @@ export function useRoute(): string[] {
 }
 
 export function go(path: string) { location.hash = `#/${path}`; }
+
+/** True for an id as the library makes them (a cut-off or mistyped link is not one). */
+export const isId = (s: string | undefined | null) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s ?? '');
+
+// Pages opened from inside the app are marked, so closing a video can go back to the page it was opened from
+if (typeof window !== 'undefined') window.addEventListener('hashchange', () => { if (!history.state) history.replaceState({ inApp: true }, ''); });
+
+/** Back to the page this one was opened from, or to `path` when it was opened by a link. */
+export function goBack(path: string) { if ((history.state as { inApp?: boolean } | null)?.inApp) history.back(); else go(path); }

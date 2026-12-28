@@ -7,6 +7,7 @@ import { chromeKV, chromeSessionKV } from '../lib/storage';
 import { makeClient } from '../lib/supabase';
 import { SOURCE } from '../lib/built-in';
 import type { Msg, SaveOutcome } from '../lib/messages';
+import type { CoverSource } from '../lib/cover';
 import { orFallback, type ReadResult } from '@vl/core';
 import { VIDEO_LINK_PATTERNS, VIDEO_SITES, outcomeText } from '../lib/menus';
 import { readTabOf } from '../lib/detect';
@@ -146,6 +147,10 @@ export default defineBackground(() => {
     }
     const shown = await tell(tabId, { type: 'show-result', outcome });
     if (!shown) notifyOutcome(outcome);
+    if (outcome.ok && outcome.status === 'saved' && read && read.platform !== 'youtube') {
+      const c = (await orFallback(chrome.tabs.sendMessage(tabId, { type: 'read-cover', platform_id: read.platform_id }), 3000, null)) as { ok: true; data: CoverSource | null } | null;
+      void service.saveCover(outcome.videoId, c?.data ?? { url: read.thumbnail_url });
+    }
     if (outcome.ok && outcome.status === 'saved' && read?.platform === 'youtube') {
       const t = (await orFallback(chrome.tabs.sendMessage(tabId, { type: 'read-transcript' }), 6000, null)) as { ok: true; data: string | null } | null;
       if (t?.ok && t.data) void service.saveTranscript(outcome.videoId, t.data);
@@ -161,7 +166,7 @@ export default defineBackground(() => {
   function notifyOutcome(outcome: SaveOutcome) {
     chrome.notifications.create(`vl-saved-${Date.now()}`, {
       type: 'basic', iconUrl: chrome.runtime.getURL('icon/128.png'),
-      title: outcome.ok ? (outcome.status === 'queued' ? 'Saved offline' : 'Saved to Video Library') : "Couldn't save",
+      title: outcome.ok ? (outcome.status === 'queued' ? (navigator.onLine ? 'Saved here, still sending' : 'Saved offline') : 'Saved to Video Library') : "Couldn't save",
       message: outcomeText(outcome),
     });
   }

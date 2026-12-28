@@ -96,5 +96,5 @@ export async function runBreakdown(providers: AiProvider[], input: BreakdownInpu
       }
     }
   }
-  throw new Error(`No AI is ready yet. Add a free Gemini key or start Ollama in Settings. (${reasons.join("; ")})`);
+  throw new Error(`Breakdowns run in this browser and need their own AI. Add a free Gemini key in Settings, then try again. (${reasons.join("; ")})`);
 }

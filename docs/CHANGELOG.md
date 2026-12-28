@@ -1,5 +1,37 @@
 # Video Library changelog
 
+## 0.9.2 (web app and extension), December 2026
+
+- **Sorting on TikTok and Instagram.** "Creator stats & sort" now opens a full grid of covers over the profile, sorted
+  by views, likes, comments, shares, saves, engagement or date (press again to turn the order round). New videos join
+  in the right place as you scroll. Cards show the rank, length, how many times the creator's middle video a video got
+  (2× and up), and what share of viewers liked, commented, shared and saved (hover the numbers). A line sums up the
+  creator (typical views, engagement, posts a week) and what works best for them (day, part of the day, hashtag).
+  **Export CSV** and a List view are there too. The site's own page is never reordered or scrolled for you.
+- **Covers.** TikTok and Instagram saves often had no picture, or lost it after a few days because those sites' picture
+  links expire. The extension now takes the cover from what the page loaded and keeps a small copy (about 20 KB) in the
+  library's own storage. Older saves get theirs when the video, or its creator's page with "Send stats", is opened.
+- **Creators.** Picture, bio, link, verified mark and the platform's own category, next to followers, posts and views.
+  Without a category the app shows a niche guessed from the bio and captions, marked "(guess)".
+- **Likes, comments and saves missing on a creator's page** until you scrolled or reloaded: the first list could arrive
+  before the extension was ready for it. It is now kept and used.
+- **Wrong Instagram views.** While the mouse was over a Reel, its likes were read as views. Fixed.
+- **Lost or doubled work.** Typed notes are saved when a video is closed with Escape or Back. Pressing Save or Post twice
+  no longer makes two products or two comments.
+- **Save page** starts on the library that is open, not the last one used.
+- **Library** keeps its search, filters and sorting when a video is opened and closed, and closing goes back to the page
+  it was opened from.
+- **Removing a competitor** also deletes the posts tracking collected (the question says how many); saved videos stay.
+- Dialogs of the app's own instead of the browser's, clearer messages for bad links, plain wording instead of setup notes,
+  and the page buttons no longer cover TikTok's like, comment and share buttons.
+
+To install:
+1. Run `supabase/migrations/20270103000013_v092_covers_profiles.sql` (safe to run twice). It adds the creator columns and
+   the `covers` storage bucket. Covers are public to anyone who has a picture's exact address; only a library's owner and
+   editors can add or replace them.
+2. Deploy the functions `enrich-video`, `track-accounts`, `ai-assist`, `suggest-tags`, `quick-save` and `telegram-webhook`.
+3. Upload the web build, then reload the extension. The Android app is unchanged and stays at 0.9.1.
+
 ## 0.9.1 (web app, extension and Android app), December 2026
 
 Fixes found by testing in a real browser:

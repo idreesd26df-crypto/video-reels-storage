@@ -29,6 +29,12 @@ export async function readYouTubeChannel(yt: YtFetch, channelId: string, count: 
   return { stats, videos, units };
 }
 
+/** Bio, picture and link from an official answer (0.9.2 columns); never fails the run, and a missing one keeps the last known. */
+async function storeProfile(db: Rest, id: string, p: { bio?: string; avatar_url?: string; bio_link?: string }) {
+  const patch = Object.fromEntries(Object.entries({ bio: p.bio, avatar_url: p.avatar_url, bio_link: p.bio_link }).filter(([, v]) => v));
+  if (Object.keys(patch).length) await db.update('accounts', `id=eq.${id}`, patch).catch(() => undefined);
+}
+
 /** Writes one account's totals (0.9.0 columns, else the older follower-only row), never failing the whole run. */
 async function storeTotals(db: Rest, a: TrackedAccount, source: 'youtube_api' | 'instagram_api', t: { followers?: number | null; video_count?: number | null; total_views?: number | null }, extra: Record<string, unknown> = {}) {
   const now = new Date().toISOString();
@@ -70,6 +76,7 @@ export async function storeYouTubeChannel(db: Rest, accs: TrackedAccount[], read
     if (read.stats) {
       await storeTotals(db, a, 'youtube_api', { followers: read.stats.subscribers, video_count: read.stats.video_count, total_views: read.stats.total_views },
         full ? { uploads_scanned_at: now } : {});
+      await storeProfile(db, a.id, read.stats);
     }
     posts += await storeTrackedVideos(db, read.videos.map((v) => {
       // Short or long from the player's shape, never from length alone
@@ -87,6 +94,7 @@ export async function storeInstagram(db: Rest, accs: TrackedAccount[], p: IgProf
   let posts = 0;
   for (const a of accs) {
     if (p.name) await db.update('accounts', `id=eq.${a.id}`, { display_name: p.name }).catch(() => undefined);
+    await storeProfile(db, a.id, p);
     await storeTotals(db, a, 'instagram_api', { followers: counts.followers ?? p.followers ?? null, video_count: counts.media_count });
     posts += await storeTrackedVideos(db, p.posts.map((post) => ({
       library_id: a.library_id, account_id: a.id, platform: 'instagram' as const, platform_id: post.platform_id, format: 'short' as const, url: post.url,

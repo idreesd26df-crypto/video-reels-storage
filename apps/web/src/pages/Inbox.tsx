@@ -3,7 +3,7 @@ import { Archive, FolderInput, KanbanSquare, Inbox as InboxIcon, Tag as TagIcon,
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { canEdit, useSession } from '../lib/session';
-import { accountLabel, tagName, timeAgo, VIDEO_SELECT, type VideoRow, shownAsShort } from '../lib/model';
+import { accountLabel, tagName, timeAgo, VIDEO_SELECT, type VideoRow, shownAsShort, videoTitle } from '../lib/model';
 import { go } from '../lib/router';
 import { Empty, Modal, Notice, PlatformBadge, SkeletonRows, Thumb, useToast } from '../ui/kit';
 import { SuggestTags } from './Save';
@@ -91,11 +91,11 @@ export function InboxPage() {
           <ul className="inbox-list">
             {list.map((v) => (
               <li key={v.id}>
-                {editable && <input type="checkbox" aria-label={`Select ${v.title ?? v.url}`} checked={selected.includes(v.id)} onChange={(e) => setSelected((s) => (e.target.checked ? [...s, v.id] : s.filter((x) => x !== v.id)))} />}
+                {editable && <input type="checkbox" aria-label={`Select ${videoTitle(v)}`} checked={selected.includes(v.id)} onChange={(e) => setSelected((s) => (e.target.checked ? [...s, v.id] : s.filter((x) => x !== v.id)))} />}
                 <div className="alert-thumb"><Thumb src={v.thumbnail_url} platform={v.platform} /></div>
                 <button className="link-btn grow stack-xs inbox-text" onClick={() => go(`video/${v.id}`)}>
-                  <span className="ellipsis" style={{ color: 'var(--text)', fontWeight: 600 }}>{v.title ?? v.url}</span>
-                  <span className="faint small">{accountLabelOf(v) ?? ''} · {v.profiles?.display_name ?? 'Someone'} · {VIA[v.saved_via ?? ''] ?? ''} · {timeAgo(v.created_at)}</span>
+                  <span className="ellipsis" style={{ color: 'var(--text)', fontWeight: 600 }}>{videoTitle(v)}</span>
+                  <span className="faint small">{[accountLabelOf(v), v.profiles?.display_name ?? 'Someone', VIA[v.saved_via ?? ''], timeAgo(v.created_at)].filter(Boolean).join(' · ')}</span>
                 </button>
                 <PlatformBadge platform={v.platform} short={shownAsShort(v)} />
               </li>
@@ -141,7 +141,7 @@ function SwipeCard({ v, left, editable, onRight, onLeft, onUp, onTag, libraryId 
   const tagList = v.video_tags.flatMap((t) => (t.tags ? [t.tags] : []));
   return (
     <div className="swipe-wrap">
-      <div ref={ref} className="swipe-card card" aria-label={`Inbox: ${v.title ?? v.url}`}
+      <div ref={ref} className="swipe-card card" aria-label={`Inbox: ${videoTitle(v)}`}
         style={{ transform: `translate(${d.x}px, ${Math.min(0, d.y)}px) rotate(${d.x / 20}deg)` }}
         onPointerDown={(e) => { if ((e.target as HTMLElement).closest('button, a')) return; start.current = { x: e.clientX, y: e.clientY }; (e.target as HTMLElement).setPointerCapture?.(e.pointerId); }}
         onPointerMove={(e) => { if (start.current) setD({ x: e.clientX - start.current.x, y: e.clientY - start.current.y }); }}
@@ -149,7 +149,7 @@ function SwipeCard({ v, left, editable, onRight, onLeft, onUp, onTag, libraryId 
         {hint && <span className={`swipe-hint swipe-${hint.toLowerCase()}`}>{hint}</span>}
         <div className="swipe-media"><Thumb src={v.thumbnail_url} platform={v.platform} /><div className="vcard-badges"><PlatformBadge platform={v.platform} short={shownAsShort(v)} /></div></div>
         <div className="stack-sm swipe-body">
-          <strong className="vcard-title">{v.title ?? 'No title yet'}</strong>
+          <strong className="vcard-title">{videoTitle(v)}</strong>
           <span className="faint small">{accountLabelOf(v) ? `${accountLabelOf(v)} · ` : ''}saved by {v.profiles?.display_name ?? 'someone'} {timeAgo(v.created_at)}{v.saved_via && VIA[v.saved_via] ? ` via ${VIA[v.saved_via]}` : ''}</span>
           {v.notes && <p className="small prewrap">{v.notes}</p>}
           {tagList.length > 0 && <div className="row wrap tags">{tagList.map((t) => <span key={t.id} className="chip">{t.name}</span>)}</div>}

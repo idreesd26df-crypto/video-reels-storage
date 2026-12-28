@@ -58,7 +58,7 @@ export function maskEmail(email: string | null | undefined): string {
  * settings, AI keys, searching) comes only from the extension's own pages: the popup and the options page.
  */
 export const PAGE_MESSAGES: ReadonlySet<string> = new Set([
-  'save', 'lookup', 'library-extras', 'patch-video', 'open-video', 'open-web', 'save-transcript', 'account-status',
+  'save', 'lookup', 'library-extras', 'patch-video', 'open-video', 'open-web', 'save-transcript', 'save-cover', 'account-status',
   'track-account', 'profile-snapshot', 'get-prefs', 'save-product', 'save-products', 'creator-info', 'creator-send', 'creator-check',
 ]);
 

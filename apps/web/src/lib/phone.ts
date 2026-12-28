@@ -276,7 +276,7 @@ export async function serverConfig(): Promise<{ vapidPublicKey: string | null; t
 export async function enablePush(friendSaves: boolean): Promise<void> {
   if (!pushSupported()) throw new Error(isIos() && !isStandalone() ? 'On iPhone, add the app to your Home Screen first, then turn this on from there.' : 'This browser can\'t show push alerts.');
   const { vapidPublicKey } = await serverConfig();
-  if (!vapidPublicKey) throw new Error('Push isn\'t set up on the server yet (README step 9).');
+  if (!vapidPublicKey) throw new Error('Phone alerts aren\'t set up yet. The person who runs this app can turn them on.');
   if ((await Notification.requestPermission()) !== 'granted') throw new Error('Alerts are blocked for this site in the browser settings.');
   const reg = await navigator.serviceWorker.ready;
   const sub = (await reg.pushManager.getSubscription()) ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(vapidPublicKey) });

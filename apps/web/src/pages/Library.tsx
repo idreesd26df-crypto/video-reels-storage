@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Search, Flame, FolderPlus, Puzzle, GraduationCap, ExternalLink, Copy, Archive, FolderInput, KanbanSquare, Tag as TagIcon, X, CheckSquare, Keyboard, RefreshCw, Download, Share2 } from 'lucide-react';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { engagementRate, percent } from '@vl/core';
-import { accountLabel, applyFilters, bestStats, emptyFilters, formatCount, hookOf, LIBRARY_SELECT, LIBRARY_SORTS, moveCursor, outlier, sortValueOf, tagKey, type Filters, type VideoRow, shownAsShort } from '../lib/model';
+import { accountLabel, applyFilters, bestStats, emptyFilters, formatCount, hookOf, LIBRARY_SELECT, LIBRARY_SORTS, moveCursor, outlier, sortValueOf, tagKey, type Filters, type VideoRow, shownAsShort, videoTitle } from '../lib/model';
 import { canEdit, useSession } from '../lib/session';
-import { go } from '../lib/router';
-import { Empty, Modal, Notice, PlatformBadge, Thumb, useToast } from '../ui/kit';
+import { goBack, go } from '../lib/router';
+import { Empty, Modal, Notice, PlatformBadge, Thumb, useDialog, useToast } from '../ui/kit';
 import { refreshDetails, refreshMessage } from '../lib/assist';
 import { downloadCsv, libraryCsv } from '../lib/csv';
 import { localDate } from '../lib/dates';
@@ -18,6 +18,8 @@ type Folder = { id: string; name: string };
 type TagRow = { id: string; kind: string; name: string };
 const LIBRARY_LIMIT = 2000;
 const STATS_PER_VIDEO = 5;
+/** Cards drawn at a time; more are added as you scroll. */
+const PAGE = 60;
 
 /** True when a key press belongs to a text field or a dialog, so page shortcuts stay out of the way. */
 function typing(e: KeyboardEvent) {
@@ -30,17 +32,28 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
   const lib = library!;
   const editable = canEdit(lib);
   const toast = useToast();
+  const dialog = useDialog();
   const [filters, setFilters] = useState<Filters>(emptyFilters);
   // Tracked posts pile up daily, so they are only fetched when shown (they used to push older saves past the limit),
   // and each video brings only its latest few readings instead of its whole history
   const videos = useLive(async () => {
-    let q = sb().from('videos').select(LIBRARY_SELECT, { count: 'exact' }).eq('library_id', lib.id);
-    if (!filters.includeTracked) q = q.eq('source', 'saved');
-    const { data, error, count } = await q.order('created_at', { ascending: false })
-      .order('taken_at', { referencedTable: 'video_stats', ascending: false }).limit(STATS_PER_VIDEO, { referencedTable: 'video_stats' })
-      .limit(LIBRARY_LIMIT);
-    if (error) throw new Error(error.message);
-    return { rows: (data ?? []) as unknown as VideoRow[], total: count ?? (data ?? []).length };
+    const page = async (from: number) => {
+      let q = sb().from('videos').select(LIBRARY_SELECT, { count: 'exact' }).eq('library_id', lib.id);
+      if (!filters.includeTracked) q = q.eq('source', 'saved');
+      const { data, error, count } = await q.order('created_at', { ascending: false }).order('id')
+        .order('taken_at', { referencedTable: 'video_stats', ascending: false }).limit(STATS_PER_VIDEO, { referencedTable: 'video_stats' })
+        .range(from, LIBRARY_LIMIT - 1);
+      if (error) throw new Error(error.message);
+      return { rows: (data ?? []) as unknown as VideoRow[], total: count ?? (data ?? []).length };
+    };
+    // The server may send fewer rows than asked for (its own limit is 1,000 by default): ask for the rest
+    const all = await page(0);
+    while (all.rows.length < Math.min(all.total, LIBRARY_LIMIT)) {
+      const next = await page(all.rows.length);
+      if (!next.rows.length) break;
+      all.rows.push(...next.rows);
+    }
+    return all;
   }, ['videos', 'video_tags', 'video_stats', 'alerts', 'video_products', 'breakdowns'], lib.id, [filters.includeTracked]);
   const folders = useLive(async () => must(sb().from('folders').select('id, name').eq('library_id', lib.id).order('name')) as Promise<Folder[]>, ['folders'], lib.id);
   const products = useLive(async () => must(sb().from('products').select('id, name').eq('library_id', lib.id).order('name')) as Promise<{ id: string; name: string }[]>, ['products'], lib.id);
@@ -54,7 +67,10 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [rows]);
   const savers = useMemo(() => [...new Set((rows ?? []).flatMap((r) => (r.source === 'saved' && r.profiles?.display_name ? [r.profiles.display_name] : [])))].sort(), [rows]);
-  const shown = useMemo(() => (rows ? applyFilters(rows, filters) : []), [rows, filters]);
+  // Typing stays quick in a big library: the list catches up right after the letters
+  const search = useDeferredValue(filters.search);
+  const applied = useMemo(() => ({ ...filters, search }), [filters, search]);
+  const shown = useMemo(() => (rows ? applyFilters(rows, applied) : []), [rows, applied]);
   const set = <K extends keyof Filters>(k: K, v: Filters[K]) => setFilters((f) => ({ ...f, [k]: v }));
   const savedCount = rows?.filter((r) => r.source === 'saved').length ?? 0;
   const active = Object.entries(filters).some(([k, v]) => k !== 'sort' && (v ?? '') !== ((emptyFilters as any)[k] ?? ''));
@@ -68,7 +84,9 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
   const searchRef = useRef<HTMLInputElement>(null);
   const gridRef = useRef<HTMLUListElement>(null);
   const picked = useMemo(() => shown.filter((v) => selected.includes(v.id)), [shown, selected]);
-  const toggle = (id: string) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  const toggle = useCallback((id: string) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id])), []);
+  const openCard = useCallback((id: string, i: number) => { setCursor(i); go(`video/${id}`); }, []);
+  const copied = useCallback((what: string) => toast(`${what} copied`), [toast]);
   useEffect(() => { setCursor((c) => Math.min(c, shown.length - 1)); }, [shown.length]);
   // Selected videos that a filter hid are dropped, so a bulk action only touches what's on screen
   useEffect(() => {
@@ -91,6 +109,17 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [shown, cursor, selected.length, openVideo, editable]);
+  // Only the first cards are drawn; the next ones when the end of the list comes near (or the j key reaches it)
+  const [drawn, setDrawn] = useState(PAGE);
+  const moreRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { setDrawn(PAGE); }, [applied]);
+  useEffect(() => { if (cursor >= drawn) setDrawn(cursor + PAGE); }, [cursor, drawn]);
+  useEffect(() => {
+    if (!moreRef.current || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setDrawn((n) => n + PAGE); }, { rootMargin: '800px' });
+    io.observe(moreRef.current);
+    return () => io.disconnect();
+  }, [drawn, shown.length]);
   // Keep the card under the cursor in view
   useEffect(() => {
     const el = gridRef.current?.children[cursor] as HTMLElement | undefined;
@@ -98,7 +127,7 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
   }, [cursor]);
 
   async function newFolder() {
-    const name = prompt('Folder name')?.trim();
+    const name = await dialog.ask({ title: 'New folder', label: 'Folder name', placeholder: 'e.g. Kitchen gadgets', maxLength: 60, ok: 'Create folder' });
     if (!name) return;
     const { error } = await sb().from('folders').insert({ library_id: lib.id, name: name.slice(0, 60) });
     if (error) toast(error.message, 'error'); else { toast(`Folder "${name}" created`); void folders.reload(); }
@@ -144,10 +173,11 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
     setRefreshing(null); setSelected([]); void videos.reload();
     toast(failed ? `Refreshed ${filled}, ${failed} couldn't be refreshed` : `Refreshed ${plural(filled)}`, failed && !filled ? 'error' : 'info');
   }
-  async function refreshOne(v: VideoRow) {
-    try { const m = refreshMessage(await refreshDetails(v.id)); toast(m.text, m.ok ? 'info' : 'error'); void videos.reload(); }
+  const { reload } = videos;
+  const refreshOne = useCallback(async (v: VideoRow) => {
+    try { const m = refreshMessage(await refreshDetails(v.id)); toast(m.text, m.ok ? 'info' : 'error'); void reload(); }
     catch (e) { toast((e as Error).message, 'error'); }
-  }
+  }, [toast, reload]);
   const [sharing, setSharing] = useState(false);
   const currentFolder = folders.data?.find((f) => f.id === filters.folder) ?? null;
 
@@ -240,15 +270,16 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
         <>
           <p className="faint small">{shown.length === rows.length ? plural(shown.length) : `${shown.length} of ${plural(rows.length)}`}{unknownNote(shown, filters.sort)}</p>
           {truncated && <Notice kind="info">Showing the newest {rows.length} of {videos.data!.total}. Search and filters look at these; archive old saves or turn off tracked posts to see older ones.</Notice>}
-          <ul className="grid" ref={gridRef}>{shown.map((v, i) => (
-            <VideoCard key={v.id} v={v} focused={i === cursor} selectable={editable} selected={selected.includes(v.id)} selecting={selected.length > 0}
-              onToggle={() => toggle(v.id)} onOpen={() => { setCursor(i); go(`video/${v.id}`); }} onCopied={(what) => toast(`${what} copied`)}
-              onRefresh={editable && !v.title && !v.thumbnail_url && (v.platform === 'youtube' || v.platform === 'tiktok') ? () => refreshOne(v) : undefined} />
+          <ul className="grid" ref={gridRef}>{shown.slice(0, drawn).map((v, i) => (
+            <VideoCard key={v.id} v={v} index={i} focused={i === cursor} selectable={editable} selected={selected.includes(v.id)} selecting={selected.length > 0}
+              onToggle={toggle} onOpen={openCard} onCopied={copied}
+              onRefresh={editable && !v.title && !v.thumbnail_url && (v.platform === 'youtube' || v.platform === 'tiktok') ? refreshOne : undefined} />
           ))}</ul>
+          {drawn < shown.length && <div className="row more-cards" ref={moreRef}><button className="btn btn-secondary" onClick={() => setDrawn((n) => n + PAGE)}>Show more ({shown.length - drawn} left)</button></div>}
         </>
       )}
       {/* key: each video gets a fresh panel, so typed notes or an AI draft never carry over to the next video */}
-      {openVideo && <VideoDrawer key={openVideo} videoId={openVideo} onClose={() => go('library')} onChanged={() => void videos.reload()} />}
+      {openVideo && <VideoDrawer key={openVideo} videoId={openVideo} onClose={() => goBack('library')} onChanged={() => void videos.reload()} />}
       {sharing && currentFolder && <ShareFolder folder={currentFolder} editable={editable} onClose={() => setSharing(false)} />}
       {picking && (
         <Modal title={`Move ${plural(picking.length)} to a folder`} onClose={() => setPicking(null)}>
@@ -286,9 +317,10 @@ function statsTitle(platform: VideoRow['platform'], s: ReturnType<typeof bestSta
     platform === 'youtube' ? 'YouTube numbers from the YouTube Data API, refreshed within 30 days' : platform === 'instagram' ? 'Instagram gives views for Reels only' : ''].filter(Boolean).join('\n');
 }
 
-function VideoCard({ v, onOpen, focused, selectable, selected, selecting, onToggle, onCopied, onRefresh }: {
-  v: VideoRow; onOpen: () => void; focused: boolean; selectable: boolean; selected: boolean; selecting: boolean; onToggle: () => void; onCopied: (what: string) => void;
-  onRefresh?: () => Promise<void>;
+/** Memoized, with handlers that stay the same between renders: moving the cursor or ticking a card redraws that card only. */
+const VideoCard = memo(function VideoCard({ v, index, onOpen, focused, selectable, selected, selecting, onToggle, onCopied, onRefresh }: {
+  v: VideoRow; index: number; onOpen: (id: string, index: number) => void; focused: boolean; selectable: boolean; selected: boolean; selecting: boolean; onToggle: (id: string) => void; onCopied: (what: string) => void;
+  onRefresh?: (v: VideoRow) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const s = bestStats(v);
@@ -296,22 +328,23 @@ function VideoCard({ v, onOpen, focused, selectable, selected, selecting, onTogg
   const o = outlier(v);
   const hook = hookOf(v);
   const who = v.accounts ? accountLabel({ platform: v.platform, handle: v.accounts.handle, display_name: v.accounts.display_name }) : null;
-  const copy = async (text: string, what: string) => { if (await copyText(text)) onCopied(what); else prompt(`Copy the ${what.toLowerCase()}`, text); };
+  const dialog = useDialog();
+  const copy = async (text: string, what: string) => { if (await copyText(text)) onCopied(what); else await dialog.ask({ title: `Copy the ${what.toLowerCase()}`, label: what, value: text, ok: 'Done' }); };
   return (
     <li className={`vcard ${focused ? 'vcard-focused' : ''} ${selected ? 'vcard-selected' : ''}`} aria-current={focused ? 'true' : undefined}>
       {selectable && (
         <label className={`vcard-check ${selecting || selected ? 'show' : ''}`} title="Select (x)">
-          <input type="checkbox" checked={selected} onChange={onToggle} aria-label={`Select ${v.title ?? v.caption ?? 'video'}`} />
+          <input type="checkbox" checked={selected} onChange={() => onToggle(v.id)} aria-label={`Select ${v.title ?? v.caption ?? 'video'}`} />
         </label>
       )}
-      <button className="vcard-hit" onClick={selecting ? onToggle : onOpen} aria-label={`${selecting ? 'Select' : 'Open'} ${v.title ?? v.caption ?? 'video'}`}>
+      <button className="vcard-hit" onClick={() => (selecting ? onToggle(v.id) : onOpen(v.id, index))} aria-label={`${selecting ? 'Select' : 'Open'} ${v.title ?? v.caption ?? 'video'}`}>
         <div className="vcard-thumb">
-          <Thumb src={v.thumbnail_url} platform={v.platform} />
+          <Thumb src={v.thumbnail_url} platform={v.platform} large={shownAsShort(v) ? 'short' : 'long'} eager={index < 6} />
           <div className="vcard-badges"><PlatformBadge platform={v.platform} short={shownAsShort(v)} />{v.source === 'tracked' && <span className="badge badge-neutral">Tracked</span>}</div>
           {o && <span className="badge badge-outlier vcard-outlier"><Flame /> {o}x</span>}
         </div>
         <div className="vcard-body">
-          <p className="vcard-title">{v.title ?? v.caption ?? v.platform_id}</p>
+          <p className="vcard-title">{videoTitle(v)}</p>
           {who && <p className="faint small ellipsis">{who}</p>}
           <p className="small tabular vcard-stats" title={statsTitle(v.platform, s)}>
             <strong>{formatCount(s.views)}</strong> views · <strong>{formatCount(s.likes)}</strong> likes{s.comments != null && <> · <strong>{formatCount(s.comments)}</strong> comments</>}
@@ -325,11 +358,11 @@ function VideoCard({ v, onOpen, focused, selectable, selected, selecting, onTogg
       <div className="vcard-actions">
         <a className="btn btn-ghost btn-sm btn-icon" href={v.url} target="_blank" rel="noreferrer noopener" title="Watch the original" aria-label="Watch the original"><ExternalLink /></a>
         <button className="btn btn-ghost btn-sm btn-icon" onClick={() => void copy(v.url, 'Link')} title="Copy link" aria-label="Copy link"><Copy /></button>
-        {onRefresh && <button className="btn btn-ghost btn-sm btn-icon" onClick={async () => { setBusy(true); await onRefresh(); setBusy(false); }} disabled={busy} title="Refresh details" aria-label="Refresh details">{busy ? <span className="spinner" /> : <RefreshCw />}</button>}
+        {onRefresh && <button className="btn btn-ghost btn-sm btn-icon" onClick={async () => { setBusy(true); await onRefresh(v); setBusy(false); }} disabled={busy} title="Refresh details" aria-label="Refresh details">{busy ? <span className="spinner" /> : <RefreshCw />}</button>}
         {(hook || v.caption || v.title) && (
           <button className="btn btn-ghost btn-sm" onClick={() => void copy(hook ?? v.caption ?? v.title ?? '', hook ? 'Hook' : 'Caption')} title={hook ? 'Copy the hook' : 'Copy the caption'}>{hook ? 'Copy hook' : 'Copy caption'}</button>
         )}
       </div>
     </li>
   );
-}
+});

@@ -49,12 +49,16 @@ export function looksLikeSideColumn(b: Box, viewport: { width: number; height: n
  * `{ left }` at the left edge when there isn't room beside the panel, or null when nothing overlaps the corner.
  */
 export function avoidSidePanel(panels: Box[], viewport: { width: number; height: number }, stack = CORNER_STACK): { right: number } | { left: number } | null {
-  const area = { left: viewport.width - stack.right - stack.width, right: viewport.width - stack.right,
-    top: viewport.height - stack.bottom - stack.height, bottom: viewport.height - stack.bottom };
-  const hits = panels.filter((p) => p.width > 0 && p.height > 0 && p.left < area.right && p.right > area.left && p.top < area.bottom && p.bottom > area.top);
-  if (!hits.length) return null;
-  const edge = Math.min(...hits.map((p) => p.left));
-  const right = Math.round(viewport.width - edge + 16);
+  const top = viewport.height - stack.bottom - stack.height, bottom = viewport.height - stack.bottom;
+  let right = stack.right;
+  // Again from each new place: beside TikTok's comments column come its like and share buttons
+  for (;;) {
+    const area = { left: viewport.width - right - stack.width, right: viewport.width - right };
+    const hits = panels.filter((p) => p.width > 0 && p.height > 0 && p.left < area.right && p.right > area.left && p.top < bottom && p.bottom > top);
+    if (!hits.length) break;
+    right = Math.round(viewport.width - Math.min(...hits.map((p) => p.left)) + 16);
+  }
+  if (right === stack.right) return null;
   // Not enough room beside the panel for the widest button: the left edge of the page instead
   if (viewport.width - right - stack.width < 8) return { left: 16 };
   return { right };
@@ -82,6 +86,10 @@ export function sidePanels(doc: Document, viewport: { width: number; height: num
   };
   // TikTok names its comments panel and list with data-e2e ("comment-list", "comment-level-1", "browse-comment" …)
   Array.from(doc.querySelectorAll('[data-e2e*="comment"], [data-e2e*="browse-video"], [class*="CommentContainer"], [class*="CommentListContainer"]')).slice(0, 6).forEach(add);
+  // TikTok's like / comment / save / share buttons next to a video: covered, they could not be pressed
+  const rail = Array.from(doc.querySelectorAll('[data-e2e="like-icon"], [data-e2e="comment-icon"], [data-e2e="share-icon"]')).slice(0, 30)
+    .map((e) => toBox(e.getBoundingClientRect())).filter((b) => b.width > 0 && b.width < 120 && b.bottom > 0 && b.top < viewport.height);
+  out.push(...rail);
   // Whatever sits under the corner where the buttons go
   if (typeof doc.elementsFromPoint === 'function') {
     const x1 = viewport.width - stack.right - 12, x2 = viewport.width - stack.right - stack.width / 2;

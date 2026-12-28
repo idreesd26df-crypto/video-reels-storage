@@ -6,7 +6,7 @@ import { bestStats, formatCount, type VideoRow } from '../lib/model';
 import { productBoard, sortBoard, type BoardSort, type ResearchProduct, type ResearchVideo } from '../lib/research';
 import { canEdit, useSession } from '../lib/session';
 import { go } from '../lib/router';
-import { Empty, Field, Modal, Notice, PlatformBadge, SkeletonRows, Thumb, useToast } from '../ui/kit';
+import { Empty, Field, Modal, Notice, PlatformBadge, SkeletonRows, Thumb, useDialog, useToast } from '../ui/kit';
 import { PasteProduct } from './PasteProduct';
 import { sourceLabel } from '../lib/products';
 import { copyText } from './Assist';
@@ -26,6 +26,7 @@ export function ProductsPage() {
   const lib = library!;
   const edit = canEdit(lib);
   const toast = useToast();
+  const dialog = useDialog();
   const products = useLive(async () => {
     const q = (cols: string) => sb().from('products').select(cols).eq('library_id', lib.id).order('name');
     const first = await q('id, name, url, price, currency, price_text, commission_pct, shop_name, notes, winning_angle, source_video_id, source');
@@ -66,7 +67,7 @@ export function ProductsPage() {
   }, [products.data, links.data, momentum.data, sort]);
 
   async function remove(p: ResearchProduct, linked: number) {
-    if (!confirm(`Delete ${p.name}? It will be unlinked from ${linked} video${linked === 1 ? '' : 's'}.`)) return;
+    if (!(await dialog.confirm({ title: 'Delete this product?', text: `${p.name} will be unlinked from ${linked} video${linked === 1 ? '' : 's'}.`, ok: 'Delete', danger: true }))) return;
     const { error } = await sb().from('products').delete().eq('id', p.id);
     if (error) toast(error.message, 'error'); else { toast(`${p.name} deleted`); void products.reload(); }
   }
@@ -162,17 +163,23 @@ function ProductForm({ product, libraryId, onClose, onSaved }: { product: Resear
     name: product?.name ?? '', url: product?.url ?? '', price: product?.price?.toString() ?? '', currency: product?.currency ?? 'USD',
     commission_pct: product?.commission_pct?.toString() ?? '', shop_name: product?.shop_name ?? '', notes: product?.notes ?? '', winning_angle: product?.winning_angle ?? '',
   });
+  const [saving, setSaving] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value });
   const urlBad = f.url.trim() !== '' && !/^https?:\/\//i.test(f.url.trim());
+  const currencyBad = f.currency.trim() !== '' && !/^[a-z]{3}$/i.test(f.currency.trim());
+  const pctBad = f.commission_pct.trim() !== '' && !(Number(f.commission_pct) >= 0 && Number(f.commission_pct) <= 100);
   const num = (s: string) => (s.trim() === '' ? null : Number(s));
-  const badNum = [f.price, f.commission_pct].some((s) => s.trim() !== '' && !(Number(s) >= 0)) || (num(f.commission_pct) ?? 0) > 100;
+  const badNum = [f.price, f.commission_pct].some((s) => s.trim() !== '' && !(Number(s) >= 0)) || pctBad || currencyBad;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     const row = { library_id: libraryId, name: f.name.trim().slice(0, 120), url: f.url.trim() || null, price: num(f.price), currency: f.currency.trim().toUpperCase().slice(0, 3) || null,
       commission_pct: num(f.commission_pct), shop_name: f.shop_name.trim() || null, notes: f.notes.trim().slice(0, 2000) || null,
       winning_angle: f.winning_angle.trim().slice(0, 1000) || null, updated_at: new Date().toISOString() };
     const { error } = product ? await sb().from('products').update(row).eq('id', product.id) : await sb().from('products').insert(row);
+    setSaving(false);
     if (error) toast(error.message, 'error'); else { toast('Saved'); onSaved(); onClose(); }
   }
 
@@ -183,13 +190,13 @@ function ProductForm({ product, libraryId, onClose, onSaved }: { product: Resear
         <Field label="Product link" hint={urlBad ? 'Start the link with https://' : 'Optional'}><input className="input" value={f.url} onChange={set('url')} placeholder="https://" /></Field>
         <div className="grid-3">
           <Field label="Price"><input className="input" type="number" min="0" step="0.01" value={f.price} onChange={set('price')} /></Field>
-          <Field label="Currency"><input className="input" value={f.currency} onChange={set('currency')} maxLength={3} /></Field>
-          <Field label="Commission %"><input className="input" type="number" min="0" max="100" step="0.1" value={f.commission_pct} onChange={set('commission_pct')} /></Field>
+          <Field label="Currency" hint={currencyBad ? 'Three letters, like USD' : undefined}><input className="input" value={f.currency} onChange={set('currency')} maxLength={3} /></Field>
+          <Field label="Commission %" hint={pctBad ? '0 to 100' : undefined}><input className="input" type="number" min="0" max="100" step="0.1" value={f.commission_pct} onChange={set('commission_pct')} /></Field>
         </div>
         <Field label="Shop" hint="Optional"><input className="input" value={f.shop_name} onChange={set('shop_name')} maxLength={80} /></Field>
         <Field label="Winning angle" hint="Optional. Used by Make my version and Creator brief."><textarea className="textarea" rows={2} value={f.winning_angle} onChange={set('winning_angle')} maxLength={1000} /></Field>
         <Field label="Notes" hint="Optional"><textarea className="textarea" rows={3} value={f.notes} onChange={set('notes')} maxLength={2000} /></Field>
-        <div className="row-end"><button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={!f.name.trim() || urlBad || badNum}>Save</button></div>
+        <div className="row-end"><button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={!f.name.trim() || urlBad || badNum || saving}>{saving ? 'Saving…' : 'Save'}</button></div>
       </form>
     </Modal>
   );

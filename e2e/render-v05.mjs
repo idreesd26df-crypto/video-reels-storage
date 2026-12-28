@@ -20,7 +20,7 @@ const check = (ok, what) => { results.push(ok); console.log(`${ok ? 'PASS' : 'FA
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
   const p = join(dist, decodeURIComponent(new URL(req.url, 'http://x').pathname));
-  const file = existsSync(p) && !p.endsWith('/') ? p : join(dist, 'index.html');
+  const file = existsSync(p) && !/[\\/]$/.test(p) ? p : join(dist, 'index.html');
   res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }); res.end(readFileSync(file));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));

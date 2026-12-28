@@ -11,6 +11,8 @@ import { claimUnowned, counts, enqueue, flush, ownedBy, PermanentError, type Que
 import { ACCOUNT_KEY, LAST_ACCOUNT_KEY, memberFrom, sessionStorageKey, storedMember, type LastAccount, type Member } from './account';
 import { friendlyError, SIGNED_OUT, UNREACHABLE } from './errors';
 import { memoryKV, type KV } from './storage';
+import { pictureUrl, smallCover, type CoverSource } from './cover';
+import { cleanProfile } from './feed-hook';
 import type { AccountStatus, AlertItem, CreatorInfo, CreatorItemIn, CreatorSendOutcome, CreatorSendRequest, Folder, KnownVideo, Library, LinkOutcome, Msg, Prefs, ProductOutcome, ProductSaveRequest, ProductsOutcome, ProductsSaveRequest, RecentItem, SaveOutcome, SaveRequest, State, Tag, TrackOutcome } from './messages';
 
 const AI_KEY = 'vl-ai';
@@ -80,6 +82,10 @@ export type ClientFactory = (config: Config, kv: KV) => SupabaseClient;
 
 /** Opens the Google sign-in window and returns the address it finished on (chrome.identity in the real extension). */
 export interface OAuthWindow { redirectUrl(): string; open(url: string): Promise<string> }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A cover already kept with the library (not a site's own link, which stops working). */
+const OWN_COVER = '/storage/v1/object/public/covers/';
 
 /** Background logic, kept free of chrome.* so it can be tested with a fake client. */
 export class Service {
@@ -594,6 +600,50 @@ export class Service {
     } catch { return false; }
   }
 
+  /**
+   * Keeps a small copy of a saved TikTok or Instagram video's cover in the library's own storage (their links stop
+   * working after a few days). Before the 0.9.2 database update the site's link is kept instead. Best effort.
+   */
+  async saveCover(video_id: string, cover: CoverSource): Promise<boolean> {
+    if (!UUID.test(video_id) || !cover) return false;
+    try {
+      const sb = await this.sb();
+      const { data, error } = await withTimeout(sb.from('videos').select('id, library_id, platform, thumbnail_url').eq('id', video_id).maybeSingle(), TIMEOUTS.lookup);
+      const v = data as { id: string; library_id: string; platform: string; thumbnail_url: string | null } | null;
+      if (error || !v || v.platform === 'youtube' || v.thumbnail_url?.includes(OWN_COVER)) return false;
+      const src = { url: pictureUrl(cover.url) ?? pictureUrl(v.thumbnail_url) ?? undefined, frame: cover.frame };
+      const url = (await this.keepPicture(`${v.library_id}/${v.id}.jpg`, src)) ?? (v.thumbnail_url ? null : src.url ?? null);
+      if (!url) return false;
+      return !(await sb.from('videos').update({ thumbnail_url: url }).eq('id', v.id)).error;
+    } catch { return false; }
+  }
+
+  /** Puts a small copy of a picture in the library's storage; its address, or null when that didn't work. */
+  private async keepPicture(path: string, src: CoverSource): Promise<string | null> {
+    const blob = await smallCover(src, this.fetcher);
+    if (!blob) return null;
+    const store = (await this.sb()).storage.from('covers');
+    const { error } = await withTimeout(store.upload(path, blob, { contentType: blob.type, upsert: true, cacheControl: '31536000' }), 20000);
+    return error ? null : store.getPublicUrl(path).data.publicUrl;
+  }
+
+  /** After a creator's page was sent: their details, and covers for the videos saved plus the most viewed ones. */
+  private async keepCreatorDetails(library_id: string, platform: string, accountId: string, raw: unknown, items: CreatorItemIn[], saveIds: string[]) {
+    try {
+      const sb = await this.sb();
+      const { avatar_url, link, ...rest } = cleanProfile(raw);
+      const patch: Record<string, unknown> = { ...rest, ...(link ? { bio_link: link } : {}) };
+      if (avatar_url) { const own = await this.keepPicture(`${library_id}/creator-${accountId}.jpg`, { url: avatar_url }); if (own) patch.avatar_url = `${own}?v=${Math.floor(Date.now() / 86400_000)}`; }
+      if (Object.keys(patch).length) await sb.from('accounts').update(patch).eq('id', accountId);
+      const top = [...items].sort((a, b) => (b.views ?? -1) - (a.views ?? -1)).slice(0, 12).map((i) => i.platform_id);
+      const wanted = [...new Set([...saveIds, ...top])].slice(0, 60);
+      const byId = new Map(items.map((i) => [i.platform_id, i.thumbnail_url]));
+      const { data } = await sb.from('videos').select('id, platform_id, thumbnail_url').eq('library_id', library_id).eq('platform', platform).in('platform_id', wanted);
+      const todo = ((data ?? []) as { id: string; platform_id: string; thumbnail_url: string | null }[]).filter((v) => !v.thumbnail_url?.includes(OWN_COVER) && byId.get(v.platform_id));
+      for (let i = 0; i < todo.length; i += 4) await Promise.all(todo.slice(i, i + 4).map((v) => this.saveCover(v.id, { url: byId.get(v.platform_id) })));
+    } catch { /* the numbers are in; details come with the next visit */ }
+  }
+
   /** Saves a link without opening it (right-click menu): page links go through the queue, share links through quick-save. */
   async saveUrl(url: string, library_id?: string): Promise<SaveOutcome> {
     const v = parseVideoLink(url);
@@ -774,7 +824,12 @@ export class Service {
       const items = cleanCreatorItems(snap.platform, snap.items);
       const stats = snap.stats ?? (snap.followers != null ? { followers: snap.followers, following: null, total_likes: null, video_count: null } : null);
       const r = await sb.rpc('record_creator_stats', { p: { library_id: l.id, platform: snap.platform, handle: snap.handle, stats, items, only_tracked: true } });
-      if (!r.error) { stored += Number((r.data as { videos?: number } | null)?.videos ?? 0); continue; }
+      if (!r.error) {
+        const d = r.data as { videos?: number; account_id?: string | null } | null;
+        stored += Number(d?.videos ?? 0);
+        if (d?.account_id) void this.keepCreatorDetails(l.id, snap.platform, d.account_id, snap.profile, items, []);
+        continue;
+      }
       if (!needsUpdate(r.error)) continue;
       // Before the 0.9.0 database update: the older call (views only, 60 videos)
       const { data, error } = await sb.rpc('record_profile_snapshot', { p: { platform: snap.platform, handle: snap.handle, followers: snap.followers, library_id: l.id,
@@ -854,6 +909,7 @@ export class Service {
       } }), 20000, SLOW);
       if (error) return { ok: false, error: needsUpdate(error) ? NEEDS_090 : friendlyError(error.message) };
       const d = data as { account_id: string; library_name?: string; videos: number; saved: number; already: number; tracked: boolean; saved_video_ids?: string[] };
+      void this.keepCreatorDetails(target.library_id, req.platform, d.account_id, req.profile, items, saveIds);
       // Titles and pictures for the videos that joined the Inbox (TikTok's public oEmbed, through the server), a few at a time
       const ids = (d.saved_video_ids ?? []).slice(0, 10);
       if (ids.length) void Promise.all(ids.map((videoId) => sb.functions.invoke('enrich-video', { body: { videoId } }).catch(() => null)));
@@ -1156,6 +1212,7 @@ export class Service {
       case 'save-urls': return this.saveUrls(msg.text, msg.library_id);
       case 'recent': return this.recent();
       case 'dismiss-queued': return this.dismissQueued(msg.client_id);
+      case 'save-cover': return this.saveCover(msg.video_id, msg.cover);
       case 'save-transcript': return this.saveTranscript(msg.video_id, msg.transcript);
       case 'lookup': return this.lookup(msg.platform, msg.platform_id, msg.fresh);
       case 'alerts': return this.alerts();

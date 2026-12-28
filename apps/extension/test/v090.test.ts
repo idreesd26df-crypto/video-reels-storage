@@ -46,7 +46,8 @@ describe('the page-world list reader', () => {
     expect(isFeedUrl('instagram', 'https://www.instagram.com/graphql/query', '/natgeo/reels/')).toBe(true);
     expect(isFeedUrl('instagram', 'https://www.instagram.com/api/v1/clips/user/', '/natgeo/reels/')).toBe(true);
     expect(isFeedUrl('instagram', 'https://www.instagram.com/graphql/query', '/')).toBe(false);
-    expect(isFeedUrl('instagram', 'https://www.instagram.com/graphql/query', '/reel/CmadeUp0001/')).toBe(false);
+    expect(isFeedUrl('instagram', 'https://www.instagram.com/graphql/query', '/reel/CmadeUp0001/')).toBe(true); // 0.9.2: the open video's own cover and numbers
+    expect(isFeedUrl('instagram', 'https://www.instagram.com/graphql/query', '/direct/inbox/')).toBe(false);
     expect(itemsFromBody('tiktok', 'not json')).toEqual([]);
     expect(itemsFromBody('tiktok', JSON.stringify(TT_LIST))[0]).toMatchObject({ platform_id: '7400000000000000001', likes: 310000, saves: 22000 });
     expect(itemsFromBody('instagram', 'for (;;);{"data":{"x":{"code":"CmadeUp0001","media_type":2,"play_count":10,"like_count":2}}}')[0]).toMatchObject({ platform_id: 'CmadeUp0001', views: 10 });
@@ -114,7 +115,7 @@ describe('the Sort panel’s words', () => {
       .map((k) => [k.label, k.value, !!k.why])).toEqual([['Followers', '1.23M', false], ['Following', '321', false], ['Total likes', '—', true], ['Videos', '456', false]]);
     expect(kpis({ ...base, platform: 'youtube', stats: null }).map((k) => k.label)).toEqual(['Subscribers', 'Videos', 'Total views', 'Following']);
     expect(kpis({ ...base, platform: 'instagram', stats: null }).find((k) => k.label === 'Total likes')!.why).toMatch(/no account total/);
-    expect(loadedLine({ ...base, platform: 'tiktok', stats: null, items: Array(47).fill({}) })).toBe('47 videos loaded — scroll the page to load more');
+    expect(loadedLine({ ...base, platform: 'tiktok', stats: null, items: Array(47).fill({}) })).toBe('47 videos loaded — keep scrolling to load more');
     expect(safeLink('https://www.tiktok.com/@made.up/video/7400000000000000001', 'tiktok')).toBeTruthy();
     expect(safeLink('javascript:alert(1)', 'tiktok')).toBeNull();
     expect(safeLink('https://evil.example.com/@x', 'tiktok')).toBeNull();

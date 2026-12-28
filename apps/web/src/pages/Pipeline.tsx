@@ -46,7 +46,7 @@ export function PipelinePage() {
       {!items.data && !items.error && <SkeletonRows rows={3} height={90} />}
       {items.error && <Notice>{items.error}</Notice>}
       {items.data?.length === 0 && (
-        <Empty icon={<KanbanSquare />} title="The pipeline is empty">Open any saved video and press Add to pipeline, or add an item here.</Empty>
+        <Empty icon={<KanbanSquare />} title="The pipeline is empty">Open any saved video and press Save idea, or add an item here.</Empty>
       )}
       {items.data && items.data.length > 0 && (
         <DndContext sensors={sensors} onDragEnd={onDragEnd}>

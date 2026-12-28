@@ -10,7 +10,7 @@ export function PhoneSetupPage() {
   const [tab, setTab] = useState<'iphone' | 'android' | 'telegram'>(isIos() ? 'iphone' : /Android/.test(navigator.userAgent) ? 'android' : 'iphone');
   const url = `${functionsUrl('quick-save')}?format=text`;
   const copy = (t: string) => navigator.clipboard?.writeText(t).then(() => toast('Copied'), () => toast('Copy failed', 'error'));
-  const Val = ({ v }: { v: string }) => <span className="row"><code className="ellipsis">{v}</code><button className="btn btn-ghost btn-icon" onClick={() => copy(v)} aria-label="Copy"><Copy /></button></span>;
+  const Val = ({ v }: { v: string }) => <span className="row" style={{ minWidth: 0 }}><code className="ellipsis">{v}</code><button className="btn btn-ghost btn-icon" onClick={() => copy(v)} aria-label="Copy"><Copy /></button></span>;
   return (
     <div className="page page-narrow">
       <header className="page-head"><div><h1>Save from your phone</h1><p className="muted">Pick your phone. Each way ends up in the library's Inbox.</p></div></header>

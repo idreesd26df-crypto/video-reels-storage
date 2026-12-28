@@ -1,6 +1,7 @@
 import { readPage, pickReader, youtubeLiveTitle, youtubeId, youtubeCaptionTrack, json3Url, parseJson3, orFallback, readPageProducts, readTikTokProducts, tiktokProductId, type ProductRead,
-  instagramProfileName, mergeFeedItems, readInstagramCreator, readInstagramTiles, readTikTokCreator, readTikTokTiles, tiktokProfileName, type CreatorStats, type FeedItem } from '@vl/core';
-import { FeedStore } from '../lib/feed-hook';
+  instagramProfileName, mergeFeedItems, readInstagramCreator, readInstagramTiles, readTikTokCreator, readTikTokTiles, readCreatorProfile, tiktokProfileName, type CreatorProfile, type CreatorStats, type FeedItem } from '@vl/core';
+import { fillRead, videoFrame, type CoverSource } from '../lib/cover';
+import { FEED_READY, FeedStore } from '../lib/feed-hook';
 import { CREATOR_CSS, openCreatorPanel, type PanelData, type SendKind } from '../lib/creator-panel';
 import type { AccountStatus, CreatorInfo, CreatorSendOutcome, Folder, KnownVideo, Prefs, ProductOutcome, ProductsOutcome, ProductsSaveRequest, SaveOutcome, Tag, TrackOutcome } from '../lib/messages';
 import { BAG_ICON, openPickPanel, openProductPanel, PRODUCT_CSS, productButtonLabel, productResultText, productsButtonLabel } from '../lib/product-page';
@@ -91,6 +92,14 @@ export default defineContentScript({
     statsBtn.innerHTML = `${CHART}<span>Creator stats &amp; sort</span>`;
     // 0.9.0: the video lists TikTok or Instagram fetched for this page (read by the page-world script, passed by message)
     const feed = /(^|\.)tiktok\.com$/.test(location.hostname) ? new FeedStore('tiktok') : /(^|\.)instagram\.com$/.test(location.hostname) ? new FeedStore('instagram') : null;
+    /** The video in the address, with what the page's head didn't say filled from the lists it loaded. */
+    const readHere = () => { const r = readPage(document, new URL(location.href)); return r && fillRead(r, feed?.byId(r.platform_id), document); };
+    /** Its cover: the picture link, and a still of the playing video in case that link can't be copied. */
+    const coverHere = (r = readHere()): CoverSource | null => (r && r.platform !== 'youtube' ? { url: r.thumbnail_url, frame: videoFrame(document) } : null);
+    /** The video a save was started for: its result must not show on another video you moved to meanwhile. */
+    let savingFor = '';
+    /** Saved videos whose missing cover was already looked for in this tab. */
+    const covered = new Set<string>();
     /** save: on a video page. track: on a creator's profile page. product: on a TikTok product page. */
     let mode: 'save' | 'track' | 'product' = 'save';
     /** TikTok Shop products the page shows right now (read from the page only; nothing is fetched). */
@@ -216,6 +225,10 @@ export default defineContentScript({
       const items = mergeFeedItems(tiles, feed?.forHandle(c.handle) ?? []);
       return { stats, items, feedSeen: !!feed?.seen, reelsTab: /\/reels\/?$/.test(url.pathname) };
     }
+    /** The creator's bio, picture, category and link: from the page's own answers, else its embedded data and header. */
+    function creatorProfile(c: { platform: 'tiktok' | 'instagram'; handle: string }): CreatorProfile | undefined {
+      try { return { ...readCreatorProfile(document, c.platform, c.handle), ...feed?.profileOf(c.handle) }; } catch { return undefined; }
+    }
     async function creatorPanelData(): Promise<PanelData> {
       const c = creatorHere();
       if (!c) throw new Error('This page is not a creator profile');
@@ -240,9 +253,9 @@ export default defineContentScript({
       if (kind !== 'stats' && !saveIds.length) return { ok: false, text: 'Pick at least one video first' };
       const s = d.stats;
       const r = await ask<{ ok: boolean; data?: CreatorSendOutcome; error?: string }>({ type: 'creator-send', request: {
-        platform: d.platform, handle: d.handle, display_name: d.name,
+        platform: d.platform, handle: d.handle, display_name: d.name, profile: creatorProfile({ platform: d.platform, handle: d.handle }),
         stats: s ? { followers: s.followers, following: s.following, total_likes: s.total_likes, video_count: s.video_count } : null,
-        items: d.items.slice(0, 300).map((i) => ({ platform_id: i.platform_id, caption: i.caption ?? undefined, published_at: i.published_at ?? undefined,
+        items: d.items.slice(0, 300).map((i) => ({ platform_id: i.platform_id, caption: i.caption ?? undefined, published_at: i.published_at ?? undefined, thumbnail_url: i.thumbnail_url ?? undefined,
           views: i.views, likes: i.likes, comments: i.comments, shares: i.shares, saves: i.saves })),
         save_ids: saveIds, track: kind === 'stats',
       } }, ANSWER_MS);
@@ -256,6 +269,7 @@ export default defineContentScript({
         return { ok: true, text: `Sent @${d.handle}’s numbers and ${out.videos} videos to Competitors in ${out.libraryName}.` };
       }
       const already = out.already ? ` (${out.already} ${out.already === 1 ? 'was' : 'were'} already in the library)` : '';
+      if (!out.saved && out.already) return { ok: true, text: out.already === 1 ? `This video is already in ${out.libraryName}.` : `All ${out.already} are already in ${out.libraryName}.` };
       return { ok: true, text: `Saved ${out.saved} to the Inbox in ${out.libraryName}${already}.` };
     }
     function openStats() {
@@ -281,6 +295,11 @@ export default defineContentScript({
           if (t.ok) showTrack(t);
           return t.ok ? { ok: true, text: `Tracking in ${t.libraryName}. Numbers arrive from YouTube’s official API in a moment.` } : { ok: false, text: t.error };
         },
+        grid: () => {
+          if (c.platform === 'tiktok') return document.querySelector('[data-e2e="user-post-item-list"]') ?? document.querySelector('[data-e2e="user-post-item"]')?.parentElement ?? null;
+          // Instagram: the box around the rows of tiles
+          return c.platform === 'instagram' ? document.querySelector('main a[href*="/reel/"], main a[href*="/p/"]')?.parentElement?.parentElement?.parentElement?.parentElement ?? null : null;
+        },
         openCompetitors: () => { void ask({ type: 'open-web', path: '#/accounts' }, 5000); },
       });
     }
@@ -290,7 +309,7 @@ export default defineContentScript({
       if (e.source !== window || !feed) return;
       try { feed.accept(e.data, creatorHere()?.handle ?? null); } catch { /* not ours */ }
     };
-    if (feed) window.addEventListener('message', onFeed);
+    if (feed) { window.addEventListener('message', onFeed); window.postMessage({ source: FEED_READY }, location.origin); }
     /** "Save product" above the Save button on TikTok videos that show a TikTok Shop product. */
     function syncProdBtn() {
       const show = mode === 'save' && products.length > 0 && !orphaned && prefs.productButton !== false;
@@ -325,7 +344,7 @@ export default defineContentScript({
     /** Saves one product: linked to the video on the page (saved first if needed), or on its own on a product page. */
     async function saveProduct(p: ProductRead): Promise<{ ok: boolean; text: string }> {
       const onVideo = mode === 'save';
-      const read = onVideo && !inLibrary ? readPage(document, new URL(location.href)) ?? undefined : undefined;
+      const read = onVideo && !inLibrary ? readHere() ?? undefined : undefined;
       const r = await ask<{ ok: boolean; data?: ProductOutcome; error?: string }>({ type: 'save-product', request: {
         product: { name: p.name, url: p.url || null, price_text: p.price?.text ?? null, price: p.price?.price ?? null, currency: p.price?.currency ?? null, shop_name: p.merchant ?? null },
         source: p.source, read, video_id: onVideo ? inLibrary?.video_id : undefined,
@@ -338,7 +357,7 @@ export default defineContentScript({
     }
     /** Saves the ticked products (or one typed by hand), linked to the video on the page (saved first if needed). */
     async function saveProducts(list: ProductsSaveRequest['products']): Promise<ProductsOutcome> {
-      const read = !inLibrary ? readPage(document, new URL(location.href)) ?? undefined : undefined;
+      const read = !inLibrary ? readHere() ?? undefined : undefined;
       const r = await ask<{ ok: boolean; data?: ProductsOutcome; error?: string }>({ type: 'save-products', request: { products: list, read, video_id: inLibrary?.video_id } }, ANSWER_MS);
       if (r.kind === 'orphaned') { markOrphaned(); return { ok: false, error: 'The extension was updated; reload the page' }; }
       const out: ProductsOutcome = r.kind === 'answer' && r.value?.ok && r.value.data ? r.value.data
@@ -388,7 +407,7 @@ export default defineContentScript({
         resetTimer = window.setTimeout(idle, 3500);
       } else if (outcome.ok) {
         // Queued: kept in the extension and retried every minute
-        btn.dataset.state = 'wait'; setLabel(CLOCK, 'Saved offline · sending when back online', outcomeText(outcome, 200));
+        btn.dataset.state = 'wait'; setLabel(CLOCK, navigator.onLine ? 'Saved here · still sending' : 'Saved offline · sending when back online', outcomeText(outcome, 200));
         resetTimer = window.setTimeout(idle, 6000);
       } else {
         btn.dataset.state = 'err';
@@ -419,7 +438,10 @@ export default defineContentScript({
       const url = location.href;
       profile = { url, status: null };
       idle();
-      const r = await ask<{ ok: boolean; data?: AccountStatus | null }>({ type: 'account-status', url }, 5000);
+      const look = () => ask<{ ok: boolean; data?: AccountStatus | null }>({ type: 'account-status', url }, 8000);
+      let r = await look();
+      // A slow first answer (the extension just woke up): ask once more, so a tracked creator isn't offered for tracking
+      if (!(r.kind === 'answer' && r.value?.data) && r.kind !== 'orphaned') r = await look();
       if (profile?.url !== url || orphaned || mode !== 'track') return;
       profile.status = r.kind === 'answer' && r.value?.ok ? r.value.data ?? null : null;
       if (!btn.dataset.state || btn.dataset.state === 'known') idle();
@@ -466,7 +488,7 @@ export default defineContentScript({
       if (key === knownFor) return;
       knownFor = key; known = null; inLibrary = null;
       if (!keepPanel) root.querySelector('.panel')?.remove();
-      if (btn.dataset.state !== 'busy') idle();
+      if (btn.dataset.state !== 'busy' || (savingFor && savingFor !== key)) { clearTimeout(guardTimer); idle(); }
       syncTagBtn();
       if (!read) return;
       const r = await ask<{ ok: boolean; data?: KnownVideo | null }>({ type: 'lookup', platform: read.platform, platform_id: read.platform_id }, 5000);
@@ -476,6 +498,11 @@ export default defineContentScript({
       if (known && !inLibrary) inLibrary = { video_id: known.videoId, library_id: known.libraryId };
       if (!btn.dataset.state || btn.dataset.state === 'known') idle();
       syncTagBtn();
+      // Saved without a picture (before 0.9.2, or from a phone): the page is open now, so its cover can be kept
+      if (known && read.platform !== 'youtube' && !covered.has(key)) {
+        covered.add(key); const id = known.videoId;
+        ctx.setTimeout(() => { if (knownFor === key && !orphaned) { const c = coverHere(); if (c) void ask({ type: 'save-cover', video_id: id, cover: c }, 30000); } }, 2500);
+      }
     }
 
     // YouTube captions, read once per video, for AI breakdowns
@@ -528,14 +555,22 @@ export default defineContentScript({
       }
       // Always the video in the address (the v= of a watch page), read now: never a hovered or listed one
       const here = new URL(location.href);
-      const read = readPage(document, here);
+      const read = readHere();
       const wanted = youtubeId(here)?.id;
       if (read && wanted && read.platform_id !== wanted) return show({ ok: false, error: 'This page changed; try again' });
       if (!read) return show({ ok: false, error: 'No supported video on this page' });
       busy();
       // Save first with what the page shows now; captions follow once the save is in
+      const cover = coverHere(read);
+      const key = `${read.platform}:${read.platform_id}`;
+      savingFor = key;
       const outcome = saveOutcomeFrom(await ask({ type: 'save', request: { read } }, ANSWER_MS));
+      if (savingFor === key) savingFor = '';
       if (!outcome) return markOrphaned();
+      if (outcome.ok && outcome.status === 'saved' && cover) { covered.add(key); void ask({ type: 'save-cover', video_id: outcome.videoId, cover }, 30000); }
+      const now = readPage(document, new URL(location.href));
+      // Moved on while it saved: the result belongs to the other video, so this one keeps its own state (a failure is still told)
+      if (now && `${now.platform}:${now.platform_id}` !== key && outcome.ok) return;
       show(outcome);
       if (outcome.ok && outcome.status === 'saved' && read.platform === 'youtube') {
         const t = await orFallback(transcript(), 8000, undefined);
@@ -544,7 +579,8 @@ export default defineContentScript({
     });
 
     const onMessage = (msg: any, _s: unknown, reply: (r: unknown) => void) => {
-      if (msg?.type === 'read-page') { reply({ ok: true, data: readPage(document, new URL(location.href)) }); return; }
+      if (msg?.type === 'read-page') { reply({ ok: true, data: readHere() }); return; }
+      if (msg?.type === 'read-cover') { const r = readHere(); reply({ ok: true, data: r && r.platform_id === msg.platform_id ? coverHere(r) : null }); return; }
       // The popup's Creator stats card (0.9.0): what this profile page shows, read fresh
       if (msg?.type === 'read-creator') {
         const c = creatorHere(); let r: ReturnType<typeof readCreatorPage> = null;
@@ -581,10 +617,10 @@ export default defineContentScript({
         const r = readCreatorPage();
         if (!r || r.items.length === 0) return;
         const s = r.stats;
-        void ask({ type: 'profile-snapshot', snapshot: { platform: c.platform, handle: c.handle, ...(s?.followers != null ? { followers: s.followers } : {}),
+        void ask({ type: 'profile-snapshot', snapshot: { platform: c.platform, handle: c.handle, profile: creatorProfile({ platform: now.platform as 'tiktok' | 'instagram', handle: now.handle }), ...(s?.followers != null ? { followers: s.followers } : {}),
           stats: s ? { followers: s.followers, following: s.following, total_likes: s.total_likes, video_count: s.video_count } : null,
           items: r.items.slice(0, 300).map((i) => ({ platform_id: i.platform_id, url: i.url, views: i.views, likes: i.likes, comments: i.comments, shares: i.shares, saves: i.saves,
-            ...(i.caption ? { caption: i.caption } : {}), ...(i.published_at ? { published_at: i.published_at } : {}) })) } }, 15000);
+            ...(i.caption ? { caption: i.caption } : {}), ...(i.published_at ? { published_at: i.published_at } : {}), ...(i.thumbnail_url ? { thumbnail_url: i.thumbnail_url } : {}) })) } }, 15000);
       }, 4000);
     }
 

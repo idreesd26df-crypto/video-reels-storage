@@ -3,7 +3,7 @@ import { Mic, Square, Trash2 } from 'lucide-react';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { useSession } from '../lib/session';
-import { Avatar, useToast } from '../ui/kit';
+import { Avatar, useDialog, useToast } from '../ui/kit';
 import { timeAgo } from '../lib/model';
 
 const TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
@@ -52,6 +52,7 @@ interface Note { id: string; path: string; seconds: number; transcript: string |
 export function VoiceNotes({ libraryId, videoId, canRecord = true }: { libraryId: string; videoId: string; canRecord?: boolean }) {
   const { userId, library } = useSession();
   const toast = useToast();
+  const dialog = useDialog();
   const notes = useLive(async () => must(sb().from('voice_notes').select('id, path, seconds, transcript, created_at, user_id, profiles(display_name)').eq('video_id', videoId).order('created_at')) as Promise<Note[]>,
     ['voice_notes'], libraryId, [videoId]);
   const [urls, setUrls] = useState<Record<string, string>>({});
@@ -65,7 +66,7 @@ export function VoiceNotes({ libraryId, videoId, canRecord = true }: { libraryId
     });
   }, [notes.data]);
   async function remove(n: Note) {
-    if (!confirm('Delete this voice note?')) return;
+    if (!(await dialog.confirm({ title: 'Delete this voice note?', text: 'This cannot be undone.', ok: 'Delete', danger: true }))) return;
     await sb().storage.from('voice-notes').remove([n.path]);
     const { error } = await sb().from('voice_notes').delete().eq('id', n.id);
     if (error) toast(error.message, 'error'); else void notes.reload();

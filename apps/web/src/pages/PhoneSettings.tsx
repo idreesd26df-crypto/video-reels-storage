@@ -6,7 +6,7 @@ import { useSession } from '../lib/session';
 import { canInstall, currentPush, disablePush, enablePush, functionsUrl, install, isIos, isStandalone, onInstallChange, pushSupported, serverConfig } from '../lib/phone';
 import { timeAgo } from '../lib/model';
 import { go } from '../lib/router';
-import { Field, Notice, useToast } from '../ui/kit';
+import { Field, Notice, useDialog, useToast } from '../ui/kit';
 
 /** Everything for saving from phones: install, save keys for Shortcuts and the Android app, Telegram, push, playlist import. */
 export function PhoneSettings() {
@@ -35,6 +35,7 @@ interface Key { id: string; label: string; key_hint: string; created_at: string;
 
 function SaveKeys() {
   const toast = useToast();
+  const dialog = useDialog();
   const keys = useLive(async () => must(sb().from('save_keys').select('id, label, key_hint, created_at, last_used_at, cancelled_at').is('cancelled_at', null).order('created_at', { ascending: false })) as Promise<Key[]>, [], null);
   const [label, setLabel] = useState('My iPhone');
   const [fresh, setFresh] = useState<string | null>(null);
@@ -45,7 +46,7 @@ function SaveKeys() {
     setFresh(data as string); void keys.reload();
   }
   async function cancel(k: Key) {
-    if (!confirm(`Cancel the key "${k.label}"? Shortcuts or apps using it stop saving.`)) return;
+    if (!(await dialog.confirm({ title: `Cancel the key “${k.label}”?`, text: 'Shortcuts and apps using it stop saving.', ok: 'Cancel key', danger: true }))) return;
     const { error } = await sb().rpc('cancel_save_key', { k: k.id });
     if (error) toast(error.message, 'error'); else void keys.reload();
   }
@@ -108,7 +109,7 @@ function TelegramLink() {
           <button className="btn btn-secondary btn-sm" onClick={() => void link.reload()}>I sent it</button>
         </div>
       ) : <div><button className="btn btn-secondary" onClick={make}>Link Telegram</button></div>}
-      {!safeBot && <p className="faint small">The bot needs a one-time setup on the server (README step 10).</p>}
+      {!safeBot && <p className="faint small">The bot isn’t set up yet. The person who runs this app can turn it on.</p>}
     </section>
   );
 }

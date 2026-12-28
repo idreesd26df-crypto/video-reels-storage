@@ -91,7 +91,7 @@ export async function enrichVideo(db: Rest, video: any): Promise<{ filled: strin
       if (Object.keys(patch).length) {
         await db.update('videos', `id=eq.${video.id}`, { ...patch, updated_at: new Date().toISOString() });
         filled.push(...Object.keys(patch));
-      } else if (!o.title && !o.thumbnail_url) return { filled, note: 'TikTok oEmbed gave no title or thumbnail for this video' };
+      } else if (!o.title && !o.thumbnail_url) return { filled, note: 'TikTok gave no title or picture for this video. Open it on TikTok with the extension to fill them in' };
     }
     return { filled };
   } catch (e) {

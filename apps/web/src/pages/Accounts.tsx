@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Radar, Plus, ExternalLink, Trash2, AlertTriangle, RefreshCw, BarChart3, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
-import { percent, statReason, type SortDir } from '@vl/core';
+import { guessNiche, median, percent, statReason, type SortDir } from '@vl/core';
 import { creatorCells, engagementOfRow, loadCreators, loadCreatorVideos, loadTopVideos, sortCreatorVideos, sourceLabel, type CreatorRow, type CreatorSort, type TopVideo } from '../lib/creators';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
@@ -8,7 +8,7 @@ import { accountLabel, bestStats, formatCount, outlier, parseAccountUrl, shownAs
 import { accountInsights, hourRange } from '../lib/insights';
 import { timeZone } from '../lib/dates';
 import { canEdit, useSession } from '../lib/session';
-import { Empty, Notice, PlatformBadge, SkeletonRows, Thumb, useToast } from '../ui/kit';
+import { Empty, Notice, PlatformBadge, SkeletonRows, Thumb, useDialog, useToast } from '../ui/kit';
 
 type AccountRow = CreatorRow;
 
@@ -17,10 +17,11 @@ export function AccountsPage() {
   const lib = library!;
   const edit = canEdit(lib);
   const toast = useToast();
+  const dialog = useDialog();
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [show, setShow] = useState<'all' | 'tracked'>('all');
-  const [checking, setChecking] = useState<string | null>(null);
+  const [checking, setChecking] = useState<string[]>([]);
   const [insight, setInsight] = useState<string | null>(null);
   const list = useLive(() => loadCreators(lib.id), ['accounts', 'account_snapshots'], lib.id);
   const top = useLive(() => loadTopVideos(lib.id, 5).catch(() => new Map<string, { top: TopVideo[]; low: TopVideo[] }>()), ['accounts', 'video_stats'], lib.id);
@@ -42,9 +43,9 @@ export function AccountsPage() {
   }
   /** Asks the server to read the channel or account through its official API now (totals, newest videos). */
   async function check(id: string) {
-    setChecking(id);
+    setChecking((c) => [...c, id]);
     const { data, error } = await sb().functions.invoke('enrich-video', { body: { accountId: id } });
-    setChecking(null);
+    setChecking((c) => c.filter((x) => x !== id));
     if (error) toast('Could not check this account right now. It will be checked in the daily run.', 'error');
     else if (data && data.ok === false && data.note) toast(String(data.note).slice(0, 160), 'error');
     else if (data?.videos) toast(`Checked: ${data.videos} videos with numbers`);
@@ -52,10 +53,22 @@ export function AccountsPage() {
   }
   async function patch(id: string, values: Partial<Pick<AccountRow, 'tracked' | 'post_limit'>>) {
     const { error } = await sb().from('accounts').update({ ...values, updated_at: new Date().toISOString() }).eq('id', id);
-    if (error) toast(error.message, 'error'); else void list.reload();
+    if (error) return toast(error.message, 'error');
+    void list.reload();
+    // Tracking a creator reads its numbers now; it used to wait for the next daily run with every number empty
+    if (values.tracked && all.find((a) => a.id === id)?.platform !== 'tiktok') void check(id);
   }
   async function remove(a: AccountRow) {
-    if (!confirm(`Remove ${accountLabel(a)}? Saved videos stay in the library.`)) return;
+    // Posts tracking collected belong to the creator; without them they stayed behind with no creator and no way to remove them together
+    const posts = () => sb().from('videos').select('id', { count: 'exact', head: true }).eq('library_id', lib.id).eq('account_id', a.id).eq('source', 'tracked');
+    const { count, error: countError } = await posts();
+    if (countError) return toast(countError.message, 'error');
+    const text = `Videos you saved from this creator stay in the library.${count ? ` ${count === 1 ? 'The 1 post' : `The ${count} posts`} collected by tracking, with their numbers and any notes on them, will be deleted for good.` : ''}`;
+    if (!(await dialog.confirm({ title: `Remove ${accountLabel(a)}?`, text, ok: 'Remove', danger: true }))) return;
+    if (count) {
+      const gone = await sb().from('videos').delete().eq('library_id', lib.id).eq('account_id', a.id).eq('source', 'tracked');
+      if (gone.error) return toast(gone.error.message, 'error');
+    }
     const { error } = await sb().from('accounts').delete().eq('id', a.id);
     if (error) toast(error.message, 'error'); else void list.reload();
   }
@@ -100,7 +113,7 @@ export function AccountsPage() {
       ) : (
         <ul className="creator-grid" aria-label="Creators">
           {rows.map((a) => (
-            <CreatorCard key={a.id} a={a} edit={edit} checking={checking === a.id} top={top.data?.get(a.id)} insightOpen={insight === a.id} libraryId={lib.id}
+            <CreatorCard key={a.id} a={a} edit={edit} checking={checking.includes(a.id)} top={top.data?.get(a.id)} insightOpen={insight === a.id} libraryId={lib.id}
               onCheck={() => check(a.id)} onPatch={(v) => patch(a.id, v)} onRemove={() => remove(a)} onInsight={() => setInsight(insight === a.id ? null : a.id)} />
           ))}
         </ul>
@@ -111,12 +124,37 @@ export function AccountsPage() {
   );
 }
 
+/** What the creator is about: the platform's own category, or a guess from their bio and captions (shown as a guess). */
+function Niche({ a, captions }: { a: AccountRow; captions: (string | null | undefined)[] }) {
+  const guess = a.category ? null : guessNiche(a.bio, captions);
+  if (!a.category && !guess) return null;
+  return <span className="badge badge-neutral" title={a.category ? 'The category their profile shows' : 'A guess from the words in their bio and captions'}>{a.category ?? `${guess} (guess)`}</span>;
+}
+
+/** Bio, niche and link, when known. */
+function About({ a, captions, full }: { a: AccountRow; captions: (string | null | undefined)[]; full?: boolean }) {
+  const link = a.bio_link && /^https?:\/\//i.test(a.bio_link) ? a.bio_link : null;
+  return (
+    <div className="creator-about">
+      <div className="row-xs wrap"><Niche a={a} captions={captions} />{link && <a className="small ellipsis" href={link} target="_blank" rel="noreferrer noopener nofollow">{link.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')}</a>}</div>
+      {a.bio && <p className={`small muted creator-bio ${full ? 'full' : ''}`} title={full ? undefined : a.bio}>{a.bio}</p>}
+    </div>
+  );
+}
+
+function Avatar({ a }: { a: AccountRow }) {
+  const [bad, setBad] = useState(false);
+  if (!a.avatar_url || bad) return null;
+  return <img className="creator-avatar" src={a.avatar_url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBad(true)} />;
+}
+
 function CreatorCard({ a, edit, checking, top, insightOpen, libraryId, onCheck, onPatch, onRemove, onInsight }: {
   a: AccountRow; edit: boolean; checking: boolean; top?: { top: TopVideo[]; low: TopVideo[] }; insightOpen: boolean; libraryId: string;
   onCheck: () => void; onPatch: (v: Partial<Pick<AccountRow, 'tracked' | 'post_limit'>>) => void; onRemove: () => void; onInsight: () => void;
 }) {
   const [which, setWhich] = useState<'top' | 'low'>('top');
   const cells = creatorCells(a);
+  const hasStats = cells.some((c) => c.value != null);
   const videos = a.videos[0]?.count ?? 0;
   const checkedAt = a.stats_checked_at ?? a.account_snapshots[0]?.taken_at ?? null;
   const src = sourceLabel(a.stats_source);
@@ -124,6 +162,7 @@ function CreatorCard({ a, edit, checking, top, insightOpen, libraryId, onCheck, 
   return (
     <li className="card creator-card">
       <div className="creator-head">
+        <Avatar a={a} />
         <PlatformBadge platform={a.platform} />
         <div className="stack-xs grow" style={{ minWidth: 0 }}>
           <a className="ellipsis creator-name" href={`#/accounts/${a.id}`}><strong>{accountLabel(a)}</strong>
@@ -133,16 +172,26 @@ function CreatorCard({ a, edit, checking, top, insightOpen, libraryId, onCheck, 
           </span>
         </div>
         <a className="btn btn-ghost btn-icon btn-sm" href={a.url} target="_blank" rel="noreferrer noopener" aria-label={`Open ${accountLabel(a)}’s profile`} title="Open profile"><ExternalLink /></a>
+        {edit && <button className="btn btn-ghost btn-icon btn-sm" onClick={onRemove} aria-label={`Remove ${accountLabel(a)}`} title="Remove"><Trash2 /></button>}
       </div>
+      <About a={a} captions={[...(top?.top ?? []), ...(top?.low ?? [])].map((v) => v.title ?? v.caption)} />
       {a.tracked && a.last_error && <span className="small danger-text row-xs" title={a.last_error}><AlertTriangle /> <span className="ellipsis">{a.last_error}</span></span>}
-      <dl className="stats creator-stats">
-        {cells.map((c) => (
-          <div key={c.label} title={c.why || (c.value != null ? c.value.toLocaleString() : undefined)}>
-            <dt>{c.label}</dt><dd className="tabular">{formatCount(c.value)}</dd>{c.why && <span className="faint xsmall">{c.why}</span>}
-          </div>
-        ))}
-      </dl>
-      <div className="row-between">
+      {hasStats ? (
+        <dl className="stats creator-stats">
+          {cells.map((c) => (
+            <div key={c.label} title={c.why || (c.value != null ? c.value.toLocaleString() : undefined)}>
+              <dt>{c.label}</dt><dd className="tabular">{formatCount(c.value)}</dd>{c.why && <span className="faint xsmall">{c.why}</span>}
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <div className="creator-nostats">
+          <span className="small muted grow">{checking ? 'Reading the numbers…' : a.platform === 'tiktok' ? 'Open the profile, then press “Send stats to Competitors” in the extension.' : a.tracked ? 'No numbers yet.' : 'Track this creator to see their numbers and top videos.'}</span>
+          {a.platform === 'tiktok' ? <a className="btn btn-secondary btn-sm" href={a.url} target="_blank" rel="noreferrer noopener"><ExternalLink /> Open profile</a>
+            : edit && <button className="btn btn-primary btn-sm" onClick={a.tracked ? onCheck : () => onPatch({ tracked: true })} disabled={checking}>{checking ? <span className="spinner" /> : <RefreshCw />} {a.tracked ? 'Get stats' : 'Track and get stats'}</button>}
+        </div>
+      )}
+      {(list.length > 0 || videos > 0) && <><div className="row-between">
         <strong className="small">{which === 'top' ? 'Top videos' : 'Lowest videos'} <span className="faint">by views</span></strong>
         <div className="segmented segmented-sm" role="tablist" aria-label="Top or lowest videos">
           <button role="tab" aria-selected={which === 'top'} onClick={() => setWhich('top')}>Top 5</button>
@@ -160,20 +209,16 @@ function CreatorCard({ a, edit, checking, top, insightOpen, libraryId, onCheck, 
             </li>
           ))}
         </ol>
-      ) : (
-        <p className="faint small">{videos ? 'No videos with a view count yet.' : 'No videos known yet.'}{' '}
-          {a.platform === 'tiktok' ? 'Open the profile with the extension and press Send stats to Competitors.' : a.tracked ? 'They come with the next check.' : 'Track this creator to check them daily.'}</p>
-      )}
+      ) : <p className="faint small">No videos with a view count yet.</p>}</>}
       <div className="creator-foot">
         <label className="switch" title={a.tracked ? 'Tracked' : 'Not tracked'}><input type="checkbox" checked={a.tracked} disabled={!edit} onChange={(e) => onPatch({ tracked: e.target.checked })} aria-label={`Track ${accountLabel(a)}`} /><span /></label>
         <select className="select select-sm w-auto" value={a.post_limit} disabled={!edit || !a.tracked} onChange={(e) => onPatch({ post_limit: Number(e.target.value) })} aria-label="Posts checked">
           {[10, 20, 30, 50].map((n) => <option key={n} value={n}>Last {n}</option>)}
         </select>
         <span className="grow" />
-        {edit && a.tracked && a.platform !== 'tiktok' && <button className="btn btn-ghost btn-icon btn-sm" onClick={onCheck} disabled={checking} aria-label={`Check ${accountLabel(a)} now`} title="Check now">{checking ? <span className="spinner" /> : <RefreshCw />}</button>}
-        <button className="btn btn-ghost btn-sm" onClick={onInsight} aria-expanded={insightOpen} disabled={!videos} title={videos ? 'How this creator posts and what works' : 'No posts saved or tracked yet'}><BarChart3 /> Insights <ChevronDown className={insightOpen ? 'rot-180' : ''} /></button>
-        <a className="btn btn-secondary btn-sm" href={`#/accounts/${a.id}`}>{videos === 1 ? '1 video' : videos ? `All ${videos} videos` : 'Videos'} <ChevronRight /></a>
-        {edit && <button className="btn btn-ghost btn-icon btn-sm" onClick={onRemove} aria-label="Remove"><Trash2 /></button>}
+        {edit && hasStats && a.tracked && a.platform !== 'tiktok' && <button className="btn btn-ghost btn-sm" onClick={onCheck} disabled={checking} aria-label={`Check ${accountLabel(a)} now`} title="Read the latest numbers now">{checking ? <span className="spinner" /> : <RefreshCw />} Check now</button>}
+        {videos > 0 && <button className="btn btn-ghost btn-sm" onClick={onInsight} aria-expanded={insightOpen} title="How this creator posts and what works"><BarChart3 /> Insights <ChevronDown className={insightOpen ? 'rot-180' : ''} /></button>}
+        {videos > 0 && <a className="btn btn-secondary btn-sm" href={`#/accounts/${a.id}`}>{videos === 1 ? '1 video' : `All ${videos} videos`} <ChevronRight /></a>}
       </div>
       {insightOpen && <Insights accountId={a.id} libraryId={libraryId} />}
     </li>
@@ -207,14 +252,16 @@ export function CreatorPage({ id }: { id: string }) {
       <header className="page-head">
         <div className="stack-xs" style={{ minWidth: 0 }}>
           <a className="small" href="#/accounts"><ChevronLeft /> Competitors</a>
-          <h1 className="row"><PlatformBadge platform={a.platform} /> <span className="ellipsis">{accountLabel(a)}</span></h1>
+          <h1 className="row"><Avatar a={a} /><PlatformBadge platform={a.platform} /> <span className="ellipsis">{accountLabel(a)}</span></h1>
           <p className="muted small">{a.display_name && a.platform !== 'youtube' ? `@${a.handle} · ` : ''}{a.stats_checked_at ? `checked ${timeAgo(a.stats_checked_at)} from ${sourceLabel(a.stats_source)}` : 'no totals yet'}</p>
+          <About a={a} captions={(vids.data ?? []).map((v) => v.title ?? v.caption)} full />
         </div>
         <a className="btn btn-secondary" href={a.url} target="_blank" rel="noreferrer noopener"><ExternalLink /> Open profile</a>
       </header>
-      <dl className="stats stats-4 creator-stats">
+      <dl className="stats stats-5 creator-stats">
         {cells.map((c) => <div key={c.label} title={c.why || undefined}><dt>{c.label}</dt><dd className="tabular">{formatCount(c.value)}</dd>{c.why && <span className="faint xsmall">{c.why}</span>}</div>)}
         <div title="Videos in this library from this creator (saved and tracked)"><dt>Known videos</dt><dd className="tabular">{vids.data?.length ?? '…'}</dd><span className="faint xsmall">in this library</span></div>
+        <div title="The middle view count of the known videos: half have more, half have fewer"><dt>Typical views</dt><dd className="tabular">{formatCount(median((vids.data ?? []).flatMap((v) => (v.views != null ? [v.views] : []))))}</dd><span className="faint xsmall">middle video</span></div>
       </dl>
       <section className="toolbar" aria-label="Sort">
         <select className="select w-auto" value={key} onChange={(e) => setKey(e.target.value as CreatorSort)} aria-label="Sort by">

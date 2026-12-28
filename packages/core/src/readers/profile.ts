@@ -7,6 +7,8 @@ export interface ProfileSnapshot {
   followers?: number;
   /** 0.9.0: the creator's totals as the page shows them (unknown ones null). */
   stats?: { followers: number | null; following: number | null; total_likes: number | null; video_count: number | null } | null;
+  /** 0.9.2: bio, picture, category and link, as the page showed them. */
+  profile?: { bio?: string; avatar_url?: string; category?: string; link?: string; verified?: boolean };
   items: { platform_id: string; url: string; views?: number | null; likes?: number | null; comments?: number | null; shares?: number | null; saves?: number | null;
     caption?: string; published_at?: string; thumbnail_url?: string }[];
 }

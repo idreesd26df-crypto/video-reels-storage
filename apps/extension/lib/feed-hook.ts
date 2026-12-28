@@ -3,22 +3,26 @@
 // looks: it never sends a request of its own, never repeats one, never scrolls, never reloads. Each answer the page asked
 // for is copied (Response.clone) and read for the profile's videos and their counts; the page gets its answer untouched.
 // Only the parsed videos (ids and numbers) are passed to the extension's page script, by window.postMessage.
-import { instagramProfileName, parseInstagramFeed, parseTikTokItemList, type FeedItem } from '../../../packages/core/src/creator-stats';
+import { instagramProfileName, parseInstagramFeed, parseTikTokItemList, tiktokProfileName, type FeedItem } from '../../../packages/core/src/creator-stats';
+import { parseCreatorProfile, type CreatorProfile } from '../../../packages/core/src/creator-profile';
 
 export const FEED_SOURCE = 'vl-feed-v1';
+/** The page script's "I am listening now": answers that came before it are sent again, once. */
+export const FEED_READY = 'vl-feed-ready-v1';
 /** Answers bigger than this are left alone (a profile page answer is a few hundred KB at most). */
 export const FEED_MAX_BYTES = 6_000_000;
 
 export type FeedPlatform = 'tiktok' | 'instagram';
 
-/** Is this request one of the profile's own video lists (and is the page a profile)? */
+/** Is this request one of the page's own video lists or its profile's details (Instagram: on a profile or Reel page)? */
 export function isFeedUrl(platform: FeedPlatform, rawUrl: string, pagePath: string): boolean {
   let u: URL;
   try { u = new URL(rawUrl, 'https://www.example.com'); } catch { return false; }
-  if (platform === 'tiktok') return /^\/api\/post\/item_list\/?$/.test(u.pathname);
-  // Instagram: only while a profile is open, only its GraphQL and clips/feed lists (never other requests)
-  if (!instagramProfileName(new URL(pagePath, 'https://www.instagram.com'))) return false;
-  return /^\/(graphql\/query|api\/graphql)\/?$/.test(u.pathname) || /^\/api\/v1\/(clips\/user|feed\/user)\//.test(u.pathname);
+  // 0.9.2: also the lists behind the video you are watching, so a save knows its cover, caption and counts
+  if (platform === 'tiktok') return /^\/api\/([a-z_]+\/item_list|user\/detail)\/?$/.test(u.pathname);
+  // Instagram: only while a profile or a Reel is open, only its GraphQL and clips/feed lists (never other requests)
+  if (!instagramProfileName(new URL(pagePath, 'https://www.instagram.com')) && !/^\/(?:[^/]+\/)?(reels?|p)\//.test(pagePath)) return false;
+  return /^\/(graphql\/query|api\/graphql)\/?$/.test(u.pathname) || /^\/api\/v1\/(clips\/|feed\/user\/|users\/web_profile_info)/.test(u.pathname);
 }
 
 /** The videos in one answer (text as the page received it). Empty when it isn't JSON or holds none. */
@@ -30,11 +34,21 @@ export function itemsFromBody(platform: FeedPlatform, text: string): FeedItem[] 
   return platform === 'tiktok' ? parseTikTokItemList(body) : parseInstagramFeed(body);
 }
 
+/** The open profile's bio, picture and category, when an answer holds them. */
+export function profileFromBody(platform: FeedPlatform, text: string, pagePath: string): { handle: string; profile: CreatorProfile } | null {
+  if (text.length > FEED_MAX_BYTES || !text.includes(platform === 'tiktok' ? '"signature"' : '"biography"')) return null;
+  const handle = platform === 'tiktok' ? tiktokProfileName(new URL(pagePath, 'https://www.tiktok.com')) : instagramProfileName(new URL(pagePath, 'https://www.instagram.com'));
+  if (!handle) return null;
+  const profile = parseCreatorProfile(platform, JSON.parse(text.replace(/^for \(;;\);/, '')), handle);
+  return profile && { handle, profile };
+}
+
 interface HookWindow {
   location: { hostname: string; pathname: string; origin: string };
   fetch: typeof fetch;
   XMLHttpRequest: { prototype: XMLHttpRequest };
   postMessage(message: unknown, targetOrigin: string): void;
+  addEventListener?: (type: 'message', on: (e: MessageEvent) => void) => void;
 }
 
 /** Wraps the page's fetch and XMLHttpRequest so their profile list answers are read too. Installs once per page. */
@@ -42,10 +56,22 @@ export function installFeedHook(win: HookWindow & Record<string, unknown>): bool
   const platform: FeedPlatform | null = /(^|\.)tiktok\.com$/.test(win.location.hostname) ? 'tiktok' : /(^|\.)instagram\.com$/.test(win.location.hostname) ? 'instagram' : null;
   if (!platform || win.__vlFeedHook) return false;
   Object.defineProperty(win, '__vlFeedHook', { value: true });
-  const post = (items: FeedItem[]) => {
-    if (items.length) win.postMessage({ source: FEED_SOURCE, platform, items: items.slice(0, 200) }, win.location.origin);
+  // The first list often arrives before the extension's page script runs: kept until that script says it is listening
+  let early: unknown[] | null = [];
+  const say = (message: unknown) => { early?.push(message); if (early && early.length > 20) early.shift(); win.postMessage(message, win.location.origin); };
+  win.addEventListener?.('message', (e) => {
+    if (!early || (e.data as { source?: unknown } | null)?.source !== FEED_READY) return;
+    const again = early; early = null;
+    for (const m of again) win.postMessage(m, win.location.origin);
+  });
+  const post = (items: FeedItem[]) => { if (items.length) say({ source: FEED_SOURCE, platform, items: items.slice(0, 200) }); };
+  const read = (text: string) => {
+    try {
+      post(itemsFromBody(platform, text));
+      const p = profileFromBody(platform, text, win.location.pathname);
+      if (p) say({ source: FEED_SOURCE, platform, ...p });
+    } catch { /* never disturb the page */ }
   };
-  const read = (text: string) => { try { post(itemsFromBody(platform, text)); } catch { /* never disturb the page */ } };
   const wanted = (url: unknown) => { try { return isFeedUrl(platform, String(url), win.location.pathname); } catch { return false; } };
 
   const origFetch = win.fetch;
@@ -95,20 +121,32 @@ export function installFeedHook(win: HookWindow & Record<string, unknown>): bool
   return true;
 }
 
+/** A creator's details with only known fields of the right kind (they come through a page message, and go to the library). */
+export function cleanProfile(raw: unknown): CreatorProfile {
+  const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const t = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
+  const link = (v: unknown) => (typeof v === 'string' && /^https?:\/\/[^\s"'<>]{1,2040}$/.test(v) ? v : undefined);
+  const out = { bio: t(p.bio, 1000), category: t(p.category, 80), avatar_url: link(p.avatar_url), link: link(p.link), verified: typeof p.verified === 'boolean' ? p.verified : undefined };
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined)) as CreatorProfile;
+}
+
 /**
  * The page script's side: keeps the videos the page's own lists held (checked again here, since any script on the page
  * could post a message), per platform, at most 2000.
  */
 export class FeedStore {
   private items = new Map<string, FeedItem & { pageHandle?: string }>();
+  private profiles = new Map<string, CreatorProfile>();
   /** True once a list answer arrived on this page (so likes and comments can be shown). */
   seen = false;
   constructor(private platform: FeedPlatform) {}
 
   /** Takes a window message; returns how many videos it added or updated. */
   accept(data: unknown, pageHandle: string | null): number {
-    const d = data as { source?: unknown; platform?: unknown; items?: unknown } | null;
-    if (!d || d.source !== FEED_SOURCE || d.platform !== this.platform || !Array.isArray(d.items)) return 0;
+    const d = data as { source?: unknown; platform?: unknown; items?: unknown; handle?: unknown; profile?: unknown } | null;
+    if (!d || d.source !== FEED_SOURCE || d.platform !== this.platform) return 0;
+    if (d.profile && typeof d.handle === 'string' && /^[a-z0-9._]{1,30}$/.test(d.handle)) { if (this.profiles.size > 50) this.profiles.clear(); this.profiles.set(d.handle, cleanProfile(d.profile)); }
+    if (!Array.isArray(d.items)) return 0;
     const idRe = this.platform === 'tiktok' ? /^\d{8,25}$/ : /^[A-Za-z0-9_-]{5,40}$/;
     const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e15 ? Math.round(v) : null);
     let n = 0;
@@ -123,6 +161,7 @@ export class FeedStore {
         ...(typeof i.caption === 'string' && i.caption.trim() ? { caption: i.caption.trim().slice(0, 2000) } : {}),
         ...(typeof i.published_at === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(i.published_at) ? { published_at: i.published_at } : {}),
         ...(typeof i.thumbnail_url === 'string' && /^https:\/\/[^\s"'<>]{1,2040}$/.test(i.thumbnail_url) ? { thumbnail_url: i.thumbnail_url } : {}),
+        ...(typeof i.seconds === 'number' && i.seconds >= 1 && i.seconds <= 10800 ? { seconds: Math.round(i.seconds) } : {}),
         views: count(i.views), likes: count(i.likes), comments: count(i.comments), shares: count(i.shares), saves: count(i.saves),
         ...(i.pinned === true ? { pinned: true } : {}), from: 'feed',
         ...(handle ? {} : pageHandle ? { pageHandle } : {}),
@@ -142,5 +181,9 @@ export class FeedStore {
     return [...this.items.values()].filter((i) => (i.handle ?? i.pageHandle) === h).map(({ pageHandle: _p, ...rest }) => rest);
   }
 
-  clear() { this.items.clear(); this.seen = false; }
+  /** One video by its id, whoever made it. */
+  byId(id: string): FeedItem | undefined { return this.items.get(id); }
+  profileOf(handle: string): CreatorProfile | undefined { return this.profiles.get(handle.toLowerCase()); }
+
+  clear() { this.items.clear(); this.profiles.clear(); this.seen = false; }
 }

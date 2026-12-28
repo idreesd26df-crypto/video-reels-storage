@@ -81,7 +81,7 @@ function videoBlock(v: AssistVideo): string {
 
 function brief(i: AssistInput): string {
   return [
-    i.product ? `Product to sell: ${i.product}` : 'Product: none given; keep it about the niche',
+    i.product ? `Product to sell: ${i.product}` : 'Product: none given. Do not name, invent or sell a product; keep it about the topic of the video',
     i.niche ? `Niche: ${i.niche}` : '',
     i.angle ? `Angle or notes from the team: ${i.angle}` : '',
     `Post on: ${PLATFORM_NAME[i.platform ?? 'tiktok']}`,

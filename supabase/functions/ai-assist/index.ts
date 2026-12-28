@@ -18,7 +18,7 @@ Deno.serve(async (req) => {
   const auth = req.headers.get('Authorization');
   if (!auth) return json({ error: 'login required' }, 401);
   const key = Deno.env.get('GEMINI_API_KEY');
-  if (!key) return json({ error: 'No Gemini key on the server (README step 9)' }, 503);
+  if (!key) return json({ error: 'The AI is not set up on the server yet' }, 503);
 
   let body: any;
   try { body = await req.json(); } catch { return json({ error: 'bad JSON' }, 400); }

@@ -97,7 +97,20 @@ describe('TikTok profile: Creator stats & sort', () => {
     const panel = root.querySelector('.cpanel')!;
     expect(panel.querySelector('.ttl strong')!.textContent).toBe('Made-up Kitchen');
     expect(Array.from(panel.querySelectorAll('.kpi dd')).map((d) => d.textContent)).toEqual(['1.23M', '321', '98.8M', '456']);
-    expect(panel.querySelector('.loaded')!.textContent).toMatch(/^3 videos loaded — scroll the page to load more/);
+    expect(panel.querySelector('.loaded')!.textContent).toMatch(/^3 videos loaded — keep scrolling to load more/);
+    // Opens as a grid of covers, most views first; the list has every number
+    const names = () => Array.from(panel.querySelectorAll('.grid .ct')).map((e) => e.textContent);
+    expect(names()).toEqual(['Mini blender for dorm smoothies', 'Egg cooker test', 'Knife sharpener']);
+    const chip = (k: string) => panel.querySelector<HTMLButtonElement>(`.chip[data-key="${k}"]`)!;
+    const card = panel.querySelector('.grid li');
+    // A video that leaves the page (Instagram removes rows as you scroll) stays in the sorted grid
+    document.querySelector('a[href*="7400000000000000003"]')!.closest('[data-e2e="user-post-item"]')!.remove();
+    chip('views').click();
+    await tick(1100);
+    expect(names()).toEqual(['Knife sharpener', 'Egg cooker test', 'Mini blender for dorm smoothies']);
+    expect(panel.querySelector('.grid li:last-child')).toBe(card); // moved, not drawn again
+    chip('views').click();
+    chip('list').click();
     const caps = () => Array.from(panel.querySelectorAll('tbody td.cap')).map((td) => td.textContent);
     expect(caps()).toEqual(['Mini blender for dorm smoothies', 'Egg cooker test', 'Knife sharpener']);
     // Likes aren't on the tiles: "—" with a reason, never 0
@@ -113,11 +126,10 @@ describe('TikTok profile: Creator stats & sort', () => {
     // A message from another window (an ad frame) is ignored
     window.dispatchEvent(new MessageEvent('message', { source: null, data: { source: FEED_SOURCE, platform: 'tiktok', items: [{ platform_id: '7400000000000000001', handle: 'made.up.kitchen', likes: 999999999 }] } }));
     // Sort by likes, most first; unknown likes go last
-    const sel = panel.querySelector<HTMLSelectElement>('select')!;
-    sel.value = 'likes'; sel.dispatchEvent(new Event('change'));
+    chip('likes').click();
     await tick(2100);
     expect(caps()).toEqual(['Knife sharpener', 'Egg cooker test', 'Mini blender for dorm smoothies']);
-    panel.querySelector<HTMLButtonElement>('.dir')!.click();
+    chip('likes').click();
     expect(caps()).toEqual(['Egg cooker test', 'Knife sharpener', 'Mini blender for dorm smoothies']);
     // Min views hides small ones
     const min = panel.querySelector<HTMLInputElement>('input[type="number"]')!;
@@ -125,7 +137,7 @@ describe('TikTok profile: Creator stats & sort', () => {
     expect(caps()).toEqual(['Egg cooker test', 'Mini blender for dorm smoothies']);
     min.value = ''; min.dispatchEvent(new Event('input'));
     // Save top 10 by views
-    sel.value = 'views'; sel.dispatchEvent(new Event('change'));
+    chip('views').click();
     Array.from(panel.querySelectorAll<HTMLButtonElement>('.act')).find((b) => b.textContent === 'Save top 10')!.click();
     await tick(5);
     const [sent] = sentOf(t, 'creator-send');

@@ -1,6 +1,7 @@
-import type { AiSettings, Breakdown, ProductSource, ProfileSnapshot, ReadResult, TagKind } from '@vl/core';
+import type { AiSettings, Breakdown, CreatorProfile, ProductSource, ProfileSnapshot, ReadResult, TagKind } from '@vl/core';
 import type { BadgeMode } from './badge';
 import type { QuickPatch } from './quick-tag';
+import type { CoverSource } from './cover';
 
 export interface Library { id: string; name: string; role: 'owner' | 'editor' | 'viewer' }
 export interface Folder { id: string; name: string; parent_id: string | null }
@@ -41,6 +42,7 @@ export type Msg =
   | { type: 'recent' }
   | { type: 'dismiss-queued'; client_id: string }
   | { type: 'save-transcript'; video_id: string; transcript: string }
+  | { type: 'save-cover'; video_id: string; cover: CoverSource }
   | { type: 'lookup'; platform: string; platform_id: string; fresh?: boolean }
   | { type: 'open-video'; video_id: string; url?: string; library_id?: string }
   | { type: 'read-page' }
@@ -76,6 +78,8 @@ export interface CreatorSendRequest {
   platform: 'tiktok' | 'instagram';
   handle: string;
   display_name?: string;
+  /** 0.9.2: bio, picture, category and link, as the page showed them. */
+  profile?: CreatorProfile;
   stats?: { followers: number | null; following: number | null; total_likes: number | null; video_count: number | null } | null;
   items: CreatorItemIn[];
   /** Videos to save to the Inbox (by their platform id). */

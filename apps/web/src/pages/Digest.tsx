@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Flame, Eye, Trophy, Users, Tag as TagIcon } from 'lucide-react';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
-import { accountLabel, bestStats, formatCount, LIBRARY_SELECT, outlier, weeklyDigest, type VideoRow } from '../lib/model';
+import { accountLabel, bestStats, formatCount, LIBRARY_SELECT, outlier, videoTitle, weeklyDigest, type VideoRow } from '../lib/model';
 import { useSession } from '../lib/session';
 import { go } from '../lib/router';
 import { Empty, Notice, Thumb } from '../ui/kit';
@@ -62,7 +62,7 @@ function DigestList({ rows, metric }: { rows: VideoRow[]; metric: (v: VideoRow) 
             <span className="digest-n tabular">{i + 1}</span>
             <span className="alert-thumb"><Thumb src={v.thumbnail_url} platform={v.platform} /></span>
             <span className="grow stack-xs" style={{ minWidth: 0, textAlign: 'left' }}>
-              <span className="ellipsis" style={{ fontWeight: 600, color: 'var(--text)' }}>{v.title ?? v.caption ?? v.platform_id}</span>
+              <span className="ellipsis" style={{ fontWeight: 600, color: 'var(--text)' }}>{videoTitle(v)}</span>
               <span className="faint small ellipsis">{v.accounts ? accountLabel({ platform: v.platform, handle: v.accounts.handle, display_name: v.accounts.display_name }) : ''}{v.profiles?.display_name ? ` · saved by ${v.profiles.display_name}` : ''}</span>
             </span>
             <strong className="small tabular digest-metric">{metric(v)}</strong>

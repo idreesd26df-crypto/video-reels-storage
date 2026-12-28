@@ -39,6 +39,13 @@ export const VIDEO_SELECT = 'id, platform, platform_id, format, source, url, tit
 /** The Library page also reads each video's kept AI hook, for search and Copy hook. */
 export const LIBRARY_SELECT = `${VIDEO_SELECT}, breakdowns(hook)`;
 
+/** What to call a video that may have no title yet: never its raw id. */
+export function videoTitle(v: Pick<VideoRow, 'platform' | 'title' | 'caption' | 'accounts'>): string {
+  const kind = v.platform === 'youtube' ? 'YouTube video' : v.platform === 'tiktok' ? 'TikTok video' : 'Instagram Reel';
+  const who = v.accounts ? accountLabel({ platform: v.platform, handle: v.accounts.handle, display_name: v.accounts.display_name }) : null;
+  return v.title?.trim() || v.caption?.trim() || (who ? `${kind} by ${who}` : `${kind} (no title yet)`);
+}
+
 export function hookOf(v: Pick<VideoRow, 'breakdowns'>): string | null {
   const b = v.breakdowns;
   const one = Array.isArray(b) ? b[0] : b;

@@ -153,14 +153,14 @@ export const IG_MEDIA_FIELDS = 'id,caption,like_count,comments_count,view_count,
 /** The Business Discovery request for one username; `limit` posts, newest first. */
 export function igDiscoveryUrl(base: string, igUserId: string, username: string, limit: number, mediaFields = IG_MEDIA_FIELDS): string | null {
   if (!/^\d{5,25}$/.test(igUserId) || !/^[A-Za-z0-9._]{1,30}$/.test(username)) return null;
-  const fields = `business_discovery.username(${username}){username,name,followers_count,media_count,media.limit(${Math.min(Math.max(limit, 1), 50)}){${mediaFields}}}`;
+  const fields = `business_discovery.username(${username}){username,name,biography,website,profile_picture_url,followers_count,media_count,media.limit(${Math.min(Math.max(limit, 1), 50)}){${mediaFields}}}`;
   const u = new URL(`${base.replace(/\/$/, '')}/${igUserId}`);
   u.searchParams.set('fields', fields);
   return u.toString();
 }
 
 export interface IgPost { platform_id: string; url: string; caption?: string; published_at?: string; thumbnail_url?: string; views?: number; likes?: number; comments?: number }
-export interface IgProfile { username: string; name?: string; followers?: number; posts: IgPost[] }
+export interface IgProfile { username: string; name?: string; bio?: string; bio_link?: string; avatar_url?: string; followers?: number; posts: IgPost[] }
 
 /** Reads a Business Discovery answer. Keeps video posts (Reels and videos) only, since this is a video library. */
 export function parseIgDiscovery(body: unknown): IgProfile | null {
@@ -188,7 +188,8 @@ export function parseIgDiscovery(body: unknown): IgProfile | null {
       ...(n(o.comments_count) !== undefined ? { comments: n(o.comments_count) } : {}),
     }];
   });
-  return { username, ...(s(bd.name) ? { name: s(bd.name) } : {}), ...(n(bd.followers_count) !== undefined ? { followers: n(bd.followers_count) } : {}), posts };
+  return { username, ...(s(bd.name) ? { name: s(bd.name) } : {}), ...(s(bd.biography) ? { bio: s(bd.biography)!.slice(0, 1000) } : {}),
+    ...(httpUrl(bd.website) ? { bio_link: httpUrl(bd.website) } : {}), ...(httpUrl(bd.profile_picture_url) ? { avatar_url: httpUrl(bd.profile_picture_url) } : {}), ...(n(bd.followers_count) !== undefined ? { followers: n(bd.followers_count) } : {}), posts };
 }
 
 /** Turns a Graph API error into a short message people can act on. */
@@ -196,7 +197,7 @@ export function igErrorMessage(body: unknown, status: number): string {
   const e = obj(obj(body).error);
   const code = n(e.code);
   const msg = s(e.message) ?? `Instagram answered ${status}`;
-  if (code === 190) return 'Instagram access token expired or is invalid; make a new one (README step 7)';
+  if (code === 190) return 'Instagram access token expired or is invalid; make a new one (see the setup guide)';
   if (code === 110 || /business_discovery|Cannot find User|does not exist/i.test(msg)) return 'Not found as a Business or Creator account; only those can be tracked';
   if (code === 4 || code === 17 || code === 32 || code === 613) return 'Instagram rate limit reached; it will try again tomorrow';
   return msg.slice(0, 200);

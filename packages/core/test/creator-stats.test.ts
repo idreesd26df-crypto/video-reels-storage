@@ -7,9 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {
   engagementRate, filterMinViews, instagramIdTime, instagramProfileName, jsonCount, mergeFeedItems, parseCompactCount, parseInstagramFeed,
-  parseInstagramHeader, parseTikTokItemList, parseTikTokUserInfo, percent, readInstagramCreator, readInstagramTiles, readTikTokCreator,
+  coverOnPage, parseInstagramHeader, parseTikTokItemList, parseTikTokUserInfo, percent, readInstagramCreator, readInstagramTiles, readTikTokCreator,
   readTikTokTiles, shortCount, sortByStat, statReason, tiktokProfileName, type FeedItem,
 } from '../src/creator-stats';
+import { guessNiche, parseCreatorProfile, readCreatorProfile } from '../src/creator-profile';
 
 const here = dirname(fileURLToPath(import.meta.url));
 function page(file: string, url: string) {
@@ -158,5 +159,46 @@ describe('merging and sorting', () => {
     expect(statReason('instagram', 'views', { fromTile: true })).toMatch(/Reels tab/);
     expect(statReason('instagram', 'saves')).toMatch(/saves/);
     expect(statReason('youtube', 'following')).toMatch(/YouTube/);
+  });
+});
+
+describe('tile covers', () => {
+  const page = (html: string) => new DOMParser().parseFromString(html, 'text/html');
+  it('reads the picture of a TikTok tile and of an Instagram Reels tile (a background picture), https only', () => {
+    const tt = page('<div data-e2e="user-post-item"><a href="/@made.up/video/7400000000000000001"><img src="https://cdn.example.com/a.jpg?x=1&amp;y=2" alt="A"></a></div><div data-e2e="user-post-item"><a href="/@made.up/video/7400000000000000002"><img src="data:image/gif;base64,AAAA" alt="B"></a></div>');
+    expect(readTikTokTiles(tt, 'made.up').map((i) => i.thumbnail_url)).toEqual(['https://cdn.example.com/a.jpg?x=1&y=2', undefined]);
+    const ig = page('<main><a href="/made.up/reel/CmadeUp0001/"><div style="background-image: url(&quot;https://cdn.example.com/b.jpg&quot;)"></div><span>4.2m</span></a></main>');
+    expect(readInstagramTiles(ig, 'made.up')[0]).toMatchObject({ views: 4_200_000, thumbnail_url: 'https://cdn.example.com/b.jpg' });
+  });
+  it('reads a Reels tile\'s views, not the likes and comments shown while the pointer is on it', () => {
+    const ig = page('<main><a href="/made.up/reel/CmadeUp0001/"><ul><li><span>457k</span></li><li><span>10k</span></li></ul><div><svg aria-label="View count icon"><title>View count icon</title></svg><span>74m</span></div></a><a href="/made.up/reel/CmadeUp0002/"><span>12k</span><span>300</span><svg></svg><span>1,204</span></a></main>');
+    expect(readInstagramTiles(ig, 'made.up').map((i) => i.views)).toEqual([74_000_000, 1_204]);
+  });
+  it('finds the cover of the open video in a tile of it', () => {
+    const d = page('<a href="/@made.up/video/7400000000000000001"><img src="https://cdn.example.com/a.jpg"></a>');
+    expect(coverOnPage(d, '7400000000000000001')).toBe('https://cdn.example.com/a.jpg');
+    expect(coverOnPage(d, '7400000000000000002')).toBeUndefined();
+  });
+});
+
+describe('creator profile', () => {
+  const page = (html: string) => new DOMParser().parseFromString(html, 'text/html');
+  it('reads the bio, picture, category and link from the data the page loaded, only for this creator', () => {
+    const tt = { userInfo: { user: { uniqueId: 'Made.Up', signature: 'Made-up gadgets every day', verified: true, avatarMedium: 'https://cdn.example.com/me.jpg', commerceUserInfo: { category: 'Home' }, bioLink: { link: 'example.com/shop' } } } };
+    expect(parseCreatorProfile('tiktok', tt, 'made.up')).toEqual({ bio: 'Made-up gadgets every day', avatar_url: 'https://cdn.example.com/me.jpg', category: 'Home', link: 'https://example.com/shop', verified: true });
+    expect(parseCreatorProfile('tiktok', tt, 'someone.else')).toBeNull();
+    const ig = page('<script type="application/json">{"a":[{"user":{"username":"made.up","biography":"Made-up trips","category_name":"Travel company","profile_pic_url":"https://cdn.example.com/p.jpg","external_url":"javascript:alert(1)","is_verified":false}}]}</script>');
+    expect(readCreatorProfile(ig, 'instagram', 'made.up')).toEqual({ bio: 'Made-up trips', category: 'Travel company', avatar_url: 'https://cdn.example.com/p.jpg', verified: false });
+  });
+  it('falls back to the Instagram header: the text after the counts, never a button or link', () => {
+    const html = (bio: string) => page(`<header><h2 dir="auto"><span>made.up</span></h2><span dir="auto">Made Up</span><a href="/made.up/following/"><span dir="auto">9 following</span></a>${bio}<button><div dir="auto">example.com and 2 more</div></button><div role="button"><span dir="auto">Message</span></div></header>`);
+    expect(readCreatorProfile(html('<span dir="auto"><div role="button"><span dir="auto">Made-up bio</span></div></span>'), 'instagram', 'made.up')).toEqual({ bio: 'Made-up bio' });
+    expect(readCreatorProfile(html(''), 'instagram', 'made.up')).toBeNull();
+  });
+  it('guesses a niche only when the words point one way', () => {
+    expect(guessNiche('Easy recipes', ['5 minute dinner', null])).toBe('Kitchen & cooking');
+    expect(guessNiche(null, ['#roblox run', 'New roblox map', 'minecraft base'])).toBe('Gaming');
+    expect(guessNiche('hi', ['#fyp #foryou'])).toBeNull();
+    expect(guessNiche(null, ['dog', 'dog', 'dog', 'car', 'car', 'car'])).toBeNull();
   });
 });

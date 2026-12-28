@@ -9,6 +9,8 @@ export interface CreatorRow {
   last_checked_at: string | null; last_error: string | null;
   followers?: number | string | null; following?: number | string | null; total_likes?: number | string | null; video_count?: number | string | null; total_views?: number | string | null;
   stats_source?: string | null; stats_checked_at?: string | null;
+  /** 0.9.2 (absent before that database update) */
+  bio?: string | null; avatar_url?: string | null; category?: string | null; bio_link?: string | null; verified?: boolean | null;
   account_snapshots: { followers: number | null; taken_at: string }[];
   videos: { count: number }[];
 }
@@ -20,6 +22,7 @@ export interface TopVideo {
 
 const BASE = 'id, platform, handle, display_name, url, tracked, post_limit, updated_at, last_checked_at, last_error, account_snapshots(followers, taken_at), videos(count)';
 const WITH_STATS = `${BASE}, followers, following, total_likes, video_count, total_views, stats_source, stats_checked_at`;
+const WITH_PROFILE = `${WITH_STATS}, bio, avatar_url, category, bio_link, verified`;
 
 /** Is this the database saying the 0.9.0 update isn't in yet (a column or function it doesn't know)? */
 export function missingUpdate(e: { code?: string; message?: string } | null | undefined): boolean {
@@ -30,7 +33,8 @@ export function missingUpdate(e: { code?: string; message?: string } | null | un
 export async function loadCreators(libraryId: string): Promise<{ rows: CreatorRow[]; updated: boolean }> {
   const q = (cols: string) => sb().from('accounts').select(cols).eq('library_id', libraryId).order('tracked', { ascending: false }).order('handle')
     .order('taken_at', { referencedTable: 'account_snapshots', ascending: false }).limit(1, { referencedTable: 'account_snapshots' });
-  const first = await q(WITH_STATS);
+  let first = await q(WITH_PROFILE);
+  if (first.error && missingUpdate(first.error)) first = await q(WITH_STATS);
   if (!first.error) return { rows: (first.data ?? []) as unknown as CreatorRow[], updated: true };
   if (!missingUpdate(first.error)) throw new Error(first.error.message);
   const old = await q(BASE);

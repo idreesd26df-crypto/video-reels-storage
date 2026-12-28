@@ -1,6 +1,7 @@
 import { orFallback } from '@vl/core';
 import { friendlyError } from '../../lib/errors';
 import type { Msg, Reply } from '../../lib/messages';
+import type { CoverSource } from '../../lib/cover';
 import { readTab, type TabRead } from '../../lib/detect';
 import { chromeTabs } from '../../lib/inject';
 
@@ -25,4 +26,11 @@ export async function readTranscript(tabId: number | undefined): Promise<string 
   if (tabId == null) return undefined;
   const res = await orFallback(chrome.tabs.sendMessage(tabId, { type: 'read-transcript' }), 6000, null);
   return res?.ok && typeof res.data === 'string' ? res.data : undefined;
+}
+
+/** The cover of the open TikTok or Instagram video: its picture link, and a still of the video when the page allows one. */
+export async function readCover(tabId: number | undefined, platform_id: string): Promise<CoverSource | undefined> {
+  if (tabId == null) return undefined;
+  const res = await orFallback(chrome.tabs.sendMessage(tabId, { type: 'read-cover', platform_id }), 3000, null) as { ok?: boolean; data?: CoverSource | null } | null;
+  return res?.ok ? res.data ?? undefined : undefined;
 }

@@ -3,7 +3,7 @@ import { Activity as ActivityIcon, Bookmark, Tag, MessageSquare, Mic } from 'luc
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { useSession } from '../lib/session';
-import { timeAgo } from '../lib/model';
+import { timeAgo, videoTitle, type VideoRow } from '../lib/model';
 import { go } from '../lib/router';
 import { Avatar, Empty, Notice } from '../ui/kit';
 
@@ -19,9 +19,9 @@ export function ActivityPage() {
     ['videos', 'video_tags', 'comments', 'voice_notes'], lib.id);
   const people = useLive(async () => must(sb().rpc('library_people', { lib: lib.id })) as Promise<{ user_id: string; display_name: string }[]>, [], lib.id);
   const ids = useMemo(() => [...new Set((feed.data ?? []).map((r) => r.video_id))], [feed.data]);
-  const titles = useLive(async () => (ids.length ? must(sb().from('videos').select('id, title, url').in('id', ids)) : []) as Promise<{ id: string; title: string | null; url: string }[]>, [], lib.id, [ids.join(',')]);
+  const titles = useLive(async () => (ids.length ? must(sb().from('videos').select('id, title, caption, platform').in('id', ids)) : []) as Promise<{ id: string; title: string | null; caption: string | null; platform: VideoRow['platform'] }[]>, [], lib.id, [ids.join(',')]);
   const name = (id: string) => people.data?.find((p) => p.user_id === id)?.display_name ?? 'Someone';
-  const title = (id: string) => { const v = titles.data?.find((t) => t.id === id); return v?.title ?? v?.url ?? 'a video'; };
+  const title = (id: string) => { const v = titles.data?.find((t) => t.id === id); return v ? videoTitle({ ...v, accounts: null }) : 'a video'; };
   const shown = (feed.data ?? []).filter((r) => !who || r.user_id === who);
   const Icon = { save: Bookmark, tag: Tag, comment: MessageSquare, voice: Mic };
   return (

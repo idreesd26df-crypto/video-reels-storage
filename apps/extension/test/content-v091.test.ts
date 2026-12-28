@@ -75,6 +75,9 @@ describe('avoidSidePanel (pure)', () => {
     // the leftmost of two overlapping panels wins
     expect(avoidSidePanel([box(700, 60, 1024, 768), box(600, 400, 1024, 768)], VP)).toEqual({ right: 440 });
   });
+  it('also clears what is beside that panel (TikTok’s like and share buttons)', () => {
+    expect(avoidSidePanel([box(700, 60, 1024, 768), box(640, 560, 676, 600)], VP, { ...CORNER_STACK, width: 180 })).toEqual({ right: 1024 - 640 + 16 });
+  });
   it('goes to the left edge when there is no room beside the panel', () => {
     expect(avoidSidePanel([box(200, 0, 1024, 768)], VP)).toEqual({ left: 16 });
   });

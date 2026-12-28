@@ -588,5 +588,35 @@ select pg_temp.check((select array_agg(v.platform_id order by a.ratio desc) from
 reset role;
 delete from libraries where id = '11111111-1111-1111-1111-11111111191a';
 
+-- 0.9.2: creator details, and who may keep covers
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into libraries (id, name, owner_id) values ('11111111-1111-1111-1111-11111111192a', 'Covers test', '00000000-0000-0000-0000-00000000000a');
+insert into invites (code, library_id, role, created_by) values
+  ('edit92', '11111111-1111-1111-1111-11111111192a', 'editor', '00000000-0000-0000-0000-00000000000a'),
+  ('view92', '11111111-1111-1111-1111-11111111192a', 'viewer', '00000000-0000-0000-0000-00000000000a');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select accept_invite('edit92');
+insert into accounts (id, library_id, platform, handle, url) values ('55555555-5555-5555-5555-55555555592a', '11111111-1111-1111-1111-11111111192a', 'tiktok', 'made.up.bio', 'https://www.tiktok.com/@made.up.bio');
+update accounts set bio = 'Made-up gadgets', category = 'Home', avatar_url = 'https://example.com/a.jpg', bio_link = 'https://example.com', verified = true where id = '55555555-5555-5555-5555-55555555592a';
+select pg_temp.check((select bio from accounts where id = '55555555-5555-5555-5555-55555555592a') = 'Made-up gadgets', 'v0.9.2: an editor stores a creator''s details');
+select pg_temp.refused($$update accounts set bio_link = 'javascript:alert(1)' where id = '55555555-5555-5555-5555-55555555592a'$$, 'v0.9.2: a bio link that is not a web address');
+insert into storage.objects (bucket_id, name) values ('covers', '11111111-1111-1111-1111-11111111192a/v.jpg');
+update storage.objects set owner_id = 'again' where bucket_id = 'covers';
+select pg_temp.check((select owner_id from storage.objects where bucket_id = 'covers') = 'again', 'v0.9.2: an editor adds and replaces a cover');
+select pg_temp.refused($$insert into storage.objects (bucket_id, name) values ('covers', 'not-a-library/v.jpg')$$, 'v0.9.2: a cover outside a library');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select accept_invite('view92');
+select pg_temp.refused($$insert into storage.objects (bucket_id, name) values ('covers', '11111111-1111-1111-1111-11111111192a/w.jpg')$$, 'v0.9.2: a viewer adding a cover');
+update storage.objects set owner_id = 'viewer' where bucket_id = 'covers';
+delete from storage.objects where bucket_id = 'covers';
+select pg_temp.check((select owner_id from storage.objects where bucket_id = 'covers') = 'again', 'v0.9.2: a viewer can neither replace nor delete a cover');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select count(*) from storage.objects where bucket_id = 'covers') = 0, 'v0.9.2: an outsider cannot list covers');
+select pg_temp.refused($$insert into storage.objects (bucket_id, name) values ('covers', '11111111-1111-1111-1111-11111111192a/x.jpg')$$, 'v0.9.2: an outsider adding a cover');
+reset role;
+delete from storage.objects where bucket_id = 'covers';
+delete from libraries where id = '11111111-1111-1111-1111-11111111192a';
+
 select 'ALL ROLE TESTS PASSED' as result;
 

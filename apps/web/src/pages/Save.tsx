@@ -36,7 +36,7 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
   const writable = (libraries ?? []).filter(canEdit);
   const last = lastChoice();
   const [text, setText] = useState(shared ?? '');
-  const [libId, setLibId] = useState(() => writable.find((l) => l.id === last.library_id)?.id ?? (canEdit(current) ? current!.id : writable[0]?.id ?? ''));
+  const [libId, setLibId] = useState(() => canEdit(current) ? current!.id : writable.find((l) => l.id === last.library_id)?.id ?? writable[0]?.id ?? '');
   const [folder, setFolder] = useState(last.library_id === libId ? last.folder_id ?? '' : '');
   const [tags, setTags] = useState<Tag[]>(last.library_id === libId ? (last.tags as Tag[] | undefined) ?? [] : []);
   const [notes, setNotes] = useState('');
@@ -91,7 +91,7 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
 
   function save() {
     setError('');
-    if (!found.links.length) return setError('Paste a TikTok, Instagram or YouTube video link first.');
+    if (!found.links.length) return setError(/https?:\/\/|\w\.\w{2,}\//i.test(text) ? 'That is not a link to one TikTok, Instagram or YouTube video. Open the video and copy its own link (creators go in Competitors).' : 'Paste a TikTok, Instagram or YouTube video link first.');
     if (!libId) return setError('You can only view your libraries. Ask the owner to make you an editor.');
     const via = isStandalone() ? 'app' : 'web';
     const details = open ? { folder_id: folder || null, notes: notes.trim() || undefined, tags } : {};

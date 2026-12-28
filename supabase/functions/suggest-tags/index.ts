@@ -32,7 +32,7 @@ Deno.serve(async (req) => {
   const auth = req.headers.get('Authorization');
   if (!auth) return json({ error: 'login required' }, 401);
   const key = Deno.env.get('GEMINI_API_KEY');
-  if (!key) return json({ suggestions: [], note: 'No Gemini key on the server (README step 9)' });
+  if (!key) return json({ suggestions: [], note: 'The AI is not set up on the server yet' });
   let videoId: unknown;
   try { ({ videoId } = await req.json()); } catch { return json({ error: 'bad JSON' }, 400); }
   if (typeof videoId !== 'string' || !UUID.test(videoId)) return json({ error: 'videoId must be a UUID' }, 400);

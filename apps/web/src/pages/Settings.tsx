@@ -128,7 +128,7 @@ function Ai() {
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowKey(!showKey)}>{showKey ? 'Hide' : 'Show'}</button></div>
       </Field>
       <div className="grid-2">
-        <Field label="Ollama address" hint={ollamaBad ? 'Use a localhost address, like http://localhost:11434' : 'Optional. Needs OLLAMA_ORIGINS set (see the README).'}>
+        <Field label="Ollama address" hint={ollamaBad ? 'Use a localhost address, like http://localhost:11434' : 'Optional, for people who run Ollama on their own computer. Setup is in the guide.'}>
           <input className="input" value={s.ollamaUrl ?? ''} onChange={(e) => setS({ ...s, ollamaUrl: e.target.value })} placeholder="http://localhost:11434" />
         </Field>
         <Field label="Ollama model"><input className="input" value={s.ollamaModel ?? ''} onChange={(e) => setS({ ...s, ollamaModel: e.target.value })} placeholder="llama3.2" /></Field>

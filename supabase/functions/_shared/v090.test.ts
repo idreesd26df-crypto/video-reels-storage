@@ -12,6 +12,7 @@ describe('YouTube API answers', () => {
     expect(parseChannelStats({ items: [{ id: CH, snippet: { title: 'Made-up Channel' }, statistics: { subscriberCount: '1230000', videoCount: '340', viewCount: '98000000', hiddenSubscriberCount: false } }] }))
       .toEqual({ id: CH, title: 'Made-up Channel', subscribers: 1_230_000, video_count: 340, total_views: 98_000_000, hidden_subscribers: false });
     expect(parseChannelStats({ items: [{ id: CH, statistics: { subscriberCount: '0', videoCount: '3', viewCount: '10', hiddenSubscriberCount: true } }] })!.subscribers).toBeNull();
+    expect(parseChannelStats({ items: [{ id: CH, snippet: { description: 'Made-up tips', thumbnails: { default: { url: 'https://example.com/a.jpg' } } }, statistics: {} }] })).toMatchObject({ bio: 'Made-up tips', avatar_url: 'https://example.com/a.jpg' }); // 0.9.2
     expect(parseChannelStats({ items: [] })).toBeNull();
     expect(parseChannelStats({ items: [{ id: 'not-a-channel' }] })).toBeNull();
   });

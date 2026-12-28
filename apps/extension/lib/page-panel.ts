@@ -35,7 +35,7 @@ export const PANEL_CSS = `
     .panel { background: #1c1c24; color: #ececf1; box-shadow: 0 18px 48px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.08); }
     .panel .chip { background: #2a2a35; color: #ddd; } .panel .x:hover { background: #2a2a35; }
     .panel input, .panel select, .panel textarea { background: #14141a; color: #ececf1; border-color: #3a3a48; }
-    .tagbtn { background: #1c1c24; color: #c9c2ff; }
+    .tagbtn { background: #1c1c24; color: #c9c2ff; } .tagbtn:hover { background: #2a2740; }
   }
 `;
 

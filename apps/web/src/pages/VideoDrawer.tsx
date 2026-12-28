@@ -1,5 +1,5 @@
 import { VoiceNotes } from './Voice';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Sparkles, Trash2, Send, CalendarPlus, X, Plus, Flame, RefreshCw, Wand2, ClipboardList, Copy, Lightbulb } from 'lucide-react';
 import { aiErrorMessage, type Breakdown } from '@vl/core';
 import { sb } from '../lib/client';
@@ -7,13 +7,13 @@ import { useLive, must } from '../lib/data';
 import { breakdown as runAi } from '../lib/ai';
 import { accountLabel, bestStats, formatCount, outlier, timeAgo, VIDEO_SELECT, type VideoRow, shownAsShort } from '../lib/model';
 import { canEdit, useSession } from '../lib/session';
-import { Avatar, Drawer, Empty, Notice, PlatformBadge, SkeletonRows, Spinner, Thumb, useToast } from '../ui/kit';
+import { Avatar, Drawer, Empty, Notice, PlatformBadge, SkeletonRows, Spinner, Thumb, useDialog, useToast } from '../ui/kit';
 import { refreshDetails, refreshMessage } from '../lib/assist';
 import { createIdea, loadPeople } from '../lib/pipeline';
 import { hookCandidate } from '../lib/hooks';
 import { ItemModal } from './ItemModal';
 import { PasteProduct } from './PasteProduct';
-import { go } from '../lib/router';
+import { go, isId } from '../lib/router';
 import { AssistModal, copyText } from './Assist';
 
 type Full = VideoRow & { transcript: string | null; library_id: string };
@@ -25,12 +25,13 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
   const lib = library!;
   const edit = canEdit(lib);
   const toast = useToast();
+  const dialog = useDialog();
 
-  const video = useLive(async () => must(sb().from('videos').select(`${VIDEO_SELECT}, transcript, library_id`).eq('id', videoId).maybeSingle()) as Promise<Full | null>,
+  const video = useLive(async () => (!isId(videoId) ? null : must(sb().from('videos').select(`${VIDEO_SELECT}, transcript, library_id`).eq('id', videoId).maybeSingle())) as Promise<Full | null>,
     ['videos', 'video_tags', 'video_products', 'video_stats'], lib.id, [videoId]);
-  const bd = useLive(async () => must(sb().from('breakdowns').select('hook, structure, cta, why_it_worked, provider, updated_at').eq('video_id', videoId).maybeSingle()) as Promise<BreakdownRow | null>,
+  const bd = useLive(async () => (!isId(videoId) ? null : must(sb().from('breakdowns').select('hook, structure, cta, why_it_worked, provider, updated_at').eq('video_id', videoId).maybeSingle())) as Promise<BreakdownRow | null>,
     ['breakdowns'], lib.id, [videoId]);
-  const comments = useLive(async () => must(sb().from('comments').select('id, body, created_at, user_id, profiles(display_name)').eq('video_id', videoId).order('created_at')) as Promise<CommentRow[]>,
+  const comments = useLive(async () => (!isId(videoId) ? [] : must(sb().from('comments').select('id, body, created_at, user_id, profiles(display_name)').eq('video_id', videoId).order('created_at'))) as Promise<CommentRow[]>,
     ['comments'], lib.id, [videoId]);
   const folders = useLive(async () => must(sb().from('folders').select('id, name').eq('library_id', lib.id).order('name')) as Promise<{ id: string; name: string }[]>, [], lib.id);
   const products = useLive(async () => must(sb().from('products').select('id, name').eq('library_id', lib.id).order('name')) as Promise<{ id: string; name: string }[]>, [], lib.id);
@@ -50,6 +51,13 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
 
   const fail = (e: { message: string } | null | undefined) => { if (e) { toast(e.message, 'error'); return true; } return false; };
   const done = (msg: string) => { toast(msg); onChanged(); void video.reload(); };
+  const posting = useRef(false);
+  /** The last notes written to the library, so closing the panel right after a save does not write them twice. */
+  const savedNotes = useRef<string | null>(null);
+  // Escape, Back and the close button take the panel away before the field loses focus: typed notes are saved then
+  const keepNotes = useRef<() => void>(() => undefined);
+  keepNotes.current = () => { if (v && edit) void saveNotes(); };
+  useEffect(() => () => keepNotes.current(), []);
 
   if (video.error) return <Drawer title="Video" onClose={onClose}><Notice>{video.error}</Notice></Drawer>;
   // Still on its way: "not found" is only said once the library answered (it used to show while loading)
@@ -75,8 +83,11 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
   const who = v.accounts ? accountLabel({ platform: v.platform, handle: v.accounts.handle, display_name: v.accounts.display_name }) : null;
 
   async function saveNotes() {
-    if (notes === null || notes === (v!.notes ?? '')) return;
+    if (notes === null || notes === (savedNotes.current ?? v!.notes ?? '')) return;
+    const before = savedNotes.current;
+    savedNotes.current = notes;
     if (!fail((await sb().from('videos').update({ notes: notes.slice(0, 5000) || null }).eq('id', v!.id)).error)) done('Notes saved');
+    else savedNotes.current = before;
   }
   async function setFolder(id: string) {
     if (!fail((await sb().from('videos').update({ folder_id: id || null }).eq('id', v!.id)).error)) done('Folder updated');
@@ -118,8 +129,10 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
   }
   async function postComment() {
     const body = comment.trim();
-    if (!body) return;
+    if (!body || posting.current) return;
+    posting.current = true;
     if (!fail((await sb().from('comments').insert({ library_id: lib.id, video_id: v!.id, user_id: userId, body: body.slice(0, 2000) })).error)) { setComment(''); void comments.reload(); }
+    posting.current = false;
   }
   async function deleteComment(id: string) {
     if (!fail((await sb().from('comments').delete().eq('id', id)).error)) void comments.reload();
@@ -140,7 +153,7 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
     } catch (e) { toast((e as Error).message, 'error'); } finally { setRefreshing(false); }
   }
   async function remove() {
-    if (!confirm('Delete this video from the library for everyone? This cannot be undone.')) return;
+    if (!(await dialog.confirm({ title: 'Delete this video?', text: 'It goes from the library for everyone. This cannot be undone.', ok: 'Delete', danger: true }))) return;
     if (!fail((await sb().from('videos').delete().eq('id', v!.id)).error)) { toast('Video deleted'); onChanged(); onClose(); }
   }
 
@@ -151,7 +164,7 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
   return (
     <Drawer title={v.title ?? v.caption?.slice(0, 60) ?? 'Video'} onClose={onClose} wide>
       <div className="detail">
-        <div className="detail-media"><Thumb src={v.thumbnail_url} platform={v.platform} /></div>
+        <div className="detail-media"><Thumb src={v.thumbnail_url} platform={v.platform} large={v.format} eager /></div>
         <div className="stack">
           <div className="row wrap">
             <PlatformBadge platform={v.platform} short={shownAsShort(v)} />
@@ -179,7 +192,7 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
       </div>
 
       {!v.title && !v.thumbnail_url && edit && (v.platform === 'youtube' || v.platform === 'tiktok') && (
-        <Notice kind="info">Details for this video haven't arrived yet. Press <strong>Refresh details</strong>, or wait for the daily check to fill them in.</Notice>
+        <Notice kind="info">This video has no title or picture yet. Press <strong>Refresh details</strong>, or wait for the daily check to fill them in.</Notice>
       )}
 
       <section className="section">

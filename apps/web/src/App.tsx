@@ -6,7 +6,7 @@ import { connectBuiltIn, googleEnabled, loadWebConfig, refreshBuiltIn, rememberI
 import { go, parseHash, useRoute } from './lib/router';
 import { libraryForVideo } from './lib/current-library';
 import { SessionProvider, useSession } from './lib/session';
-import { Field, GoogleMark, Logo, Notice, OfflineBanner, PageBoundary, Spinner, ToastProvider, useToast, Avatar } from './ui/kit';
+import { DialogProvider, Empty, Field, GoogleMark, Logo, Notice, OfflineBanner, PageBoundary, Spinner, ToastProvider, useToast, Avatar } from './ui/kit';
 import { isShareToken } from './lib/share-token';
 import { useUnreadAlerts } from './lib/alerts';
 import { startOutbox, useOutbox } from './lib/use-outbox';
@@ -47,7 +47,7 @@ const WeekPage = page(() => import('./pages/Week'), 'WeekPage');
 const PageLoading = () => <div className="page" aria-busy="true"><Spinner label="Loading" /></div>;
 
 export function App() {
-  return <ToastProvider><OfflineBanner /><Root /></ToastProvider>;
+  return <ToastProvider><DialogProvider><OfflineBanner /><Root /></DialogProvider></ToastProvider>;
 }
 
 function Root() {
@@ -173,20 +173,21 @@ function Auth() {
   );
 }
 
-const NAV = [
+// `group` starts a new group: collect, browse, plan, manage
+const NAV: { path: string; label: string; icon: typeof Bell; group?: boolean }[] = [
   { path: 'save', label: 'Save a video', icon: PlusCircle },
   { path: 'inbox', label: 'Inbox', icon: Inbox },
-  { path: 'library', label: 'Library', icon: Clapperboard },
+  { path: 'import', label: 'Import', icon: Upload },
+  { path: 'library', label: 'Library', icon: Clapperboard, group: true },
   { path: 'digest', label: 'This week', icon: Trophy },
   { path: 'hooks', label: 'Hooks', icon: Quote },
   { path: 'accounts', label: 'Competitors', icon: Radar },
   { path: 'alerts', label: 'Alerts', icon: Bell },
-  { path: 'week', label: 'Week plan', icon: CalendarRange },
+  { path: 'week', label: 'Week plan', icon: CalendarRange, group: true },
   { path: 'pipeline', label: 'Pipeline', icon: KanbanSquare },
   { path: 'calendar', label: 'Calendar', icon: CalendarDays },
   { path: 'products', label: 'Products', icon: ShoppingBag },
-  { path: 'activity', label: 'Activity', icon: Activity },
-  { path: 'import', label: 'Import', icon: Upload },
+  { path: 'activity', label: 'Activity', icon: Activity, group: true },
   { path: 'members', label: 'Members', icon: Users },
   { path: 'settings', label: 'Settings', icon: SettingsIcon },
 ];
@@ -261,8 +262,8 @@ function Shell() {
         <div className="row brand"><Logo /><strong>Video Library</strong></div>
         <LibraryPicker />
         <ul className="nav">
-          {NAV.map(({ path, label, icon: Icon }) => (
-            <li key={path}>
+          {NAV.map(({ path, label, icon: Icon, group }) => (
+            <li key={path} className={group ? 'nav-group' : undefined}>
               <a href={`#/${path}`} className={page === path ? 'active' : ''} aria-current={page === path ? 'page' : undefined}>
                 <Icon aria-hidden /> <span className="grow">{label}</span>
                 {path === 'alerts' && unread > 0 && <span className="count" aria-label={`${unread} unread`}>{unread}</span>}
@@ -286,7 +287,8 @@ function Shell() {
             <LibraryPicker compact />
           </div>
         )}
-        <PageBoundary key={page}><Suspense fallback={<PageLoading />}>
+        {/* A video opens over the library: the same page, so its search and filters stay */}
+        <PageBoundary key={page === 'video' ? 'library' : page}><Suspense fallback={<PageLoading />}>
         {page === 'settings' && route[1] === 'new' ? <SettingsPage creating /> : !library ? <Spinner /> : (
           page === 'save' ? <SavePage key={library.id} shared={shared} autoPaste={route[1] === 'paste'} /> :
           page === 'inbox' ? <InboxPage key={library.id} /> :
@@ -305,7 +307,7 @@ function Shell() {
           page === 'members' ? <MembersPage key={library.id} /> :
           page === 'settings' ? <SettingsPage key={library.id} creating={route[1] === 'new'} /> :
           page === 'more' ? <MorePage /> :
-          <LibraryPage key={library.id} />
+          <Empty icon={<Clapperboard />} title="This page does not exist"><a href="#/library">Open the library</a></Empty>
         )}
         </Suspense></PageBoundary>
       </main>

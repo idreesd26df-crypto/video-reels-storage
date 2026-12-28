@@ -31,7 +31,7 @@ export const PRODUCT_CSS = `
   .ppanel .hand input { width: 100%; border: 1px solid #d9d9e3; border-radius: 8px; padding: 6px 8px; background: #fff; color: #1c1c28; }
   .ppanel .found { font-size: 11px; color: #6b6b80; overflow-wrap: anywhere; }
   .ppanel .link2 { all: unset; cursor: pointer; color: #c2410c; font-weight: 600; font-size: 12px; }
-  @media (prefers-color-scheme: dark) { .prodbtn { background: #1c1c24; color: #fdba74; } .ppanel .prow, .ppanel .pick { border-color: #2a2a35; }
+  @media (prefers-color-scheme: dark) { .prodbtn { background: #1c1c24; color: #fdba74; } .prodbtn:hover { background: #33231a; } .ppanel .prow, .ppanel .pick { border-color: #2a2a35; }
     .ppanel .empty { color: #ccc; } .ppanel .hand input { background: #14141a; color: #ececf1; border-color: #3a3a48; } .ppanel .ptag { background: #3b2412; color: #fdba74; } }
 `;
 
@@ -253,6 +253,6 @@ export function openPickPanel(root: ShadowRoot, products: ProductRead[], deps: P
   render();
   if (!current.length) hand.hidden = false;
   root.append(panel);
-  ((current.length ? saveBtn : nameIn) as HTMLElement).focus();
+  ((current.length ? saveBtn : nameIn) as HTMLElement).focus({ preventScroll: true });
   return panel;
 }

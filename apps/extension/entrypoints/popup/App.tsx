@@ -7,7 +7,7 @@ import { extractVideoLinks, type TabRead } from '../../lib/detect';
 import { SOURCE } from '../../lib/built-in';
 import { ago, pasteSummary } from '../../lib/popup-text';
 import { videoPageLink } from '../../lib/placement';
-import { ask, readActiveTab, readTranscript } from './api';
+import { ask, readActiveTab, readCover, readTranscript } from './api';
 import { TagField } from './TagField';
 import { Notice } from './ui';
 import { SettingsForm } from './Settings';
@@ -216,6 +216,10 @@ function SaveTab({ state }: { state: State }) {
           try { out = await ask<SaveOutcome>({ type: 'save', request: { read, library_id: libraryId, folder_id: folderId || undefined, notes, tags: tagList } }); }
           catch (err) { out = { ok: false, error: (err as Error).message }; }
           setResult(out); setBusy(false);
+          if (out.ok && out.status === 'saved' && read.platform !== 'youtube') {
+            const video_id = out.videoId;
+            void readCover(tabRead?.via === 'page' ? tabRead.tabId : undefined, read.platform_id).then((c) => ask({ type: 'save-cover', video_id, cover: c ?? { url: read.thumbnail_url } })).catch(() => undefined);
+          }
           if (out.ok && out.status === 'saved' && read.platform === 'youtube') {
             if (tabRead?.via === 'page') void readTranscript(tabRead.tabId).then((t) => { if (t) void ask({ type: 'save-transcript', video_id: out.videoId, transcript: t }).catch(() => undefined); });
           }
@@ -241,7 +245,7 @@ function SaveTab({ state }: { state: State }) {
           {lib?.role === 'viewer' && <Notice kind="warning">You can view {lib.name} but not save to it.</Notice>}
           <button className="btn btn-primary btn-lg" type="submit" disabled={busy || lib?.role === 'viewer'}>{busy ? <><span className="spinner" /> Saving…</> : <><Bookmark /> Save to {lib?.name ?? 'library'}</>}</button>
           {result && (result.ok
-            ? <Notice kind="info">Saved offline. It sends by itself when the library can be reached{result.status === 'queued' && result.reason ? ` (${result.reason})` : ''}.</Notice>
+            ? <Notice kind="info">{navigator.onLine ? 'Saved on this computer' : 'Saved offline'}. It sends by itself when the library can be reached{result.status === 'queued' && result.reason ? ` (${result.reason})` : ''}.</Notice>
             : <Notice kind="error">Couldn't save: {result.error}. Press Save to try again.</Notice>)}
         </form>
       )}

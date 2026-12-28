@@ -113,7 +113,7 @@ async function checkAccount(db: Rest, accountId: string): Promise<{ ok: boolean;
   }
   if (acc.platform === 'instagram') {
     const igUser = Deno.env.get('IG_USER_ID'); const token = Deno.env.get('IG_ACCESS_TOKEN');
-    if (!igUser || !token) return { ok: false, note: 'Instagram tracking is not set up (README step 7)' };
+    if (!igUser || !token) return { ok: false, note: 'Instagram’s official numbers are not set up. The extension can send them from the creator’s profile page' };
     // 0.9.0: followers, posts and each recent video's counts in the same one call
     const url = igDiscoveryUrl(Deno.env.get('IG_GRAPH_BASE') ?? 'https://graph.facebook.com/v27.0', igUser, acc.handle, acc.post_limit ?? 20, IG_MEDIA_FIELDS);
     if (!url) return { ok: false, note: 'not an Instagram username' };

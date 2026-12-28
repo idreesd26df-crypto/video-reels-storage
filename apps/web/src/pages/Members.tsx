@@ -7,7 +7,7 @@ import { loadPeople } from '../lib/pipeline';
 import type { Role } from '../lib/model';
 import { useSession } from '../lib/session';
 import { go } from '../lib/router';
-import { Avatar, Empty, Notice, useToast } from '../ui/kit';
+import { Avatar, Empty, Notice, useDialog, useToast } from '../ui/kit';
 
 interface Invite { code: string; role: Role; expires_at: string; used_at: string | null }
 
@@ -19,6 +19,7 @@ export function MembersPage() {
   const lib = library!;
   const owner = lib.role === 'owner';
   const toast = useToast();
+  const dialog = useDialog();
   const people = useLive(() => loadPeople(lib.id), ['library_members'], lib.id);
   const invites = useLive(async () => (owner ? must(sb().from('invites').select('code, role, expires_at, used_at').eq('library_id', lib.id).is('used_by', null)
     .gt('expires_at', new Date().toISOString()).order('expires_at', { ascending: false })) as Promise<Invite[]> : []), [], lib.id);
@@ -31,7 +32,7 @@ export function MembersPage() {
     if (!err((await sb().from('library_members').update({ role: r }).eq('library_id', lib.id).eq('user_id', uid)).error)) { toast('Role changed'); void people.reload(); }
   }
   async function removeMember(uid: string, who: string) {
-    if (!confirm(`Remove ${who} from ${lib.name}? They lose access straight away.`)) return;
+    if (!(await dialog.confirm({ title: `Remove ${who}?`, text: `They lose access to ${lib.name} straight away.`, ok: 'Remove', danger: true }))) return;
     if (!err((await sb().from('library_members').delete().eq('library_id', lib.id).eq('user_id', uid)).error)) { toast(`${who} removed`); void people.reload(); }
   }
   async function createInvite() {
@@ -41,13 +42,13 @@ export function MembersPage() {
     void invites.reload();
   }
   async function copy(text: string) {
-    try { await navigator.clipboard.writeText(text); toast('Invite link copied'); } catch { prompt('Copy this invite link', text); }
+    try { await navigator.clipboard.writeText(text); toast('Invite link copied'); } catch { await dialog.ask({ title: 'Copy this invite link', label: 'Invite link', value: text, ok: 'Done' }); }
   }
   async function revoke(code: string) {
     if (!err((await sb().from('invites').delete().eq('code', code)).error)) void invites.reload();
   }
   async function leave() {
-    if (!confirm(`Leave ${lib.name}? You will need a new invite to come back.`)) return;
+    if (!(await dialog.confirm({ title: `Leave ${lib.name}?`, text: 'You will need a new invite to come back.', ok: 'Leave', danger: true }))) return;
     if (!err((await sb().rpc('leave_library', { lib: lib.id })).error)) { toast(`You left ${lib.name}`); await reloadLibraries(); go('library'); }
   }
   async function rename(e: React.FormEvent) {
@@ -56,8 +57,9 @@ export function MembersPage() {
     if (!err((await sb().from('libraries').update({ name: name.trim().slice(0, 80) }).eq('id', lib.id)).error)) { toast('Renamed'); await reloadLibraries(); }
   }
   async function deleteLibrary() {
-    const typed = prompt(`This deletes ${lib.name} and everything in it for every member. Type the library name to confirm.`);
-    if (typed?.trim() !== lib.name) { if (typed != null) toast('The name did not match, so nothing was deleted', 'error'); return; }
+    const typed = await dialog.ask({ title: `Delete ${lib.name}?`, text: 'This deletes the library and everything in it for every member. It cannot be undone.',
+      label: `Type “${lib.name}” to confirm`, match: lib.name.trim(), ok: 'Delete library', danger: true });
+    if (typed === null) return;
     if (!err((await sb().from('libraries').delete().eq('id', lib.id)).error)) { toast('Library deleted'); await reloadLibraries(); go('library'); }
   }
 

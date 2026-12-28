@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
@@ -31,6 +31,8 @@ const noManualForm = () => {
   expect(host.querySelectorAll('input').length === 0 || host.textContent!.includes('Email')).toBe(true);
 };
 
+// The first load of the app compiles every module, which can take long on a busy computer: not on a test's clock
+beforeAll(async () => { await import('../src/App'); }, 180_000);
 beforeEach(() => { localStorage.clear(); location.hash = ''; });
 afterEach(async () => { await act(async () => root?.unmount()); root = null; host?.remove(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 

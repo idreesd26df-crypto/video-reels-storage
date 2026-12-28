@@ -1,4 +1,4 @@
-import { Component, createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AlertCircle, CheckCircle2, Info, X, Bookmark, WifiOff } from 'lucide-react';
 import { friendlyError, type Platform } from '@vl/core';
 import { initials } from '../lib/model';
@@ -93,20 +93,38 @@ export function SkeletonRows({ rows = 4, height = 44 }: { rows?: number; height?
   return <div className="stack-sm" aria-busy="true" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <div key={i} className="skeleton" style={{ height }} />)}</div>;
 }
 
+/**
+ * Keyboard rules for an open dialog or side panel: focus moves in (unless a field inside already took it) and back out
+ * when it closes, Tab stays inside, and Escape closes the top-most layer only.
+ */
+function useLayer(ref: RefObject<HTMLDivElement | null>, onClose: () => void) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  // Read while rendering: a field with autoFocus takes the focus before effects run
+  const from = useRef(typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null);
+  // Runs once per opening: a parent re-render (live updates) must not pull focus out of a field being typed in
+  useEffect(() => {
+    if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      const layers = document.querySelectorAll('[role=dialog][aria-modal=true]');
+      if (layers[layers.length - 1] !== ref.current) return;
+      if (e.key === 'Escape') { e.stopImmediatePropagation(); close.current(); return; }
+      if (e.key !== 'Tab') return;
+      const all = [...ref.current!.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), audio[controls], [tabindex="0"]')].filter((el) => el.getClientRects().length);
+      const first = all[0], last = all[all.length - 1], at = document.activeElement;
+      if (!first || !last) return;
+      if (e.shiftKey && (at === first || at === ref.current)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('keydown', onKey); from.current?.focus?.(); };
+  }, []);
+}
+
 /* Side panel */
 export function Drawer({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
-  // Runs once per opening: a parent re-render (live updates) must not pull focus out of a field being typed in
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
-    // Escape closes the top-most layer only: a dialog opened from this panel closes first
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !ref.current?.querySelector('.modal')) close.current(); };
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('keydown', onKey); prev?.focus?.(); };
-  }, []);
+  useLayer(ref, onClose);
   return (
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <aside className={`drawer ${wide ? 'drawer-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
@@ -122,16 +140,7 @@ export function Drawer({ title, onClose, children, wide }: { title: string; onCl
 
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    // Focus moves into the dialog (unless a field inside already took it) and back when it closes
-    if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close.current(); };
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('keydown', onKey); prev?.focus?.(); };
-  }, []);
+  useLayer(ref, onClose);
   return (
     <div className="overlay overlay-center" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal card" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
@@ -142,10 +151,57 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   );
 }
 
-export function Thumb({ src, platform, alt = '' }: { src: string | null; platform: Platform; alt?: string }) {
-  const [failed, setFailed] = useState(false);
-  if (!src || failed) return <div className={`thumb-fallback thumb-${platform}`} aria-hidden><PlatformGlyph platform={platform} /></div>;
-  return <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+/* Questions in the app's own dialog, instead of the browser's confirm() and prompt() boxes */
+interface Question { title: string; text?: string; ok: string; danger?: boolean }
+interface TextQuestion extends Question { label: string; value?: string; placeholder?: string; maxLength?: number; /** The text that must be typed before the button works. */ match?: string }
+interface Dialogs { confirm: (q: Question) => Promise<boolean>; ask: (q: TextQuestion) => Promise<string | null> }
+const DialogCtx = createContext<Dialogs>({ confirm: async () => false, ask: async () => null });
+export const useDialog = () => useContext(DialogCtx);
+export function DialogProvider({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState<{ q: Question | TextQuestion; done: (v: string | null) => void } | null>(null);
+  const dialogs = useMemo<Dialogs>(() => {
+    const show = (q: Question | TextQuestion) => new Promise<string | null>((resolve) => setOpen({ q, done: (v) => { setOpen(null); resolve(v); } }));
+    return { confirm: async (q) => (await show(q)) !== null, ask: show };
+  }, []);
+  return <DialogCtx.Provider value={dialogs}>{children}{open && <QuestionDialog q={open.q} done={open.done} />}</DialogCtx.Provider>;
+}
+function QuestionDialog({ q, done }: { q: Question | TextQuestion; done: (v: string | null) => void }) {
+  const field = 'label' in q ? q : null;
+  const [value, setValue] = useState(field?.value ?? '');
+  const ready = !field || (field.match !== undefined ? value.trim() === field.match : !!value.trim());
+  return (
+    <Modal title={q.title} onClose={() => done(null)}>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); if (ready) done(value.trim()); }}>
+        {q.text && <p className="muted">{q.text}</p>}
+        {field && <Field label={field.label}><input className="input" value={value} onChange={(e) => setValue(e.target.value)} onFocus={(e) => e.target.select()} placeholder={field.placeholder} maxLength={field.maxLength} autoFocus autoComplete="off" /></Field>}
+        <div className="row-end">
+          <button type="button" className="btn btn-secondary" onClick={() => done(null)} autoFocus={!field && q.danger}>Cancel</button>
+          <button className={`btn ${q.danger ? 'btn-danger' : 'btn-primary'}`} disabled={!ready}>{q.ok}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/**
+ * Pictures to try for a large thumbnail, best first. YouTube's stored `hqdefault` is 4:3 with black bars: a Short has a
+ * portrait picture and most videos a 16:9 one without bars.
+ */
+export function thumbSources(src: string | null, large?: 'short' | 'long'): string[] {
+  if (!src) return [];
+  const yt = large && src.match(/^https:\/\/i\d?\.ytimg\.com\/vi\/([A-Za-z0-9_-]{11})\/(?:hq|sd|mq)?default\.jpg/);
+  return yt ? [`https://i.ytimg.com/vi/${yt[1]}/${large === 'short' ? 'oardefault' : 'hq720'}.jpg`, src] : [src];
+}
+export function Thumb({ src, platform, alt = '', large, eager }: { src: string | null; platform: Platform; alt?: string; large?: 'short' | 'long'; eager?: boolean }) {
+  const list = thumbSources(src, large);
+  // Counted per address: a new picture (after Refresh details) is tried again from the start
+  const [bad, setBad] = useState<{ src: string | null; n: number }>({ src, n: 0 });
+  const n = bad.src === src ? bad.n : 0;
+  const next = () => setBad({ src, n: n + 1 });
+  if (!list[n]) return <div className={`thumb-fallback thumb-${platform}`} aria-hidden><PlatformGlyph platform={platform} /></div>;
+  // YouTube answers a missing picture with a tiny 120 px grey one, which counts as loaded
+  return <img src={list[n]} alt={alt} loading={eager ? 'eager' : 'lazy'} referrerPolicy="no-referrer" onError={next}
+    onLoad={(e) => { if (n < list.length - 1 && e.currentTarget.naturalWidth === 120) next(); }} />;
 }
 
 export function PlatformGlyph({ platform }: { platform: Platform }) {

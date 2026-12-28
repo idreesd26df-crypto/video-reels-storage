@@ -21,7 +21,7 @@ describe('Instagram Business Discovery', () => {
   it('builds the request and refuses odd usernames', () => {
     const u = igDiscoveryUrl('https://graph.facebook.com/v27.0', '17841400000000000', 'made.up_creator', 25)!;
     expect(u.startsWith('https://graph.facebook.com/v27.0/17841400000000000?fields=')).toBe(true);
-    expect(decodeURIComponent(u)).toContain('business_discovery.username(made.up_creator){username,name,followers_count,media_count,media.limit(25){');
+    expect(decodeURIComponent(u)).toContain('business_discovery.username(made.up_creator){username,name,biography,website,profile_picture_url,followers_count,media_count,media.limit(25){');
     expect(u).not.toContain('access_token');
     expect(igDiscoveryUrl('https://graph.facebook.com/v27.0', '17841400000000000', 'x){evil}', 25)).toBeNull();
     expect(igDiscoveryUrl('https://graph.facebook.com/v27.0', 'abc', 'ok', 25)).toBeNull();
