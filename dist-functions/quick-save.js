@@ -485,6 +485,11 @@ function reply(body, status, asText) {
   if (asText) return new Response(String(body.message ?? body.error ?? ""), { status, headers: { ...cors, "Content-Type": "text/plain; charset=utf-8" } });
   return new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
+function maskEmail(email) {
+  if (!email || !email.includes("@")) return null;
+  const [user, domain] = email.split("@");
+  return `${user.slice(0, 1)}\u2022\u2022\u2022@${domain}`;
+}
 function when(iso) {
   if (!iso) return "";
   const d = new Date(iso);
@@ -523,6 +528,25 @@ Deno.serve(async (req) => {
     }
   } else if (!auth) {
     return reply({ error: "Sign in, or send your save key in the x-save-key header" }, 401, asText);
+  }
+  if (body.whoami === true) {
+    if (!uid) return reply({ error: "Send your save key in the x-save-key header" }, 400, asText);
+    try {
+      const [prof] = await service.select("profiles", `id=eq.${uid}&select=display_name,default_library_id`);
+      const [lib] = prof?.default_library_id ? await service.select("libraries", `id=eq.${prof.default_library_id}&select=name`) : [];
+      let email = null;
+      try {
+        const res = await fetch(`${base}/auth/v1/admin/users/${uid}`, { headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` }, signal: AbortSignal.timeout(5e3) });
+        if (res.ok) email = (await res.json()).email ?? null;
+      } catch {
+      }
+      const name2 = prof?.display_name?.trim() || "your account";
+      const shown = maskEmail(email);
+      const where = lib?.name ? ` \xB7 saves go to ${lib.name}` : "";
+      return reply({ name: name2, email: shown, library_name: lib?.name ?? null, message: `Connected as ${name2}${shown ? ` (${shown})` : ""}${where}` }, 200, asText);
+    } catch {
+      return reply({ error: "The library is slow to answer right now. Try again in a moment.", retry: true }, 503, asText);
+    }
   }
   const anonRest = auth ? new Rest(base, Deno.env.get("SUPABASE_ANON_KEY"), auth, DB_TIMEOUT_MS) : null;
   const save = (p2) => uid ? service.rpc("save_link_core", { uid, p: p2 }) : anonRest.rpc("save_link", { p: p2 });
@@ -609,3 +633,6 @@ Deno.serve(async (req) => {
   }
   return reply({ ...saved, platform: link.platform, url: link.url, message }, 200, asText);
 });
+export {
+  maskEmail
+};
