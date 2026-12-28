@@ -35,3 +35,42 @@ describe('bug: opening /download replaced the saved app shell', () => {
     expect(await navigate('/download.html')).not.toHaveBeenCalled();
   });
 });
+
+/** Runs a script-file request through the worker with a given cached copy and network answer. */
+async function asset(cached: Response | undefined, network: Response) {
+  const listeners: Record<string, (e: any) => void> = {};
+  const put = vi.fn(async () => {}); const del = vi.fn(async () => true);
+  const cache = { put, delete: del, addAll: vi.fn(async () => {}) };
+  const ctx = {
+    self: { addEventListener: (t: string, f: (e: any) => void) => { listeners[t] = f; }, location: { origin: 'https://app.example.com' }, skipWaiting: () => {}, clients: { claim: () => {} } },
+    caches: { open: vi.fn(async () => cache), match: vi.fn(async () => cached), keys: vi.fn(async () => []) },
+    fetch: vi.fn(async () => network),
+    URL, Response, Promise, console,
+  };
+  vm.runInNewContext(readFileSync(join(__dirname, '../public/sw.js'), 'utf8'), ctx);
+  let answer: Promise<Response> | undefined;
+  listeners.fetch!({ request: { method: 'GET', mode: 'cors', url: 'https://app.example.com/assets/links-abc.js' }, respondWith: (p: Promise<Response>) => { answer = p; } });
+  const res = await answer!; await new Promise((r) => setTimeout(r, 0));
+  return { res, put, del, fetch: ctx.fetch };
+}
+const js = () => new Response('export const a = 1;', { status: 200, headers: { 'content-type': 'application/javascript' } });
+const page = () => new Response('<!doctype html><div id="root"></div>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+
+describe('bug: a blank app after a new version went online (a script file was kept as a web page)', () => {
+  it('never keeps a web page answer for a script file', async () => {
+    const { put } = await asset(undefined, page());
+    expect(put).not.toHaveBeenCalled();
+  });
+  it('drops a web page kept earlier and fetches the real file', async () => {
+    const { res, del, put, fetch } = await asset(page(), js());
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(res.headers.get('content-type')).toContain('javascript');
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+  it('still answers a good saved script without the network', async () => {
+    const { res, fetch } = await asset(js(), page());
+    expect(fetch).not.toHaveBeenCalled();
+    expect(res.headers.get('content-type')).toContain('javascript');
+  });
+});

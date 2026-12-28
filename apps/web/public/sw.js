@@ -1,6 +1,6 @@
 // Video Library service worker: opens the app with no connection, and shows push alerts.
 // It caches the app's own files only. Library data always comes live from Supabase.
-const CACHE = 'vl-app-v6';
+const CACHE = 'vl-app-v7';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './index.html', './manifest.webmanifest', './icons/icon-192.png'])).then(() => self.skipWaiting()));
@@ -23,10 +23,17 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   // Built files have a content hash in their name, so a saved copy never goes stale
-  e.respondWith(caches.match(req).then((hit) => hit ?? fetch(req).then((res) => {
-    if (res.ok && (url.pathname.includes('/assets/') || url.pathname.includes('/icons/'))) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
-    return res;
-  })));
+  // A built file must never be answered with a web page: right after a new version goes online the host can briefly
+  // answer a not-yet-copied file with the app page (text/html). Keeping that copy would break the app for good.
+  const isPage = (res) => (res.headers.get('content-type') || '').includes('text/html');
+  e.respondWith(caches.match(req).then((hit) => {
+    if (hit && !isPage(hit)) return hit;
+    if (hit) caches.open(CACHE).then((c) => c.delete(req));
+    return fetch(req).then((res) => {
+      if (res.ok && !isPage(res) && (url.pathname.includes('/assets/') || url.pathname.includes('/icons/'))) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+      return res;
+    });
+  }));
 });
 
 self.addEventListener('push', (e) => {
