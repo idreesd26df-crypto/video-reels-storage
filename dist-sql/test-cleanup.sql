@@ -4,7 +4,7 @@ begin;
 create temp table t_lib on commit drop as select id from libraries where name = 'yt viral';
 create temp table t_acc on commit drop as
   select a.id from accounts a where a.library_id in (select id from t_lib)
-    and (a.handle ilike '%mrbeast%' or a.handle ilike '%tiktokshop_us%');
+    and (a.handle ilike '%mrbeast%' or coalesce(a.display_name, '') ilike '%mrbeast%' or a.handle ilike '%tiktokshop_us%');
 -- tracked (not saved) videos of the test channels; their alerts, stats and links go with them
 delete from videos where account_id in (select id from t_acc) and source = 'tracked';
 -- the three test saves made during the check
