@@ -145,7 +145,7 @@ describe('merging and sorting', () => {
     expect(engagementRate({ views: 1000, likes: 50, comments: 10, shares: null, saves: 40 })).toBeCloseTo(0.1);
     expect(engagementRate({ views: 0, likes: 5 })).toBeNull();
     expect(engagementRate({ views: 100, likes: null, comments: 5 })).toBeNull();
-    expect(percent(0.1)).toBe('10%'); expect(percent(0.0432)).toBe('4.3%'); expect(percent(null)).toBe('—');
+    expect(percent(0.1)).toBe('10.0%'); expect(percent(0.0432)).toBe('4.3%'); expect(percent(null)).toBe('—');
   });
   it('min views keeps only known views at or above it', () => {
     const list = [item('a', 50, 1), item('b', null, 2), item('c', 900, null)];

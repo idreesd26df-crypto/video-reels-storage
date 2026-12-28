@@ -23,7 +23,9 @@ export function tiktokProductId(url: URL): string | null {
   return m ? m[1]! : null;
 }
 
-const TRACKING = /^(utm_\w+|fbclid|gclid|dclid|msclkid|igsh|igshid|_r|_t|u_code|share_\w+|sender_\w+|timestamp|is_from_webapp|web_id|ttclid|mc_\w+|spm|scm)$/i;
+const TRACKING = /^(utm_\w+|fbclid|gclid|dclid|gbraid|wbraid|gad_source|gad_campaignid|_gl|srsltid|msclkid|igsh|igshid|_r|_t|u_code|share_\w+|sender_\w+|timestamp|is_from_webapp|web_id|ttclid|mc_\w+|spm|scm)$/i;
+// Parameters that only say where a click came from when they carry these values (Google Shopping ads: source=shoppingads, fp=ggl)
+const TRACKING_VALUE: [RegExp, RegExp][] = [[/^source$/i, /^(shoppingads|shopping|ads?|ggl|google|youtube|yt)$/i], [/^fp$/i, /^(ggl|google)$/i], [/^ref$/i, /^(shoppingads|ggl|google_shopping|youtube)$/i]];
 
 /**
  * A product link without tracking: http(s) only, no #part, and no utm_/click ids. TikTok Shop links keep only the product
@@ -36,7 +38,13 @@ export function cleanProductUrl(raw: string): string | null {
   u.hash = '';
   const id = tiktokProductId(u);
   if (id) return `https://${u.hostname}${u.pathname.replace(/\/+$/, '')}`;
-  for (const k of [...u.searchParams.keys()]) if (TRACKING.test(k)) u.searchParams.delete(k);
+  for (const k of [...u.searchParams.keys()]) {
+    if (TRACKING.test(k)) { u.searchParams.delete(k); continue; }
+    const v = u.searchParams.get(k) ?? '';
+    if (TRACKING_VALUE.some(([key, val]) => key.test(k) && val.test(v))) u.searchParams.delete(k);
+  }
+  // Google Shopping links also add a locale; with the click parameters gone it says nothing about the product
+  if (u.searchParams.has('locale') && [...u.searchParams.keys()].length === 1) u.searchParams.delete('locale');
   return u.toString().slice(0, 2048);
 }
 

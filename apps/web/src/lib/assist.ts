@@ -1,3 +1,4 @@
+import { aiErrorMessage } from '@vl/core';
 import { sb } from './client';
 
 export interface Script {
@@ -16,16 +17,18 @@ export async function callFunction<T = unknown>(name: string, body: Record<strin
   const { data, error } = await sb().functions.invoke(name, { body });
   if (error) {
     let msg = error.message;
-    try { const b = await (error as { context?: Response }).context?.json(); if (b?.error) msg = String(b.error); else if (b?.note) msg = String(b.note); } catch { /* keep the generic one */ }
-    throw new Error(/Failed to send|Failed to fetch|NetworkError/i.test(msg) ? 'Could not reach the server. Check your connection and try again.' : msg);
+    let code: unknown;
+    try { const b = await (error as { context?: Response }).context?.json(); if (b?.error) msg = String(b.error); else if (b?.note) msg = String(b.note); code = b?.code; } catch { /* keep the generic one */ }
+    // A busy AI ("Gemini answered 503" or the ai_busy code) reads as one plain sentence; other messages are kept
+    throw new Error(/Failed to send|Failed to fetch|NetworkError/i.test(msg) ? 'Could not reach the server. Check your connection and try again.' : aiErrorMessage(msg, code));
   }
   return data as T;
 }
 
 /** Asks the server's free AI for a script or a creator brief from a saved video. Throws with a readable message. */
 export async function askAssist(kind: 'script' | 'brief', videoId: string, input: AssistInput): Promise<{ result: AssistResult; left: number | null }> {
-  const data = await callFunction<{ result?: AssistResult; left?: number; error?: string }>('ai-assist', { kind, videoId, input });
-  if (!data?.result) throw new Error(data?.error ?? 'No answer from the AI');
+  const data = await callFunction<{ result?: AssistResult; left?: number; error?: string; code?: string }>('ai-assist', { kind, videoId, input });
+  if (!data?.result) throw new Error(aiErrorMessage(data?.error ?? 'No answer from the AI', data?.code));
   return { result: data.result, left: typeof data.left === 'number' ? data.left : null };
 }
 

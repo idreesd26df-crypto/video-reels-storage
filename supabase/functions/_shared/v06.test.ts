@@ -60,10 +60,13 @@ describe('askGemini', () => {
     expect(await askGemini('hi', { key: 'made-up-key', fetcher: f })).toEqual({ text: '{"a":1}' });
   });
   it('turns a busy free tier into a plain note and never throws', async () => {
+    const sleep = async () => {};
     const busy = vi.fn(async () => new Response('{}', { status: 429 })) as unknown as typeof fetch;
-    expect((await askGemini('hi', { key: 'k', fetcher: busy })).note).toMatch(/busy/);
+    expect((await askGemini('hi', { key: 'k', fetcher: busy, sleep })).note).toMatch(/busy/);
     const down = vi.fn(async () => { throw new Error('offline'); }) as unknown as typeof fetch;
-    expect((await askGemini('hi', { key: 'k', fetcher: down })).note).toMatch(/Gemini answered/);
+    expect((await askGemini('hi', { key: 'k', fetcher: down, sleep })).note).toMatch(/busy/);
+    const wrong = vi.fn(async () => new Response('{}', { status: 400 })) as unknown as typeof fetch;
+    expect((await askGemini('hi', { key: 'k', fetcher: wrong, sleep })).note).toMatch(/Gemini answered 400/);
     const empty = vi.fn(async () => new Response('{}')) as unknown as typeof fetch;
     expect((await askGemini('hi', { key: 'k', fetcher: empty })).note).toMatch(/empty/);
   });

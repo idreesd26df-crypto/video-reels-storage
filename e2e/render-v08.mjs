@@ -101,7 +101,9 @@ async function stub(page, { signedIn }) {
     if (!signedIn) return route.fulfill({ status: 401, json: {} });
     if (p === '/functions/v1/ai-assist') { await new Promise((r) => setTimeout(r, 300)); return route.fulfill({ json: { result: script, left: 29 } }); }
     if (p === '/functions/v1/enrich-video') { enrichAsks++; return route.fulfill({ json: { filled: ['title', 'thumbnail_url', 'stats'] } }); }
-    if (p === '/rest/v1/rpc/library_people') return route.fulfill({ json: [{ user_id: UID, display_name: 'Alex Demo', role: 'owner' }, { user_id: '00000000-0000-4000-8000-000000000002', display_name: 'Sam Demo', role: 'editor' }] });
+    if (p === '/rest/v1/rpc/library_people') return route.fulfill({ json: [{ user_id: UID, display_name: 'Alex Demo', role: 'owner' }, { user_id: '00000000-0000-4000-8000-000000000002', display_name: 'Sam Demo', role: 'editor' },
+      // 0.9.1: a longer made-up name, to check the Week plan shows it in full
+      { user_id: '00000000-0000-4000-8000-000000000003', display_name: 'Muhammad Testperson Demo', role: 'editor' }] });
     if (p === '/rest/v1/rpc/save_product') { productSaves.push(JSON.parse(route.request().postData() ?? '{}')); return route.fulfill({ json: { product_id: products[0].id, created: true, linked: false } }); }
     if (p === '/functions/v1/suggest-tags') return route.fulfill({ json: { suggestions: [{ kind: 'hook', name: 'curiosity', known: false }] } });
     if (p === '/rest/v1/rpc/video_momentum') return route.fulfill({ json: [{ video_id: videos[0].id, views: 64000, gained: 12000 }] });
@@ -385,6 +387,11 @@ try {
     check(await weekBox.getByText('My version: mini blender').first().waitFor({ timeout: 8000 }).then(() => true, () => false), `${name}: the Week plan shows today's idea${mobile ? ' (as a list on phones)' : ' under its person'}`);
     check(await weekBox.getByText(/Dorm students on a budget/).first().waitFor({ timeout: 4000 }).then(() => true, () => false), `${name}: the idea shows its angle`);
     check(await fits(), `${name}: the Week plan fits the width`);
+    if (!mobile) {
+      // 0.9.1: a person's name wraps in full instead of being cut to "Muhamm…"
+      const nameFits = await p2.locator('.week-name', { hasText: 'Muhammad Testperson Demo' }).evaluate((e) => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1 && getComputedStyle(e).whiteSpace === 'normal').catch(() => false);
+      check(nameFits, `${name}: the Week plan shows a long name in full (it wraps, nothing cut off)`);
+    }
     await p2.screenshot({ path: join(out, `${name}-week.png`), fullPage: true });
     // Paste a product by link (+ name guessed from the link)
     await p2.goto(`${APP}#/products`);

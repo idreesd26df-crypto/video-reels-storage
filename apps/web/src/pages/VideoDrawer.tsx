@@ -1,7 +1,7 @@
 import { VoiceNotes } from './Voice';
 import { useState } from 'react';
 import { ExternalLink, Sparkles, Trash2, Send, CalendarPlus, X, Plus, Flame, RefreshCw, Wand2, ClipboardList, Copy, Lightbulb } from 'lucide-react';
-import type { Breakdown } from '@vl/core';
+import { aiErrorMessage, type Breakdown } from '@vl/core';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { breakdown as runAi } from '../lib/ai';
@@ -105,7 +105,7 @@ export function VideoDrawer({ videoId, onClose, onChanged }: { videoId: string; 
       const r = await runAi({ platform: v!.platform, title: v!.title, caption: v!.caption, transcript: v!.transcript,
         existingTags: v!.video_tags.flatMap((t) => (t.tags ? [{ kind: t.tags.kind, name: t.tags.name }] : [])) });
       setAiDraft(r);
-    } catch (e) { setAiError((e as Error).message); } finally { setAiBusy(false); }
+    } catch (e) { setAiError(aiErrorMessage(e)); } finally { setAiBusy(false); }
   }
   async function keepBreakdown() {
     if (!aiDraft) return;

@@ -1,7 +1,7 @@
 // "Make my version" scripts and UGC creator briefs from a saved video, with the free Gemini key saved on the server.
 // Runs with the member's login: they only get answers for videos they can see. Each person has a daily limit.
 import { buildPrompt, cleanInput, parseJsonAnswer, readBrief, readScript, type AssistKind } from '../_shared/ai-assist.ts';
-import { askGemini } from '../_shared/gemini.ts';
+import { AI_BUSY, askGemini } from '../_shared/gemini.ts';
 import { Rest } from '../_shared/rest.ts';
 
 const cors = {
@@ -52,7 +52,7 @@ Deno.serve(async (req) => {
     views: (video.video_stats ?? []).find((s: any) => s.views != null)?.views ?? null,
   }, input);
   const answer = await askGemini(prompt, { key, model: Deno.env.get('GEMINI_MODEL'), base: Deno.env.get('GEMINI_API_BASE'), temperature: 0.8 });
-  if (!answer.text) return json({ error: answer.note ?? 'No answer' }, 502);
+  if (!answer.text) return json({ error: answer.note ?? 'No answer', code: answer.code }, answer.code === AI_BUSY ? 503 : 502);
   const parsed = parseJsonAnswer(answer.text);
   const result = kind === 'script' ? readScript(parsed) : readBrief(parsed);
   if (!result) return json({ error: 'The AI answer could not be read; try again' }, 502);

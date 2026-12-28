@@ -8,8 +8,8 @@ OUT=${OUT:-$HERE/build}
 JAR=${ANDROID_JAR:?set ANDROID_JAR to an API 34 android.jar}
 AAPT2=${AAPT2:-$(command -v aapt2 || echo /usr/lib/android-sdk/build-tools/debian/aapt2)}
 KEYSTORE=${KEYSTORE:-$HERE/signing.keystore}
-VERSION=0.9.0
-VERSION_CODE=12
+VERSION=0.9.1
+VERSION_CODE=13
 # The built-in library (public values only; the public key is fetched at run time from CONFIG_URL)
 SUPABASE_URL=${SUPABASE_URL-https://uscxrjuwvhhoufkdkpnf.supabase.co}
 CONFIG_URL=${CONFIG_URL-https://video-library-config.idreesd26df.workers.dev/config}

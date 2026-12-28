@@ -190,37 +190,75 @@ export function instagramProfileName(url: URL): string | null {
 export function parseInstagramHeader(text: string | null | undefined): { posts: number | null; followers: number | null; following: number | null } {
   const out = { posts: null as number | null, followers: null as number | null, following: null as number | null };
   if (!text) return out;
-  const t = text.replace(/[\u00a0\u202f]/g, ' ');
-  const re = /(\d[\d.,\s]*\s?[kmb]?)\s*(posts?|followers?|following)\b/gi;
+  const t = westernDigits(text).replace(/[\u00a0\u202f\u2009]/g, ' ');
+  // One number (grouped thousands, or a short one with a k/m/b suffix in any case) right before its label. No word
+  // boundary is needed after the label: a header's text can run together ("32,326 posts266m followers195 following")
+  const re = /(\d{1,3}(?:[,.\s]\d{3})+|\d+(?:[.,]\d+)?)\s?([kmb])?\s*(posts?|followers?|following)/gi;
   for (const m of t.matchAll(re)) {
-    const n = parseCompactCount(m[1]!.trim());
-    const label = m[2]!.toLowerCase();
+    const n = parseCompactCount(`${m[1]!.trim()}${m[2] ?? ''}`);
+    const label = m[3]!.toLowerCase();
     const key = label.startsWith('post') ? 'posts' : label === 'following' ? 'following' : 'followers';
     if (out[key] == null && n != null) out[key] = n;
   }
   return out;
 }
 
-/** An Instagram profile's totals from its header (exact follower counts from the title Instagram puts on them, when there). */
+/** Arabic-Indic, Persian and Devanagari digits as 0-9, so "٣٢٬٣٢٦" reads as 32,326. */
+export function westernDigits(text: string): string {
+  return text
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[\u0966-\u096f]/g, (d) => String(d.charCodeAt(0) - 0x0966))
+    .replace(/[\u066b\u066c]/g, (c) => (c === '\u066b' ? '.' : ','));
+}
+
+/** An element's text with a space between its pieces, so "<span>32,326</span>posts" doesn't run together. */
+function spacedText(root: Element): string {
+  const doc = root.ownerDocument;
+  const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */);
+  const parts: string[] = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const v = n.nodeValue?.trim();
+    if (v) parts.push(v);
+  }
+  return parts.join(' ');
+}
+
+/** True when the page's description (`meta name="description"`) is about this profile, not one Instagram showed before. */
+function describesProfile(doc: Document, handle: string, description: string): boolean {
+  const og = doc.querySelector('meta[property="og:url"]')?.getAttribute('content') ?? '';
+  const h = handle.replace(/\./g, '\\.');
+  if (og) return new RegExp(`instagram\\.com/${h}(?:[/?#]|$)`, 'i').test(og);
+  return new RegExp(`\\(@${h}\\)`, 'i').test(description);
+}
+
+/**
+ * An Instagram profile's totals from its header: posts, followers and following, wherever they sit in it (list items,
+ * links or plain spans), with the exact follower count from the title Instagram puts on it when there. Anything the
+ * header doesn't show comes from the page's description ("267M followers, 196 following, 32K posts – …") when that
+ * description is this profile's.
+ */
 export function readInstagramCreator(doc: Document, url: URL): CreatorStats | null {
   const handle = instagramProfileName(url);
   if (!handle) return null;
   const header = doc.querySelector('main header') ?? doc.querySelector('header');
   // The header must be this profile's: Instagram keeps the old page's header for a moment after moving
-  const headerText = header?.textContent ?? '';
   const named = header ? Array.from(header.querySelectorAll('h1, h2, a, span')).some((e) => (e.textContent ?? '').trim().toLowerCase() === handle) : false;
-  let counts = named ? parseInstagramHeader(Array.from(header!.querySelectorAll('li')).map((li) => li.textContent).join(' ') || headerText) : { posts: null, followers: null, following: null };
+  let counts = named ? parseInstagramHeader(spacedText(header!)) : { posts: null, followers: null, following: null };
   if (named) {
-    // "266m followers" carries the exact number in a title attribute
-    const exact = Array.from(header!.querySelectorAll<HTMLElement>('[title]')).map((e) => ({ e, n: parseCompactCount(e.getAttribute('title')) }))
-      .find(({ e, n }) => n != null && /follower/i.test(e.closest('li, a, div')?.textContent ?? ''));
+    // "266m followers" carries the exact number in a title attribute ("266,973,206")
+    const exact = Array.from(header!.querySelectorAll<HTMLElement>('[title]'))
+      .map((e) => ({ e, n: /^[\s\d.,\u00a0\u202f\u066b\u066c\u0660-\u0669\u06f0-\u06f9]+$/.test(e.getAttribute('title') ?? '') ? parseCompactCount(westernDigits(e.getAttribute('title')!)) : null }))
+      .find(({ e, n }) => n != null && /follower/i.test(spacedText(e.closest('li, a, button') ?? e.parentElement?.parentElement ?? e)));
     if (exact?.n != null) counts = { ...counts, followers: exact.n };
   }
-  if (counts.posts == null && counts.followers == null) {
-    // The page's description, only when it is for this profile
-    const og = doc.querySelector('meta[property="og:url"]')?.getAttribute('content') ?? '';
-    if (og && new RegExp(`instagram\\.com/${handle.replace(/\./g, '\\.')}/?`, 'i').test(og)) {
-      counts = parseInstagramHeader(doc.querySelector('meta[name="description"], meta[property="og:description"]')?.getAttribute('content'));
+  if (counts.posts == null || counts.followers == null || counts.following == null) {
+    // The page's description fills what the header didn't show, only when it is for this profile
+    const description = doc.querySelector('meta[name="description"]')?.getAttribute('content')
+      ?? doc.querySelector('meta[property="og:description"]')?.getAttribute('content') ?? '';
+    if (description && describesProfile(doc, handle, description)) {
+      const meta = parseInstagramHeader(description);
+      counts = { posts: counts.posts ?? meta.posts, followers: counts.followers ?? meta.followers, following: counts.following ?? meta.following };
     }
   }
   if (counts.posts == null && counts.followers == null && counts.following == null) return null;
@@ -386,9 +424,18 @@ export function shortCount(n: number | null | undefined): string {
   return String(n);
 }
 
-/** "4.3%" (calculated by Video Library); "—" for unknown. */
+/**
+ * A share as a percentage (engagement is calculated by Video Library), precise enough that a small one never reads as
+ * "0.0%": 1% or more with one decimal ("9.0%", "12.3%"), 0.1% to 1% with two ("0.35%"), below 0.1% with two
+ * significant digits ("0.027%"), below 0.001% as "<0.001%", exactly 0 as "0%", unknown as "—".
+ */
 export function percent(r: number | null | undefined): string {
   if (r == null || !Number.isFinite(r)) return '—';
   const p = r * 100;
-  return `${p >= 10 ? p.toFixed(0) : p.toFixed(1)}%`;
+  if (p === 0) return '0%';
+  if (p < 0) return `${p.toFixed(1)}%`;
+  if (p >= 1) return `${p.toFixed(1)}%`;
+  if (p >= 0.1) return `${p.toFixed(2)}%`;
+  if (p < 0.001) return '<0.001%';
+  return `${p.toPrecision(2)}%`;
 }

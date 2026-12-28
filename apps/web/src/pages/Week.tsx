@@ -94,7 +94,7 @@ export function WeekPage() {
 function WeekRowCells({ row, days, edit, onAdd, onOpen }: { row: ReturnType<typeof weekPlan>['rows'][number]; days: string[]; edit: boolean; onAdd: (d: string) => void; onOpen: (it: PipelineItem) => void }) {
   return (
     <>
-      <div className="week-person"><span className="avatar avatar-sm">{row.name === NOBODY ? '?' : initials(row.name)}</span><span className="ellipsis">{row.name}</span></div>
+      <div className="week-person"><span className="avatar avatar-sm">{row.name === NOBODY ? '?' : initials(row.name)}</span><span className="week-name" title={row.name}>{row.name}</span></div>
       {days.map((d) => (
         <div key={d} className="week-cell">
           {(row.days[d] ?? []).map((it) => <IdeaChip key={it.id} it={it} onOpen={() => onOpen(it)} />)}

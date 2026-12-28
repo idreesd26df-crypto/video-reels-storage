@@ -19,3 +19,5 @@ apps/android/build
 .DS_Store
 .vscode
 .idea
+dist-functions
+dist-sql

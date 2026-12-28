@@ -77,6 +77,9 @@ do $$ declare i int; vid uuid; begin
   for i in 1..6 loop
     vid := save_video(jsonb_build_object('library_id','11111111-1111-1111-1111-111111111111','platform','tiktok','platform_id','p'||i,'format','short','url','https://example.com/p'||i,'author_handle','test','published_at',(now() - (i||' days')::interval)::text,'client_id',gen_random_uuid(),'stats',jsonb_build_object('views',1000)));
   end loop;
+end $$;
+-- 0.9.1: a later save (its own request, as in the app) is compared with the creator's earlier readings
+do $$ declare vid uuid; begin
   vid := save_video(jsonb_build_object('library_id','11111111-1111-1111-1111-111111111111','platform','tiktok','platform_id','big','format','short','url','https://example.com/big','author_handle','test','published_at',now()::text,'client_id',gen_random_uuid(),'stats',jsonb_build_object('views',5000)));
 end $$;
 select pg_temp.check((select outlier_ratio(id) from videos where platform_id = 'big') = 5, 'outlier ratio is 5 for 5,000 views against 1,000');
@@ -520,6 +523,70 @@ select pg_temp.check((select followers is null and total_views is null and stats
 select pg_temp.check((select count(*) from video_stats where video_id = '66666666-6666-6666-6666-66666666690a') = 0, 'v0.9.0: and the old readings');
 select pg_temp.check((select followers from accounts where handle = 'made.up.kitchen' and library_id = '11111111-1111-1111-1111-11111111190a') = 1234567, 'v0.9.0: TikTok page numbers are not touched');
 delete from libraries where id = '11111111-1111-1111-1111-11111111190a';
+
+-- ---------- 0.9.1: no alert flood when a creator is first tracked ----------
+-- Each statement below is its own transaction, like one run of the daily job or one press in the extension.
+reset role;
+insert into libraries (id, name, owner_id) values ('11111111-1111-1111-1111-11111111191a', 'alerts 0.9.1', '00000000-0000-0000-0000-00000000000a');
+insert into library_members (library_id, user_id, role) values ('11111111-1111-1111-1111-11111111191a', '00000000-0000-0000-0000-00000000000b', 'editor');
+insert into accounts (id, library_id, platform, handle, url, tracked)
+values ('55555555-5555-5555-5555-55555555591a', '11111111-1111-1111-1111-11111111191a', 'youtube', 'UCmadeupTESTalerts0000091', 'https://www.youtube.com/channel/UCmadeupTESTalerts0000091', true);
+-- A made-up scan: 40 videos, one a day back from today, 1,000 views each except the ones given in "big"
+create function pg_temp.scan(big jsonb) returns int language sql as $$
+  select upsert_tracked_videos(jsonb_agg(jsonb_build_object(
+    'library_id', '11111111-1111-1111-1111-11111111191a', 'account_id', '55555555-5555-5555-5555-55555555591a', 'platform', 'youtube',
+    'platform_id', 'TESTal' || lpad(i::text, 5, '0'), 'format', 'short', 'url', 'https://www.youtube.com/shorts/TESTal' || lpad(i::text, 5, '0'),
+    'title', 'TEST video ' || i, 'published_at', to_char((now() - (i || ' days')::interval) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+    'stats', jsonb_build_object('views', coalesce((big->>i::text)::bigint, 1000)))))
+  from generate_series(0, 39) i
+$$;
+create function pg_temp.alerts91() returns bigint language sql as $$
+  select count(*) from alerts where library_id = '11111111-1111-1111-1111-11111111191a'
+$$;
+-- First scan: eight "outliers" (old and new) in the back catalogue, but no baseline yet
+select pg_temp.check(pg_temp.scan('{"1":9000,"2":8000,"3":7000,"4":6000,"5":5000,"20":50000,"30":40000,"35":30000}') = 40, 'v0.9.1: the first scan of a channel stores its videos');
+select pg_temp.check(pg_temp.alerts91() = 0, 'v0.9.1: the first scan records the baseline and raises no alerts');
+-- Second run: the same old outliers, and five recent ones
+select pg_temp.scan('{"1":9100,"2":8100,"3":7100,"4":6100,"5":5100,"20":50000,"30":40000,"35":30000}');
+select pg_temp.check(pg_temp.alerts91() = 3, 'v0.9.1: a later run raises at most 3 alerts for a creator');
+select pg_temp.check((select array_agg(v.platform_id order by a.ratio desc) from alerts a join videos v on v.id = a.video_id where a.library_id = '11111111-1111-1111-1111-11111111191a')
+  = '{TESTal00001,TESTal00002,TESTal00003}', 'v0.9.1: the best three, highest first');
+select pg_temp.check((select count(*) from alerts a join videos v on v.id = a.video_id where a.library_id = '11111111-1111-1111-1111-11111111191a' and v.published_at < now() - interval '14 days') = 0,
+  'v0.9.1: videos older than 14 days never alert');
+-- Third run: the two recent outliers left get their alerts; the three made already are kept (ratio can rise)
+select pg_temp.scan('{"1":20000,"2":8200,"3":7200,"4":6200,"5":5200,"20":50000,"30":40000,"35":30000}');
+select pg_temp.check(pg_temp.alerts91() = 5, 'v0.9.1: the next run alerts the rest, still within the limit');
+select pg_temp.check((select a.ratio from alerts a join videos v on v.id = a.video_id where v.platform_id = 'TESTal00001') >= 19, 'v0.9.1: an alert already made keeps the higher ratio');
+-- A single new reading (one save or refresh) of an old video: no alert; of a new one: an alert
+insert into video_stats (library_id, video_id, views, source) select library_id, id, 90000, 'api' from videos where platform_id = 'TESTal00025';
+select pg_temp.check(pg_temp.alerts91() = 5, 'v0.9.1: a reading of an old video raises nothing');
+insert into video_stats (library_id, video_id, views, source) select library_id, id, 90000, 'api' from videos where platform_id = 'TESTal00000';
+select pg_temp.check(pg_temp.alerts91() = 6, 'v0.9.1: a reading of a recent video still raises one');
+-- A batch of readings in one request (like the daily refresh) is held to 3 new alerts per creator too
+delete from alerts where library_id = '11111111-1111-1111-1111-11111111191a';
+insert into video_stats (library_id, video_id, views, source) select library_id, id, 60000, 'api' from videos where account_id = '55555555-5555-5555-5555-55555555591a' and published_at > now() - interval '4 days 12 hours';
+select pg_temp.check(pg_temp.alerts91() = 3, 'v0.9.1: many readings in one request still make at most 3 alerts');
+-- Picking alerts on its own (a request of its own) does nothing
+delete from alerts where library_id = '11111111-1111-1111-1111-11111111191a';
+select pg_temp.check(pick_scan_alerts(array['55555555-5555-5555-5555-55555555591a']::uuid[]) = 0, 'v0.9.1: picking alerts outside a scan does nothing');
+-- The extension's first send of a TikTok profile (old and new videos, some far above the rest) raises nothing either
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select record_creator_stats(jsonb_build_object('library_id', '11111111-1111-1111-1111-11111111191a', 'platform', 'tiktok', 'handle', 'made.up.alerts', 'track', true,
+  'items', (select jsonb_agg(jsonb_build_object('platform_id', (7410000000000000000 + i)::text, 'published_at', to_char((now() - (i || ' days')::interval) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+    'views', case when i < 6 then 80000 + i else 1000 end)) from generate_series(0, 29) i)));
+select pg_temp.check((select count(*) from alerts a join videos v on v.id = a.video_id where v.platform = 'tiktok' and a.library_id = '11111111-1111-1111-1111-11111111191a') = 0,
+  'v0.9.1: the first send from a profile page raises no alerts');
+-- A second send 31 minutes later (made-up: earlier readings moved back) picks at most 3, best first
+reset role;
+update video_stats set taken_at = taken_at - interval '31 minutes' where library_id = '11111111-1111-1111-1111-11111111191a' and video_id in (select id from videos where platform = 'tiktok');
+set role authenticated;
+select record_creator_stats(jsonb_build_object('library_id', '11111111-1111-1111-1111-11111111191a', 'platform', 'tiktok', 'handle', 'made.up.alerts',
+  'items', (select jsonb_agg(jsonb_build_object('platform_id', (7410000000000000000 + i)::text, 'views', case when i < 6 then 90000 + i * 1000 else 1000 end)) from generate_series(0, 29) i)));
+select pg_temp.check((select array_agg(v.platform_id order by a.ratio desc) from alerts a join videos v on v.id = a.video_id where v.platform = 'tiktok' and a.library_id = '11111111-1111-1111-1111-11111111191a')
+  = '{7410000000000000005,7410000000000000004,7410000000000000003}', 'v0.9.1: a later send from the page alerts the best 3');
+reset role;
+delete from libraries where id = '11111111-1111-1111-1111-11111111191a';
 
 select 'ALL ROLE TESTS PASSED' as result;
 

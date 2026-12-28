@@ -1,3 +1,4 @@
+import { aiErrorMessage } from '@vl/core';
 import { sb } from './client';
 import { tagName } from './model';
 
@@ -11,7 +12,7 @@ export async function askTagSuggestions(videoId: string): Promise<{ suggestions:
   try {
     const { data, error } = await sb().functions.invoke('suggest-tags', { body: { videoId } });
     if (error || !data) return { suggestions: [], note: 'Tag suggestions failed' };
-    const note = typeof data.note === 'string' ? data.note : undefined;
+    const note = typeof data.note === 'string' ? aiErrorMessage(data.note, data.code) : undefined;
     return { suggestions: Array.isArray(data.suggestions) ? data.suggestions : [], note, limited: !!note && /limit|daily|tomorrow/i.test(note) };
   } catch { return { suggestions: [], note: 'Tag suggestions failed' }; }
 }

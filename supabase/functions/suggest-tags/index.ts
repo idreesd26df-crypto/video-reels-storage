@@ -64,7 +64,7 @@ ${about.replace(/<\/?video>/gi, '')}
     if (code !== 'PGRST202') return json({ suggestions: [], note: code === 'VL429' ? (e as Error).message : 'Could not check the AI limit' });
   }
   const answer = await askGemini(prompt, { key, model: Deno.env.get('GEMINI_MODEL'), base: Deno.env.get('GEMINI_API_BASE'), temperature: 0.2, timeoutMs: 15000 });
-  if (!answer.text) return json({ suggestions: [], note: answer.note });
+  if (!answer.text) return json({ suggestions: [], note: answer.note, code: answer.code });
   const text = answer.text;
   let parsed: unknown = [];
   try { parsed = JSON.parse(text); } catch { /* keep empty */ }

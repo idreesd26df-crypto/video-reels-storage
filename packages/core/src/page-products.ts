@@ -87,10 +87,77 @@ function keyOf(url: string): string {
   try { const u = new URL(url); return tiktokProductId(u) ?? `${u.hostname.replace(/^www\./, '')}${u.pathname}${u.search}`.toLowerCase(); } catch { return url; }
 }
 
-/** Adds a product once (by link, else by name), up to MAX. */
+// Words a shop card or a description chip adds after a product's name: its stock status
+const STATUS_TAIL = /(?:^|[\s\-–—|•·,:(])(unavailable|not available|currently unavailable|available|in stock|out of stock|sold out|limited stock|low stock|only \d+ left|pre-?order|back ?order(ed)?|on sale|free shipping|free delivery)\)?\s*$/i;
+// A web address written as text: with or without https://, or a bare shop domain ("homedepot.com/p/…")
+const URL_TEXT = /(?:https?:\/\/|www\.)\S+|\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:com|net|org|co|io|shop|store|us|uk|au|ca|de|fr|in|pk|me|app|to|ly|it)(?:\.[a-z]{2})?(?:\/\S*)?/gi;
+const squash = (t: string) => t.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * A product's name without what the page adds around it: web addresses, a stock status ("Unavailable", "In stock") and
+ * the shop's own name at the end ("Home Depot" for homedepot.com). Answers the tidy name and the shop words it removed.
+ */
+export function cleanProductTitle(raw: string, url?: string | null): { name: string; store: string | null } {
+  let t = raw.replace(URL_TEXT, ' ').replace(/\s+/g, ' ').trim();
+  let host = '';
+  try { host = url ? new URL(url).hostname.toLowerCase().replace(/^(www|m|shop|store)\./, '') : ''; } catch { host = ''; }
+  const stores = new Set<string>();
+  if (host) {
+    const label = host.replace(/\.myshopify\.com$/, '').split('.').filter((x) => !/^(com|net|org|co|au|uk|ca|de|in|pk|us|shop|store)$/.test(x)).pop();
+    if (label) stores.add(squash(label));
+    const named = url ? shopNameFromUrl(url) : null;
+    if (named) stores.add(squash(named));
+  }
+  let store: string | null = null;
+  for (let guard = 0; guard < 6; guard++) {
+    const before = t;
+    t = t.replace(STATUS_TAIL, '').replace(/[\s\-–—|•·,:(]+$/, '').trim();
+    if (stores.size) {
+      const words = t.split(' ');
+      for (let k = Math.min(4, words.length - 1); k >= 1; k--) {
+        const tail = words.slice(-k).join(' ');
+        if (stores.has(squash(tail))) { store = store ?? tail.replace(/^[\s\-–—|•·,:(]+|[\s\-–—|•·,:)]+$/g, ''); t = words.slice(0, -k).join(' ').replace(/[\s\-–—|•·,:(]+$/, '').trim(); break; }
+      }
+    }
+    if (t === before) break;
+  }
+  // Never strip a name down to nothing
+  return { name: t || raw.replace(URL_TEXT, ' ').replace(/\s+/g, ' ').trim() || raw.trim(), store };
+}
+
+/** A product link's shop and page, without www, query or trailing slash ("homedepot.com/p/husky-…/329846950"). */
+function pageKey(url: string): string | null {
+  try { const u = new URL(url); return tiktokProductId(u) ?? `${u.hostname.replace(/^(www|m)\./, '')}${u.pathname.replace(/\/+$/, '')}`.toLowerCase(); } catch { return null; }
+}
+
+/** The same product listed twice: same shop page, same name (ignoring case, spaces and punctuation), or a link-less entry whose name starts the other's. */
+function sameProduct(a: ProductRead, b: ProductRead): boolean {
+  if (a.id === b.id) return true;
+  if (a.url && b.url && pageKey(a.url) === pageKey(b.url)) return true;
+  const ta = squash(a.name), tb = squash(b.name);
+  if (!ta || !tb) return false;
+  if (ta === tb) return true;
+  const [short, long] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+  // One name the start of the other ("…Flashlight" and "…Flashlight Black Edition") is the same product only when one
+  // entry has no link of its own: "Camp Lantern" and "Camp Lantern Bag" with two shop pages are two products
+  return short.length >= 12 && long.startsWith(short) && (!a.url || !b.url);
+}
+
+/** One entry from two of the same product: the first (cleaner) one, with what only the second had. */
+function merge(a: ProductRead, b: ProductRead): ProductRead {
+  const na = squash(a.name), nb = squash(b.name);
+  const name = nb.length >= 3 && nb.length < na.length && na.startsWith(nb) ? b.name : a.name;
+  // The same shop written two ways ("Madeupdepot" from the address, "Made-up Depot" as the page wrote it): the page's
+  const merchant = a.merchant && b.merchant && squash(a.merchant) === squash(b.merchant) && b.merchant.split(/[\s-]+/).length > a.merchant.split(/[\s-]+/).length
+    ? b.merchant : a.merchant ?? b.merchant ?? null;
+  return { ...a, id: a.url ? a.id : b.id, name, url: a.url || b.url, price: a.price ?? b.price, merchant, image: a.image ?? b.image ?? null };
+}
+
+/** Adds a product once (the same product again fills in what the first one lacked), up to MAX. */
 function push(out: ProductRead[], p: ProductRead) {
+  const i = out.findIndex((o) => sameProduct(o, p));
+  if (i >= 0) { out[i] = merge(out[i]!, p); return; }
   if (out.length >= MAX) return;
-  if (out.some((o) => o.id === p.id || (o.url === p.url) || (!o.url && o.name.toLowerCase() === p.name.toLowerCase()))) return;
   out.push(p);
 }
 
@@ -183,13 +250,14 @@ export function readYouTubeProducts(doc: Document, url: URL): ProductRead[] {
       const texts = notChrome(pieces(item));
       const name = (textOf(item, YT_TITLE) && !CHROME_WORDS.test(textOf(item, YT_TITLE)!) ? textOf(item, YT_TITLE) : null) ?? nameOf(texts) ?? (a?.getAttribute('aria-label') || null) ?? (link ? productNameFromUrl(link) : null);
       if (!name) continue;
+      const tidy = cleanProductTitle(name, link);
       // The price box without struck-through (old) prices
       const priceBox = YT_PRICE.map((sel) => item.querySelector(sel)).find(Boolean);
       const priceTexts = priceBox ? pieces(priceBox) : [];
       const price: PriceRead | null = priceOf(priceTexts) ?? priceTexts.map(findPrice).find(Boolean) ?? priceOf(texts);
       const merchantRaw = textOf(item, YT_MERCHANT);
-      const merchant = merchantRaw && merchantRaw !== name && !findPrice(merchantRaw) ? merchantRaw.slice(0, 120) : (link ? shopNameFromUrl(link) : null);
-      push(out, { id: link ? keyOf(link) : `yt:${name.toLowerCase()}`, name: name.slice(0, 200), url: link ?? '', price, merchant, image: httpsImage(item), source: 'youtube_page' });
+      const merchant = merchantRaw && merchantRaw !== name && !findPrice(merchantRaw) ? merchantRaw.slice(0, 120) : (tidy.store ?? (link ? shopNameFromUrl(link) : null));
+      push(out, { id: link ? keyOf(link) : `yt:${tidy.name.toLowerCase()}`, name: tidy.name.slice(0, 200), url: link ?? '', price, merchant, image: httpsImage(item), source: 'youtube_page' });
     }
     // 2. Shop links in the description
     for (const box of youtubeDescriptions(scope)) {
@@ -203,8 +271,9 @@ export function readYouTubeProducts(doc: Document, url: URL): ProductRead[] {
         if (!looksLikeShopLink(href) && !(shortener && named)) continue;
         const link = cleanProductUrl(href);
         if (!link) continue;
-        const name = named ?? `${shopNameFromUrl(link) ?? 'Shop'} link`;
-        push(out, { id: keyOf(link), name: name.slice(0, 200), url: link, price: findPrice(lineAround(a)), merchant: shopNameFromUrl(link), image: null, source: 'youtube_description' });
+        const tidy = named ? cleanProductTitle(named, link) : null;
+        const name = tidy?.name ?? `${shopNameFromUrl(link) ?? 'Shop'} link`;
+        push(out, { id: keyOf(link), name: name.slice(0, 200), url: link, price: findPrice(lineAround(a)) ?? (named ? findPrice(named) : null), merchant: tidy?.store ?? shopNameFromUrl(link), image: null, source: 'youtube_description' });
       }
     }
     return out;
@@ -264,10 +333,13 @@ export function readInstagramProducts(doc: Document, url: URL): ProductRead[] {
           }
         }
         const texts = notChrome(pieces(card));
-        const name = nameOf(texts) ?? (a.getAttribute('aria-label') || null) ?? productNameFromUrl(link.url);
-        if (!name) continue;
-        const rest = texts.filter((t) => t !== name && !findPrice(t) && /\p{L}{2,}/u.test(t));
-        const merchant = rest[0]?.slice(0, 120) ?? (/(^|\.)instagram\.com$/.test(new URL(link.url).hostname) ? null : shopNameFromUrl(link.url));
+        const rawName = nameOf(texts) ?? (a.getAttribute('aria-label') || null) ?? productNameFromUrl(link.url);
+        if (!rawName) continue;
+        const onIg = /(^|\.)instagram\.com$/.test(new URL(link.url).hostname);
+        const tidy = cleanProductTitle(rawName, onIg ? null : link.url);
+        const name = tidy.name;
+        const rest = texts.filter((t) => t !== rawName && !findPrice(t) && /\p{L}{2,}/u.test(t) && !STATUS_TAIL.test(` ${t}`));
+        const merchant = rest[0]?.slice(0, 120) ?? tidy.store ?? (onIg ? null : shopNameFromUrl(link.url));
         push(out, { id: link.key, name: name.slice(0, 200), url: link.url, price: priceOf(texts) ?? texts.map(findPrice).find(Boolean) ?? null, merchant, image: httpsImage(card), source: 'instagram_page' });
       }
     }

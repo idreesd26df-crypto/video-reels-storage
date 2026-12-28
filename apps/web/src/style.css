@@ -435,11 +435,13 @@ kbd { font: 500 11px/1 var(--mono); padding: 2px 5px; border-radius: 5px; backgr
 .sheet-grab { display: none; }
 .week { display: grid; gap: var(--s3); }
 .week-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-.week-grid { display: grid; grid-template-columns: 120px repeat(7, minmax(120px, 1fr)); min-width: 980px; border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); }
+.week-grid { display: grid; grid-template-columns: minmax(136px, 168px) repeat(7, minmax(120px, 1fr)); min-width: 1020px; border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); }
 .week-grid > div { border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 6px; min-height: 64px; display: grid; gap: 4px; align-content: start; }
 .week-head { background: var(--surface-2); font-size: 12px; font-weight: 650; color: var(--text-2); min-height: 0 !important; }
 .week-today { background: var(--accent-soft) !important; color: var(--accent); }
 .week-person { font-weight: 600; font-size: 13px; display: flex !important; align-items: center; gap: 6px; }
+/* 0.9.1: a person's name wraps onto a second line (whole words) instead of being cut to "Muhamm…"; cut only past 3 lines */
+.week-name { min-width: 0; white-space: normal; overflow-wrap: break-word; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .week-item { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 6px 8px; border-radius: var(--r-sm); background: var(--surface-2); border-left: 3px solid var(--text-3); font-size: 12px; line-height: 1.35; cursor: pointer; overflow-wrap: anywhere; }
 .week-item:focus-visible { box-shadow: var(--focus); }
 .week-item.stage-saved { border-left-color: var(--text-3); } .week-item.stage-scripted { border-left-color: var(--accent); }
@@ -521,7 +523,7 @@ kbd { font: 500 11px/1 var(--mono); padding: 2px 5px; border-radius: 5px; backgr
   .stats dt { font-size: 10px; letter-spacing: .02em; }
   .stats dd { font-size: 15px; }
 }
-.week-grid { grid-template-columns: 112px repeat(7, minmax(104px, 1fr)); min-width: 840px; }
+.week-grid { grid-template-columns: minmax(128px, 152px) repeat(7, minmax(104px, 1fr)); min-width: 880px; }
 .week-grid > div { min-width: 0; }
 .week-item { min-width: 0; }
 /* Account: Switch account and Sign out (0.8.2) */

@@ -29,6 +29,25 @@ export function friendlyError(e: unknown): string {
   const raw = (e instanceof Error ? e.message : typeof e === 'string' ? e : (e as { message?: unknown } | null)?.message ? String((e as { message: unknown }).message) : '').trim();
   if (!raw) return 'Something went wrong. Try again.';
   if (raw === SIGNED_OUT || raw === UNREACHABLE) return raw;
+  if (AI_BUSY_RAW.test(raw)) return AI_BUSY_TEXT;
   for (const [re, words] of RULES) if (re.test(raw)) return words;
   return raw.length > 200 ? `${raw.slice(0, 199)}…` : raw;
+}
+
+/** The code the server functions send when the shared AI stayed busy after its retries (see supabase/functions/_shared/gemini.ts). */
+export const AI_BUSY_CODE = 'ai_busy';
+export const AI_BUSY_TEXT = 'The AI is busy right now. Try again in a minute.';
+const AI_BUSY_RAW = /\bGemini answered (429|50[0-4])\b|\bmodel is overloaded\b|\bAI is busy\b|\bRESOURCE_EXHAUSTED\b/i;
+
+/**
+ * An AI error in plain words: the busy code, or a raw "Gemini answered 503" (also inside a longer message such as
+ * "No AI is ready yet ... (Gemini: Gemini answered 503)"), becomes one plain sentence. Anything else is kept as it was,
+ * so a daily-limit note or "add a key" hint still reads as written.
+ */
+export function aiErrorMessage(e: unknown, code?: unknown): string {
+  if (code === AI_BUSY_CODE) return AI_BUSY_TEXT;
+  const raw = (e instanceof Error ? e.message : typeof e === 'string' ? e : (e as { message?: unknown } | null)?.message ? String((e as { message: unknown }).message) : '').trim();
+  if ((e as { code?: unknown } | null)?.code === AI_BUSY_CODE) return AI_BUSY_TEXT;
+  if (AI_BUSY_RAW.test(raw)) return AI_BUSY_TEXT;
+  return raw || 'Something went wrong. Try again.';
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ClipboardPaste, Inbox, Sparkles, Check, ChevronDown, WifiOff, Mic, AlertCircle, Clock, RotateCcw, X, ExternalLink, Info } from 'lucide-react';
-import { orFallback, savingLine } from '@vl/core';
+import { aiErrorMessage, orFallback, savingLine } from '@vl/core';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { canEdit, useSession } from '../lib/session';
@@ -251,7 +251,7 @@ export function SuggestTags({ videoId, libraryId }: { videoId: string; libraryId
     for (let i = 0; i < 4; i++) {
       const { data, error } = await sb().functions.invoke('suggest-tags', { body: { videoId } });
       if (error || !data) { toast('Tag suggestions failed', 'error'); break; }
-      if (data.suggestions?.length || !/no title/.test(data.note ?? '')) { setList(data.suggestions ?? []); if (data.note) toast(data.note); break; }
+      if (data.suggestions?.length || !/no title/.test(data.note ?? '')) { setList(data.suggestions ?? []); if (data.note) toast(aiErrorMessage(data.note, data.code), data.code === 'ai_busy' ? 'error' : 'info'); break; }
       await new Promise((r) => setTimeout(r, 1500));
       if (i === 3) { setList([]); toast('No title or caption yet, so no suggestions. Try again in a minute.'); }
     }

@@ -34,13 +34,13 @@ export interface PanelDeps {
 }
 
 export const CREATOR_CSS = `
-  .statsbtn { all: initial; box-sizing: border-box; position: fixed; right: var(--vl-right, 20px); bottom: 144px; z-index: 2147483647; display: inline-flex; align-items: center; gap: 6px;
+  .statsbtn { all: initial; box-sizing: border-box; position: fixed; right: var(--vl-right, 20px); left: var(--vl-left, auto); bottom: 144px; z-index: 2147483647; display: inline-flex; align-items: center; gap: 6px;
     height: 32px; padding: 0 12px; max-width: min(320px, calc(100vw - 40px)); font: 600 12px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #0f766e; background: #fff;
     border-radius: 999px; cursor: pointer; box-shadow: 0 6px 18px rgba(0,0,0,.18), inset 0 0 0 1.5px #5eead4; white-space: nowrap; }
   .statsbtn span { overflow: hidden; text-overflow: ellipsis; }
   .statsbtn:hover { background: #f0fdfa; }
   .statsbtn:focus-visible, .cpanel button:focus-visible, .cpanel select:focus-visible, .cpanel input:focus-visible, .cpanel a:focus-visible { outline: 3px solid #5eead4; outline-offset: 2px; }
-  .cpanel { all: initial; box-sizing: border-box; position: fixed; right: 20px; bottom: 188px; z-index: 2147483647; width: min(680px, calc(100vw - 40px));
+  .cpanel { all: initial; box-sizing: border-box; position: fixed; right: var(--vl-right, 20px); left: var(--vl-left, auto); bottom: 188px; z-index: 2147483647; width: min(680px, calc(100vw - 40px));
     max-height: min(720px, calc(100vh - 220px)); display: flex; flex-direction: column; border-radius: 16px; background: #fff; color: #1c1c28;
     font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; box-shadow: 0 18px 48px rgba(20,10,80,.28), 0 0 0 1px rgba(0,0,0,.06); overflow: hidden; }
   .cpanel * { box-sizing: border-box; font: inherit; }

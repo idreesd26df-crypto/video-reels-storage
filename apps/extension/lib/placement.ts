@@ -31,3 +31,66 @@ export function shortTitle(t: string | undefined | null, max = 28): string {
   // Whole words and whole hashtags only (a title ending "…saw… #carterpcstech #shorts" never shows "#c")
   return cutText(tidyHashtags(t ?? ''), max);
 }
+
+/** The bottom-right corner the page buttons use when nothing is in the way (Save at 96px, Tag/Products above it). */
+export const CORNER_STACK = { right: 20, bottom: 96, width: 320, height: 132 };
+
+/**
+ * True for a box that looks like a page's right-side column (TikTok's Comments / Creator videos panel next to the
+ * video): tall, not most of the page wide, and reaching the right edge.
+ */
+export function looksLikeSideColumn(b: Box, viewport: { width: number; height: number }): boolean {
+  return b.width >= 200 && b.width <= viewport.width * 0.65 && b.height >= viewport.height * 0.5
+    && b.left >= viewport.width * 0.3 && b.right >= viewport.width - 64 && b.bottom > viewport.height - CORNER_STACK.bottom - CORNER_STACK.height;
+}
+
+/**
+ * Where the bottom-right button stack should go so it doesn't cover a side panel: `{ right }` just left of the panel,
+ * `{ left }` at the left edge when there isn't room beside the panel, or null when nothing overlaps the corner.
+ */
+export function avoidSidePanel(panels: Box[], viewport: { width: number; height: number }, stack = CORNER_STACK): { right: number } | { left: number } | null {
+  const area = { left: viewport.width - stack.right - stack.width, right: viewport.width - stack.right,
+    top: viewport.height - stack.bottom - stack.height, bottom: viewport.height - stack.bottom };
+  const hits = panels.filter((p) => p.width > 0 && p.height > 0 && p.left < area.right && p.right > area.left && p.top < area.bottom && p.bottom > area.top);
+  if (!hits.length) return null;
+  const edge = Math.min(...hits.map((p) => p.left));
+  const right = Math.round(viewport.width - edge + 16);
+  // Not enough room beside the panel for the widest button: the left edge of the page instead
+  if (viewport.width - right - stack.width < 8) return { left: 16 };
+  return { right };
+}
+
+const toBox = (r: DOMRect | Box): Box => ({ top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height });
+
+/**
+ * Right-side panels open on the page now: TikTok's comments / browse column (found by its data-e2e names), and any
+ * side column under the button corner (found by what is under it). `skip` is the extension's own element.
+ */
+export function sidePanels(doc: Document, viewport: { width: number; height: number }, skip: Element | null, stack = CORNER_STACK): Box[] {
+  const out: Box[] = [];
+  const seen = new Set<Element>();
+  // From an element up to the outermost box that still looks like the side column (a list inside the column is one too)
+  const add = (start: Element | null) => {
+    let found: Box | null = null;
+    for (let n = start, depth = 0; n && n !== doc.body && n !== doc.documentElement && depth < 25; n = n.parentElement, depth++) {
+      if (seen.has(n)) break;
+      seen.add(n);
+      const b = toBox(n.getBoundingClientRect());
+      if (looksLikeSideColumn(b, viewport)) found = b;
+    }
+    if (found) out.push(found);
+  };
+  // TikTok names its comments panel and list with data-e2e ("comment-list", "comment-level-1", "browse-comment" …)
+  Array.from(doc.querySelectorAll('[data-e2e*="comment"], [data-e2e*="browse-video"], [class*="CommentContainer"], [class*="CommentListContainer"]')).slice(0, 6).forEach(add);
+  // Whatever sits under the corner where the buttons go
+  if (typeof doc.elementsFromPoint === 'function') {
+    const x1 = viewport.width - stack.right - 12, x2 = viewport.width - stack.right - stack.width / 2;
+    const y1 = viewport.height - stack.bottom - 20, y2 = viewport.height - stack.bottom - stack.height + 12;
+    for (const [x, y] of [[x1, y1], [x1, y2], [x2, y1]] as const) {
+      if (x < 0 || y < 0) continue;
+      const under = doc.elementsFromPoint(x, y).find((e) => e !== skip && !(skip && skip.contains(e)));
+      add(under ?? null);
+    }
+  }
+  return out;
+}

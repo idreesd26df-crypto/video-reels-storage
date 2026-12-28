@@ -7,7 +7,7 @@ import { BAG_ICON, openPickPanel, openProductPanel, PRODUCT_CSS, productButtonLa
 import { openQuickPanel, PANEL_CSS } from '../lib/page-panel';
 import { profilePage, trackLabel } from '../lib/profile-page';
 import { knownLabel, outcomeText } from '../lib/menus';
-import { playerPlacement, shortTitle } from '../lib/placement';
+import { avoidSidePanel, CORNER_STACK, playerPlacement, shortTitle, sidePanels } from '../lib/placement';
 import { ACCOUNT_KEY, accountIdOf as accountId } from '../lib/page-account';
 import { askExtension, claimPage, contextAlive, HOST_ID, NO_ANSWER, OWNER_ATTR, ownsPage, removeStaleButtons, saveOutcomeFrom, UPDATED } from '../lib/runtime';
 
@@ -146,7 +146,22 @@ export default defineContentScript({
     function place() {
       const here = new URL(location.href);
       const watch = /(^|\.)youtube\.com$/.test(here.hostname) && here.pathname === '/watch' && mode === 'save';
-      if (!watch) { placed = null; if (placedAt) { VARS.forEach((v) => host.style.removeProperty(v)); placedAt = ''; syncProdBtn(); } return; }
+      if (!watch) {
+        placed = null;
+        // 0.9.1: bottom right, unless a side panel (TikTok's comments / creator videos) is open there: then beside it
+        const vp = { width: window.innerWidth, height: window.innerHeight };
+        const widest = Math.max(0, ...[btn, tagBtn, prodBtn, statsBtn].filter((b) => !b.hidden).map((b) => b.getBoundingClientRect().width));
+        const stack = { ...CORNER_STACK, width: Math.min(CORNER_STACK.width, Math.max(160, Math.ceil(widest) || CORNER_STACK.width)) };
+        const away = avoidSidePanel(sidePanels(document, vp, host, stack), vp, stack);
+        const side: Record<string, string> = !away ? {} : 'right' in away ? { '--vl-right': `${away.right}px` } : { '--vl-left': `${away.left}px`, '--vl-right': 'auto' };
+        const key = JSON.stringify(side);
+        if (key !== placedAt) {
+          VARS.forEach((v) => host.style.removeProperty(v));
+          for (const [k, v] of Object.entries(side)) host.style.setProperty(k, v);
+          placedAt = key; syncProdBtn();
+        }
+        return;
+      }
       const el = document.getElementById('movie_player') ?? document.querySelector('ytd-watch-flexy #player');
       const r = el?.getBoundingClientRect();
       const p = playerPlacement(r ? { top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null, { width: window.innerWidth, height: window.innerHeight });
@@ -285,7 +300,7 @@ export default defineContentScript({
       const step = tagBtn.hidden ? 48 : 88;
       if (placed && 'top' in placed) Object.assign(prodBtn.style, { top: `${placed.top + step}px`, bottom: 'auto', left: 'var(--vl-left, auto)', right: 'auto' });
       else if (placed) Object.assign(prodBtn.style, { top: 'auto', bottom: `${placed.bottom + step}px`, left: 'var(--vl-left, auto)', right: 'auto' });
-      else Object.assign(prodBtn.style, { top: 'auto', left: '', right: '', bottom: tagBtn.hidden ? '144px' : '184px' });
+      else Object.assign(prodBtn.style, { top: 'auto', left: 'var(--vl-left, auto)', right: 'var(--vl-right, 20px)', bottom: tagBtn.hidden ? '144px' : '184px' });
       if (prodBtn.dataset.state !== 'busy' && prodBtn.dataset.state !== 'done') {
         prodBtn.innerHTML = `${BAG_ICON}<span></span>`;
         prodBtn.querySelector('span')!.textContent = pickList() ? productsButtonLabel(products) : productButtonLabel(products);

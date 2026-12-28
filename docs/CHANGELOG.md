@@ -1,5 +1,48 @@
 # Video Library changelog
 
+## 0.9.1 (web app, extension and Android app), December 2026
+
+Fixes found by testing in a real browser:
+- **"Gemini answered 503".** When the free AI is busy (Gemini answers 429, 500, 502, 503 or 504, or doesn't answer),
+  the server now tries again up to 3 times (about 0.8 s, 2 s and 4 s apart, a little random, following Gemini's
+  Retry-After when it sends one, and never waiting more than 10 s in all). If it is still busy, **Make my version**, the
+  **UGC brief** and **Suggest tags** say "The AI is busy right now. Try again in a minute." (code `ai_busy`) instead of
+  the raw status. The web app shows the same sentence for an older server's "Gemini answered 503" and for the AI
+  breakdown with your own key. A wrong key or model name still shows its status, so you can fix it.
+- **29 alerts at once after tracking a channel.** Tracking a new creator compared every video of its back catalogue
+  with the others read in the same scan. Now the first scan of a creator only records a baseline and raises no alerts.
+  After that, an outlier alert needs a video published (or, when the date is unknown, first seen) in the last 14 days,
+  and each creator gets at most 3 new alerts per run, the highest first. The same holds for **Send stats to
+  Competitors** from a TikTok or Instagram profile. Alerts you already have are kept.
+- **Engagement "0.0%".** A video with 12.2M views and 3.24K likes showed 0.0%. Engagement now shows 1% or more with one
+  decimal (9.0%, 12.3%), 0.1–1% with two (0.35%), below 0.1% with two significant digits (0.027%), exactly 0 as 0%, and
+  unknown as "—": in the extension's Creator stats panel and the web app's Library cards and creator pages.
+- **Instagram profile showed Posts "—" and Following "—".** Instagram's new profile header has no list items, so its
+  counts ran together ("32,326 posts266m followers195 following") and only the followers (from the exact number in
+  its title) were read. Posts, followers and following are now read wherever they sit in the header (any case of
+  k/m/b, commas, simple local digits), and anything the header hasn't shown yet comes from the page description when
+  it is this profile's.
+- **Save buttons over TikTok's comments.** On a TikTok video with the comments / creator videos panel open, the Save
+  and "+ Tag & note" buttons sat on top of it. They now move just left of the panel (or to the left edge when there is
+  no room) and go back to the corner when it closes. Instagram reel windows are unchanged.
+- **YouTube products listed twice, one with the link in its name.** A product on the shelf and the same product in the
+  description ("… Flashlight Unavailable Home Depot homedepot.com/p/…?srsltid=…") are now one entry. Names lose web
+  addresses, stock words (Unavailable, In stock, Sold out…) and the shop's own name at the end; product links lose
+  click tracking (srsltid, utm_*, gclid, fbclid, gbraid, wbraid, gad_source, fp=ggl, source=shoppingads and the
+  like) but keep the product page and its ids; the same product (same page, or the same name ignoring case, spaces and
+  punctuation) is listed once, keeping the cleaner name and the price and shop from either. Instagram product tags too.
+- **Week plan cut names to "Muhamm…".** Names now wrap onto a second line in a wider column.
+
+Deploy, in this order:
+1. Run `20270102000012_v091_alert_limits.sql` in the Supabase SQL editor (safe to run twice; it only replaces
+   functions and the outlier trigger, and deletes nothing).
+2. Deploy the functions from the 0.9.1 folder: `ai-assist.js` and `suggest-tags.js` (JWT settings unchanged).
+   `track-accounts` and `enrich-video` have no changes.
+3. Upload the web build (`video-library-web-0.9.1.zip`) to Pages; `/download` then has the 0.9.1 extension and APK.
+4. Load the new extension (unzip over the old folder, press reload on `chrome://extensions`, then reload open TikTok,
+   Instagram and YouTube tabs). The Android app has no changes besides its version (0.9.1, versionCode 13); installing
+   it is optional.
+
 ## 0.9.0 (web app, extension and Android app), December 2026
 
 Creator stats and sorting:

@@ -67,13 +67,13 @@ What's in v0.2:
    each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.9.0.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.9.1.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.9.0.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.9.1.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
@@ -203,6 +203,37 @@ Every build talks to one library only, so nobody pastes a Project URL or key, an
   is ignored and removed from the address).
 - Your own copy: put your Project URL and config worker address in `apps/web/.env.production`, `apps/extension/.env.production`
   (also `WXT_WEB_APP_URL`) and the `SUPABASE_URL` / `CONFIG_URL` defaults in `apps/android/build.sh`, then build.
+
+## Fixes from live testing (v0.9.1)
+- **Busy AI** (`supabase/functions/_shared/gemini.ts`): `askGemini` retries 429/500/502/503/504 and network failures up
+  to 3 times (0.8 s, 2 s, 4 s, up to 25% jitter; `Retry-After` honoured; at most 10 s of waiting in all, so the function
+  stays inside its time limit; a timeout isn't retried). Still busy: `{ code: 'ai_busy', note: 'The AI is busy right
+  now. Try again in a minute.' }`, sent by `ai-assist` (HTTP 503) and `suggest-tags`. The web app maps that code, and any
+  raw "Gemini answered 429/5xx" or "model is overloaded", to the same sentence (`aiErrorMessage` in
+  `packages/core/src/errors.ts`; `friendlyError` does too).
+- **Alert limits** (migration 12, `20270102000012_v091_alert_limits.sql`): the outlier trigger alerts only when the
+  creator already had 5 or more videos with readings from an earlier run (`account_has_baseline`), only for videos
+  published (or first seen, without a date) in the last 14 days, and at most 3 new alerts per creator per run. The two
+  scans (`upsert_tracked_videos` for the daily run and Check now, `record_creator_stats` for the extension) hold the
+  trigger back (`vl.defer_alerts`) and call `pick_scan_alerts(accounts)` at the end, which picks the best 3 by ratio.
+  Existing alerts are kept. Tested on local Postgres (`scripts/test-db.sh`).
+- **Engagement %** (`percent` in `creator-stats.ts`): ≥1% one decimal, 0.1–1% two decimals, <0.1% two significant
+  digits, 0 → "0%", unknown → "—".
+- **Instagram counts** (`readInstagramCreator`): header text is read piece by piece (no `li` needed), numbers before
+  posts / followers / following in any case of k/m/b, exact followers from the `title`, and missing ones from the page
+  description when it is this profile's (`og:url`, else "(@name)" in the description).
+- **Page buttons beside TikTok's comments** (`avoidSidePanel`, `sidePanels` in `apps/extension/lib/placement.ts`): a
+  right-side column over the bottom-right corner (found by TikTok's `data-e2e` comment names and by what is under the
+  corner) moves the button stack left of it through `--vl-right` / `--vl-left`.
+- **Products once** (`page-products.ts`): `cleanProductTitle` drops web addresses, stock words and the shop's name from
+  names; `cleanProductUrl` drops srsltid, gbraid, wbraid, gad_source, `_gl`, `fp=ggl`, `source=shoppingads` and the
+  like; entries with the same page or name (or a link-less one whose name starts another's) are merged.
+- **Week plan**: names wrap (`.week-name`) in a 128–168 px column.
+- Render check: `ICU_DATA=… CHROME=/path/to/chrome node e2e/render-v091.mjs` (the built extension on made-up TikTok video,
+  Instagram reel and profile pages: buttons beside the comments panel, unchanged on a reel window, the 2026 Instagram
+  header's counts); `e2e/render-v08.mjs` now also checks a long name on the Week plan.
+- Deploy: migration 12; functions `ai-assist` and `suggest-tags`; the web build; the extension. Android 0.9.1 (code 13)
+  has no code changes.
 
 ## Creator stats and sorting (v0.9.0)
 - **Reading what the page shows** (`packages/core/src/creator-stats.ts`, no fetching): `readTikTokCreator` reads TikTok's
