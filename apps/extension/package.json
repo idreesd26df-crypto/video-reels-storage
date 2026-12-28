@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.121.0",
-    "@vl/core": "0.1.0",
+    "@vl/core": "*",
     "dexie": "^4.4.0",
     "lucide-react": "^1.96.0",
     "react": "^19.1.0",
