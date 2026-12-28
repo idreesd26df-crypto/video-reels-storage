@@ -58,20 +58,20 @@ What's in v0.2:
 ### 1. Make the database (Supabase)
 1. Create a free project at supabase.com.
 2. Open **SQL Editor**. Paste and **Run** each file in `supabase/migrations/`, one at a time, in this order:
-   `20261224000001_core.sql`, `20261225000002_phases_2_to_5.sql`, `20261225000003_realtime_more.sql`, `20261225000004_v03.sql`, `20261227000005_v04_mobile.sql`, `20261228000006_v06_creator_tools.sql`, `20261229000007_v07_format_check.sql`, then `20261230000008_v08_ideas_products.sql`.
-   (Coming from v0.7: run only `20261230000008_v08_ideas_products.sql`. From v0.6: the last two. From v0.4 or v0.5: the last three. From v0.3: the last four. From v0.2: the last five.)
+   `20261224000001_core.sql`, `20261225000002_phases_2_to_5.sql`, `20261225000003_realtime_more.sql`, `20261225000004_v03.sql`, `20261227000005_v04_mobile.sql`, `20261228000006_v06_creator_tools.sql`, `20261229000007_v07_format_check.sql`, `20261230000008_v08_ideas_products.sql`, then `20261231000009_v082_resave.sql`.
+   (Coming from v0.8.0 or v0.8.1: run only `20261231000009_v082_resave.sql`. From v0.7: the last two. From v0.6: the last three. From v0.4 or v0.5: the last four. From v0.3: the last five. From v0.2: the last six.)
 3. **Authentication > Sign In / Providers**: Email is on. To let friends in without a confirmation email, turn off **Confirm email**.
 4. **Project Settings > API**: copy the **Project URL** and the **anon public** key. The apps never ask anyone for them: the Project URL is built into
    each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.8.1.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.8.2.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.8.1.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.8.2.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
@@ -201,6 +201,40 @@ Every build talks to one library only, so nobody pastes a Project URL or key, an
   is ignored and removed from the address).
 - Your own copy: put your Project URL and config worker address in `apps/web/.env.production`, `apps/extension/.env.production`
   (also `WXT_WEB_APP_URL`) and the `SUPABASE_URL` / `CONFIG_URL` defaults in `apps/android/build.sh`, then build.
+
+## Accounts and fixes from real use (v0.8.2)
+- **Extension accounts:** the popup's round account button (and the Settings tab and options page) shows the display name
+  (from `profiles.display_name`, read again every 10 minutes) and email, with **Switch account** and **Sign out**. Sign-out
+  is `scope: 'local'` (only this browser; the default revoked every device's login and did nothing offline) and removes the
+  stored login even when the library can't be reached. It drops everything cached for the account: libraries, "already
+  saved" answers, folders and tags, the popup's picked library, `defaultLibraryId`, pending details requests, TikTok profile
+  snapshot times and the notified-alerts list; the badge is cleared and open tabs reset their page button (they watch
+  `vl-account`). The same happens when supabase-js reports `SIGNED_OUT` (a login that can't be renewed), and the sign-in
+  screen then says the sign-in ran out. Google sign-in passes `prompt=select_account`, so Switch account can pick another
+  Google account (chrome.identity otherwise signs the last one straight back in).
+- **Outbox owners:** each queued save (extension IndexedDB, web localStorage) records the member who made it and is only
+  sent with that member's login; signed out, nothing is sent. Saves from before 0.8.2 go to whoever is signed in first.
+  Another account's waiting saves are counted ("held") but never listed, and can be removed on a shared computer.
+- **Who may send what:** the extension's background answers sign-in, sign-out, settings, AI keys and search only from its
+  own pages (popup, options page); scripts inside YouTube, TikTok and Instagram may only save, look up, tag and track.
+  Every message gets an answer (opening a tab that failed used to leave the caller waiting).
+- **Web accounts:** **Switch account** next to Sign out (sidebar; on phones under More and at the top of Settings). Sign-out
+  turns off this device's push subscription for the account, keeps unsent saves for it (asks once when some wait),
+  clears its remembered choices (`vl-web-library`, `vl-save-last`, `vl-assist-last`, `vl-last-folder`, pending invite),
+  signs out locally and reloads. The sign-in screen says who was signed out.
+- **Android:** after a key is saved the app asks `quick-save` with `{"whoami": true}` and shows "Connected as <name>
+  (a•••@example.com) · saves go to <library>". **Remove save key** (and pasting a different key while saves wait) asks
+  first, then removes the key, its waiting saves and the recent list. Version 0.8.2 (code 10), same signing key.
+- **Re-saving brings a video back** (`20261231000009_v082_resave.sql`): `save_video` and `save_link_core` un-archive a
+  removed video and turn a tracked competitor post into a saved one (saved by the member, in the Inbox for phone saves);
+  a note typed when saving again goes under the old one. The extension's "already saved" check ignores removed and
+  tracked-only videos, and a save of a video the Library already showed says "Already in".
+- **Plain words:** `friendlyError` (in `@vl/core`) for raw messages in the extension and in the web app's error toasts and
+  sign-in form. The popup no longer waits up to 30 s offline (the stored login is read after 4 s); the web app does the same
+  on start, and shows Try again instead of a spinner when the library list can't be read. Search, the toolbar count and
+  Track use the account's library right after sign-in.
+- Deploy: run `20261231000009_v082_resave.sql`, deploy `quick-save` (adds whoami; nothing else changes), upload the web
+  build, then the extension zip and APK on `/download`.
 
 ## Fixes from real use (v0.8.1)
 - **One current library:** `profiles.default_library_id` is the current library for every app. The web app opens it on

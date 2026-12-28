@@ -41,6 +41,18 @@
   </div>
 
   <div class="card" id="new">
+    <h2>New in 0.8.2</h2>
+    <ul style="margin:0;padding-left:22px">
+      <li><b>Sign out and Switch account in the extension:</b> the round button at the top right of the popup (and the Settings tab, and the settings page) shows who is signed in, with <b>Switch account</b> and <b>Sign out</b>. Google now shows its account list, so you can pick another Google account. Saves that hadn't sent yet stay for the account that made them and are never sent as someone else.</li>
+      <li><b>Saving a video again brings it back:</b> a video you removed from the Library, or one that came in from competitor tracking, said "Saved" but stayed hidden. Saving it now puts it back in the Library. The page button only says "Saved" for videos the Library shows.</li>
+      <li><b>Web app:</b> <b>Switch account</b> next to Sign out (on phones under More and in Settings). Signing out clears this browser's choices for that account and turns off push alerts for that account on this device. Signing out of one device no longer signs you out everywhere, and works offline.</li>
+      <li><b>Android app:</b> shows which account the save key belongs to ("Connected as …"), and <b>Remove save key</b> to use another account's key.</li>
+      <li><b>Fixed:</b> plain words instead of raw errors ("Wrong email or password" instead of "Invalid login credentials"); the popup no longer waits half a minute offline; the toolbar count and search work right after signing in; the web app no longer spins forever when your libraries can't be read.</li>
+    </ul>
+    <p class="note">Updating: unzip the new extension over the old folder, then press the reload arrow on <code>chrome://extensions</code>. Install the new APK over the old app (same signature, your save key stays).</p>
+  </div>
+
+  <div class="card">
     <h2>New in 0.8.1</h2>
     <ul style="margin:0;padding-left:22px">
       <li><b>One library everywhere:</b> the library you pick in the web app is now the one the extension and your phone save into. Picking another library in the extension popup changes it for that browser until you close it.</li>
@@ -119,7 +131,7 @@
   <div class="card" id="laptop">
     <h2>Laptop: Chrome extension</h2>
     <p class="sub">Adds a Save button on TikTok, Instagram and YouTube pages.</p>
-    <a class="btn" href="./downloads/video-library-extension-0.8.1.zip" download>Download the extension (zip)</a>
+    <a class="btn" href="./downloads/video-library-extension-0.8.2.zip" download>Download the extension (zip)</a>
     <ol>
       <li>Unzip the file into a folder you'll keep, for example Documents/Video Library extension.</li>
       <li>In Chrome, go to <code>chrome://extensions</code> and turn on <b>Developer mode</b> (top right).</li>
@@ -136,7 +148,7 @@
       <li>Sign in with Google or your email and password. From TikTok, Instagram or YouTube, tap <b>Share</b> and pick <b>Video Library</b>. The video lands in your Inbox.</li>
     </ol>
     <p class="sub" style="margin-top:14px">Optional: the helper app adds one-tap saving and a Quick Settings tile.</p>
-    <a class="btn ghost" href="./downloads/video-library-android-0.8.0.apk" download>Download the Android helper app (APK)</a>
+    <a class="btn ghost" href="./downloads/video-library-android-0.8.2.apk" download>Download the Android helper app (APK)</a>
     <ol>
       <li>Open the downloaded file. Android asks once to allow installs from Chrome or Files; allow it.</li>
       <li>In the web app, open <b>More &gt; Save from your phone</b> and make a save key.</li>
