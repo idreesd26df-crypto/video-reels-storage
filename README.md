@@ -4,6 +4,8 @@ Save competitor videos from YouTube, Shorts, TikTok and Instagram Reels into lib
 then study them, track the creators and plan your own versions. Free to run: Supabase free tier, a free static
 host, and free AI (Chrome's built-in AI, a free Gemini key, or Ollama on your computer).
 
+Plan, architecture, changelog and schema notes are in [docs/](docs/README.md).
+
 What's new in v0.8:
 - **Hook swipe file.** Tick hooks on the Hooks page (or use everything shown) and export them grouped by hook type:
   **Copy all**, Markdown, CSV, or a printable page (save as PDF). **Suggest type** asks the server's free Gemini key for a

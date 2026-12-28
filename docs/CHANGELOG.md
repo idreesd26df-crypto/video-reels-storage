@@ -1,0 +1,252 @@
+# Video Library changelog
+
+## 0.8.3 (web app only), December 2026
+
+Saving on the Save page is much faster:
+- **A video link is saved in one quick step.** YouTube (watch, Shorts, youtu.be, live), TikTok video and Instagram Reel or
+  post links are read in the browser and saved straight into the library database, which is always running. Before,
+  every save went through the `quick-save` server function, which can take 1 to 3 seconds to start when it hasn't run
+  for a while, plus an extra round trip to Europe and back. TikTok and Instagram *share* links (vm.tiktok.com,
+  vt.tiktok.com, tiktok.com/t/, instagram.com/share/) still go through `quick-save`, which opens them first; so do
+  imports, the Android app, Shortcuts and Telegram.
+- **You see it at once.** The save shows straight away as **Saving…** with the platform and the video's ID, then
+  **Saved** (or "Already in …"). The button says Saving… and then Saved, and offline "Will send by itself" (saves made
+  offline still wait and send by themselves). Title, thumbnail and views are asked for right after, without holding the
+  save, and asked again once if the first ask fails. Friends who turned on alerts are still told.
+- **Same library, folder, tags and note as before.** Both ways send exactly the same details; with no library picked the
+  server uses your current library.
+- **The app opens faster** on a device you've used before: it no longer waits for the network to confirm your sign-in or
+  to read your libraries before showing them (both are checked again right after).
+- `quick-save` lets browsers remember its "may I send?" check for 2 hours instead of 5 seconds (one round trip less for
+  share links).
+
+Deploy, in this order (0.8.2's steps 1 and 2 are included if they haven't been done yet):
+1. If not done yet: run `20261231000009_v082_resave.sql` (from 0.8.2) in the Supabase SQL editor. No new migration in 0.8.3.
+2. Deploy the `quick-save` function from `v0.8.3/quick-save.js` (it has 0.8.2's "Connected as" change plus the 2-hour
+   preflight header; use it instead of 0.8.2's file).
+3. Upload the web build (`video-library-web-0.8.3.zip`) to Pages. `/download` keeps the 0.8.2 extension and APK, which
+   are unchanged.
+
+## 0.8.2 (web app, extension and Android app), December 2026
+
+Accounts:
+- **Extension: Sign out and Switch account.** The round button at the top right of the popup shows who is signed in
+  (name and email) with **Switch account** and **Sign out**; the Settings tab and the extension's settings page show the
+  same. The settings page now has its own sign-in form when you're signed out.
+- **Google shows its account list** (in the extension and the web app), so Switch account can pick another Google
+  account instead of signing the last one straight back in.
+- **Nothing of one account is used for the next.** Signing out clears the extension's remembered libraries, "Saved"
+  labels, picked library, alert notifications and the icon count; open YouTube, TikTok and Instagram tabs drop their
+  "Saved" label at once. Saves that hadn't sent yet stay on the computer for the account that made them and are only sent
+  when that account signs in again (another account sees how many wait and can remove them).
+- **Signing out of one place no longer signs you out everywhere,** and it works offline (before, the extension's or the web
+  app's Sign out ended every device's sign-in, and did nothing without a connection).
+- **Web app: Switch account** next to Sign out in the sidebar, under More on phones and at the top of Settings. Signing out
+  turns off push alerts for that account on this device and clears this browser's remembered choices (library, last
+  folder and tags). If saves are still sending, it says they stay for you and asks once more. The sign-in screen says who
+  was signed out.
+- **Android app: "Connected as …"** shows whose account the save key saves to, and **Remove save key** lets you use another
+  account's key (it asks first when saves are still waiting, since they'd go to the old account's library).
+- When a sign-in runs out (or is ended on another device), the extension says so on its sign-in screen and fills in your
+  email.
+
+Fixed:
+- **Saving a video again brings it back.** A video removed from the Library, or one that came in from competitor
+  tracking, answered "Saved" but stayed hidden, so nothing new showed in the Library. Saving it now puts it back (phone
+  saves put it in the Inbox). The page button and the popup only say "Saved" for videos the Library shows, and saving one
+  that's already there says "Already in …". A note typed when saving again is kept under the old one (it was dropped).
+- Plain words instead of raw errors ("Wrong email or password." instead of "Invalid login credentials", "Couldn't reach
+  Video Library" instead of "Failed to fetch"), in the extension and in the web app's error messages.
+- The extension popup could show "Loading…" for up to 30 seconds offline; it now opens within 4 seconds. The web app did
+  the same on start and could spin forever when your libraries couldn't be read; it now offers Try again.
+- Right after signing in, the toolbar count, popup search and the Track button showed nothing until the popup's Save tab
+  had been opened.
+- A save made while signed out went into the outbox and was later refused, or sent by whoever signed in next; it now
+  says to sign in first.
+- Saves waiting in the outbox were marked as refused if you signed out before they went.
+- Scripts inside YouTube, TikTok and Instagram pages can now only save, look up and track; signing in or out, settings
+  and AI keys answer only the extension's own popup and settings page. Every request to the extension gets an answer
+  (opening a tab that failed left the page button waiting).
+
+Deploy, in this order:
+1. Run `20261231000009_v082_resave.sql` in the Supabase SQL editor (safe to run twice).
+2. Deploy the `quick-save` function from `quick-save.js` (adds "Connected as" for the Android app; everything else is
+   unchanged).
+3. Upload the web build (`video-library-web-0.8.2.zip`) to Pages; `/download` then has the new extension and APK.
+4. Load the new extension (unzip over the old folder, press reload on `chrome://extensions`) and install the APK over the
+   old app (same signature, the save key stays).
+
+## 0.8.1 (web app and extension), December 2026
+
+Fixes for what happened when saving a YouTube video with the page button:
+
+- **One library everywhere.** The library you pick in the web app is now the one the extension, the Android app,
+  Shortcuts and Telegram save into. Picking another library in the extension popup changes it for that browser until
+  you close it. (Before, the extension kept its own choice, so a save could land in "yt viral" while the web app showed
+  "viral".)
+- **Video links open the right library.** Opening a saved video from the extension (Open, Recent saves, alerts) now
+  switches the web app to the library the video is in. The video panel shows loading while it loads (it used to say
+  "This video is gone" until the answer came), offers **Switch to …** for a video in your other library, and only says
+  "not found" when it really can't be seen. The Library list also refreshes when you come back to the tab.
+- **Titles instead of codes.** A YouTube video reached by clicking around YouTube (no page reload) is now saved with its
+  title and channel, read from the video's own heading on the page, never from the list of other videos. The popup reads
+  the saved video back and shows its title once the server fills it in. If Chrome stops the extension's background
+  worker before the server answered, the details request is sent again a minute later.
+- **Clear Save button on YouTube.** It sits on the video you're watching (top left of the player, bottom left once you
+  scroll down), never over the list of other videos on the right. It names the video ("Save “One Punch Man vs…”"), and
+  after saving says "Saved to yt viral · Open"; clicking it then opens the video in that library.
+
+Deploy: no database or function changes. Upload the new web build to Pages, then the extension zip (also on
+`/download`). The Android app is unchanged (0.8.0).
+
+## 0.8.0 (web app, extension and Android app), December 2026
+
+Web app:
+- **Hook swipe file.** On Hooks, tick the hooks you like (or use everything shown) and get them grouped by hook type:
+  **Copy all**, Markdown, a spreadsheet, or a page to print or save as PDF.
+- **Suggest type.** A hook with no hook type gets a **Suggest type** button: the free AI on the server says which type it
+  is and you tap to add it. Up to 10 ticked hooks at once. Each press counts toward your daily AI limit.
+- **Save idea.** On any video, plan your own version: angle, product, who makes it, status (Idea, Scripted, Filmed,
+  Posted) and a day. Title and hook are filled in for you.
+- **Week plan.** Who is making what, day by day, with ideas that still need a day underneath. A simple list on phones.
+- **Paste a product** by its link (and a name) on Products or on a video. The same link twice stays one product.
+- **Made for phones.** Switch library on your phone, bigger buttons and fields, dialogs that slide up from the bottom
+  with their buttons always in view, and Save that stays in reach while you pick tags.
+
+Extension:
+- **Save product.** On a TikTok video that shows a TikTok Shop product, or on a TikTok product page, press **Save
+  product**. It goes to Products with the price as the page shows it, linked to the video (the video is saved too if it
+  wasn't yet). Only what that page already shows is read. Turn it off in Settings.
+- Settings now apply in tabs that are already open, without reloading them.
+
+Android app:
+- Sharing a web page, a product or some text now says at once that it isn't a video link, instead of keeping it as an
+  offline save and refusing it later.
+
+Fixed:
+- Music-video titles like "Singer - Song (Official Video) (4K Remaster)" or "SONG M/V" gave no hook at all. Labels like
+  these are now removed wherever they are in a title before it's judged.
+- On TikTok and Instagram, moving to another video without reloading could save the first video's caption, counts or
+  picture with the new link.
+- Moving quickly between videos could leave the video panel showing the previous video.
+- The video panel was wider than a small phone's screen and scrolled sideways.
+- The extension's retries for offline saves and its alert checks could stop after Chrome restarted, until the extension
+  was reloaded.
+
+Deploy: run `20261230000008_v08_ideas_products.sql` (adds the idea angle, the product's price as shown and
+`save_product`; safe to run twice), then the web build, and the extension zip and APK on /download. No function or
+secret changes.
+
+## 0.7.0 (web app, extension and Android app), 28 December 2026
+
+Extension:
+- **Tag while you save.** After the instant save, press **+ Tag & note** on the page: pick hook and format chips from your
+  library, type a new tag, pick a folder or add a note. The save itself never waits for it. Works on videos already saved too.
+- **Track a creator from their profile.** On a YouTube channel, TikTok profile or Instagram profile, press **Track** (or
+  Alt+Shift+T) and they're in Competitors, checked the same free, official way as before. **Tracked** opens Competitors.
+- **Search your library from the toolbar**: titles, captions, notes, creators and tags. Arrow keys and Enter open it in the library.
+- **The icon's count** shows unread alerts, else how many videos wait in your Inbox. Pick what it shows in Settings.
+- **New settings page** with every keyboard shortcut and a Change link: Alt+Shift+V opens the popup, S saves, L opens the
+  library, T tracks the creator.
+
+Android app:
+- **Recent saves** on the main screen, with how each went (Saved, Already saved, Waiting to send, Refused). Tap one to open it.
+- After you share, a small card shows the answer with **Add note**. Leave it and it closes by itself.
+- Dark mode, following your phone.
+
+Web app:
+- **Hooks are real opening lines.** Long YouTube videos use their title (or the AI hook you kept), never a line from the
+  description full of links, credits or "subscribe". Shorts, TikToks and Reels use the caption's first sentence only when
+  it reads like a hook. Each hook says where it came from.
+- **Opens faster.** Each page downloads the first time you open it (the start-up download is about 40% smaller).
+
+Fixed:
+- A short horizontal YouTube video (like a 19-second clip from a watch link) was called a Short. Shorts are now told apart by
+  their shape, which YouTube reports, not by length. Older ones are rechecked by the daily run (50 a day) or by Refresh
+  details; only the ones YouTube says are wider than tall change.
+- A TikTok profile tracked with capital letters never picked up posts when someone opened it.
+- A note sent with a link that was already saved was dropped if the video had a note; it's now added underneath.
+- Calendar Undo could fail after moving the same idea twice.
+- Settings could leave the Telegram field greyed out after a failed load; the alert level didn't update when changed elsewhere.
+- Import could start with nothing ticked. Study mode and the Products page downloaded far more than they showed.
+
+To install: run the database update `20261229000007_v07_format_check.sql` first, then redeploy `track-accounts`,
+`enrich-video`, `quick-save` and `telegram-webhook`, then put the web app online and update the extension and the Android
+app. No new keys or secrets are needed. Chrome may ask you to allow the new keyboard shortcuts.
+
+## 0.6.0 (web app, extension and Android app), 28 December 2026
+
+New things for making content:
+- **Hooks page.** Every opening line the team has saved, from AI breakdowns and from the first line of captions, sorted by
+  how well the video did. Filter by hook type, format, platform or words. See which hook types get the most views.
+  Copy a hook, or press **Use this hook** to start a new pipeline idea with it.
+- **Make my version.** On any saved video, the free AI writes three hook options, a beat-by-beat outline (what to say and
+  what to show), text for the screen, a call to action, a caption and hashtags, for your product, niche, platform and
+  length. Save it straight to the pipeline.
+- **Creator brief.** A brief you can send to a UGC creator, or follow yourself for a faceless edit: who they play, the hook,
+  a shot list with timings, b-roll, the call to action, do's and don'ts and what to hand in. Copy or print it.
+- Each person can make 30 scripts, 30 briefs and 100 tag suggestions a day with the shared free AI key.
+- **Products page is now a research board.** For each product: what one sale pays you, the videos selling it, total and
+  average views, how many creators sell it, views gained in the last 7 days, the best hook, and a "winning angle" you write.
+  Sort by momentum, views, earnings or number of videos.
+- **Competitor insights.** For each creator: posts a week, their usual views, how often a post becomes an outlier, the day
+  and time of day their posts do best (in your own time zone), their formats and top tags.
+- **Posting plan.** Pipeline ideas now hold the hook, notes, product, an AI script or brief, and where it will be posted
+  (TikTok, Reels, Shorts, YouTube) with a tick for each one once it's posted. Quick dates (today, tomorrow, next week).
+  On the calendar, drag an idea to another day (with Undo), press + on a day to plan something, filter by platform; on a
+  phone the month also shows as a list.
+- **Share a folder read-only** with a client or a creator. They open the link without signing in and see the videos, views,
+  hooks and format tags only. Links can end after 7, 30 or 90 days, or be turned off at any time.
+- **Export to a spreadsheet (CSV)** from the Library (what's filtered), the Pipeline and the Hooks page.
+- **Refresh details** on a video, or on several at once, and the daily check now fills in videos that were saved before
+  their title and thumbnail could be read.
+- Small things: Undo after archiving, an offline bar, grey placeholders while lists load, Escape closes only the top
+  window, works on narrow phones (360 px) and in light and dark.
+
+Fixed:
+- Very big numbers: the extension showed "6283M" instead of "6.28B". The web app and extension now share one way of
+  showing counts (6.28B, 1.98B, 32.5M, 12.3K) and read counts correctly even when they arrive as text.
+- A YouTube video saved before the YouTube key was set showed only its id ("jNQXAC9IVRw", no views). It now fills in by
+  itself in the daily check, or straight away with Refresh details.
+- Typing a note in the video panel and moving to the next video with j/k could save the note on the wrong video.
+- When a friend saved something, the cursor could jump out of the comment or note you were typing.
+- The Library loaded tracked posts together with saved ones and stopped at 2,000, so busy tracked accounts could hide
+  older saves. It also downloaded every view reading ever taken for each video. Both are fixed, and it says when a list
+  is cut short.
+- "Overdue" used the UTC date, which was wrong every morning in Australia.
+- Inbox Undo after filing a video didn't put it back properly; arrow keys still swiped cards while a window was open.
+- The same tag could be saved twice with different capital letters.
+- Mark all read sent one request per alert.
+- The profile name in Settings could appear empty until a reload.
+- The AI tag button could crash, and stayed silent when a video had no words yet.
+- Opening the download page could replace the app's saved copy used when offline.
+- A library's owner could be changed by editing the database row directly; the database now refuses it.
+- Refreshing as a viewer now says plainly that viewers can't change videos.
+- The shared AI key had no limit per person.
+
+To install: run the database update `20261228000006_v06_creator_tools.sql` first, then deploy the new `ai-assist`
+function and the updated `enrich-video`, `suggest-tags` and `track-accounts` functions, then put the web app online and
+update the extension and the Android app. No new keys or secrets are needed.
+
+## 0.5.1 (extension), 27 December 2026
+
+- Fixed: after updating the extension, open tabs kept the old page script. The page's Save button stuck on "Saving…" and
+  the popup said "No video on this page". Now the extension puts its script back into open YouTube, TikTok and Instagram
+  tabs by itself, the popup reads the video from the page address when it has to, and every wait has a time limit with a
+  clear message and Retry.
+- The popup works on any page: paste one or many links to save them, see your last 8 saves, and open the library.
+- Uses Chrome's "scripting" permission (no new install prompt), only for its own page script on the video sites.
+
+## 0.5.0 (web app, extension and Android app), 27 December 2026
+
+- Saving is instant everywhere. The web app keeps each save in a queue on the device, says Saved straight away, and sends
+  it in the background with automatic retries. Recent saves shows how each one went (sending, saved, already in the
+  library and who saved it, or why it failed, with Retry).
+- Paste up to 50 links at once to save them all.
+- Nothing waits forever: every step has a time limit and a clear message.
+- Extension: Saved as soon as the library has it, "Saved by <name>" on videos already in your library, a clear reason
+  and Retry when something fails, and right-click any video link to save it without opening it.
+- Android app: time limits on every request, and saves made with no signal are sent once you're back online.
+- Library: search every word, filter by who saved it and when, select several videos to tag, move, archive or add to the
+  pipeline, keyboard shortcuts, and Copy link / Copy hook on each card.
+- This week: the week's biggest outliers and most viewed saves, who saved most, and the hooks and formats that came up.
