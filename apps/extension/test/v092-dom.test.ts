@@ -19,7 +19,7 @@ describe('the sorted grid', () => {
   it('sums up a creator only from enough videos, without pinned ones', () => {
     expect(median([1, 2, 3])).toBeNull();
     const ten = Array.from({ length: 9 }, (_, i) => v(i + 1));
-    expect(summaryLine([...ten, v(5000, { pinned: true })], Date.UTC(2026, 0, 15))).toBe('Typical video 5K views · 10.0% engagement · 4.5 posts a week');
+    expect(summaryLine([...ten, v(5000, { pinned: true })], Date.UTC(2026, 0, 15))).toBe('Typical video 5K views · 10.0% engagement · 0.6 posts a day (4.5 a week)');
     expect(summaryLine(ten.slice(0, 3))).toBe('');
   });
   it('writes CSV with unknown numbers empty and captions never run as formulas', () => {

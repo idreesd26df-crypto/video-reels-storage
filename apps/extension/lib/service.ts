@@ -17,7 +17,7 @@ import type { AccountStatus, AlertItem, CreatorInfo, CreatorItemIn, CreatorSendO
 
 const AI_KEY = 'vl-ai';
 const SNAP_KEY = 'vl-snapshots';
-const SNAP_EVERY_MS = 6 * 3600 * 1000;
+const SNAP_EVERY_MS = 3600 * 1000;
 const CONFIG_KEY = 'vl-config';
 const PREFS_KEY = 'vl-prefs';
 const EXTRAS_FRESH_MS = 2 * 60_000;
@@ -809,13 +809,13 @@ export class Service {
     }
   }
 
-  /** Sends a TikTok profile's visible posts to every library that tracks it, at most every 6 hours per profile. */
+  /** Sends a TikTok profile's visible posts to every library that tracks it, at most once an hour per profile (`force`: you pressed Refresh). */
   async profileSnapshot(snap: ProfileSnapshot): Promise<number> {
     if (!(await loadConfig(this.kv))) return 0;
     let seen: Record<string, number> = {};
     try { seen = JSON.parse((await this.kv.get(SNAP_KEY)) ?? '{}') ?? {}; } catch { /* start again */ }
     const key = `${snap.platform}:${snap.handle.toLowerCase()}`;
-    if (Date.now() - (seen[key] ?? 0) < SNAP_EVERY_MS) return 0;
+    if (!snap.force && Date.now() - (seen[key] ?? 0) < SNAP_EVERY_MS) return 0;
     const sb = await this.sb();
     const { data: s } = await sb.auth.getSession();
     if (!s.session) return 0;
@@ -838,6 +838,8 @@ export class Service {
         items: snap.items.slice(0, 60).map((i) => ({ platform_id: i.platform_id, url: i.url, views: i.views ?? undefined })) } });
       if (!error) stored += Number(data ?? 0);
     }
+    // A look before the creator was tracked stored nothing: it must not hold back the first real one
+    if (!stored) return 0;
     seen[key] = Date.now();
     await this.kv.set(SNAP_KEY, JSON.stringify(seen));
     return stored;

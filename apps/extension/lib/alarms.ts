@@ -1,6 +1,7 @@
 /** The extension's timers: retry offline saves every minute, look for new outlier alerts every 30 minutes. */
 export const ALARMS: { name: string; info: { periodInMinutes: number; delayInMinutes?: number } }[] = [
   { name: 'vl-flush', info: { periodInMinutes: 1 } },
+  { name: 'vl-jobs', info: { periodInMinutes: 1 } },
   { name: 'vl-alerts', info: { periodInMinutes: 30, delayInMinutes: 1 } },
 ];
 

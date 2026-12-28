@@ -90,6 +90,11 @@ export function creatorCells(a: Pick<CreatorRow, 'platform' | 'followers' | 'fol
   return [cell('Followers', followers, 'followers'), cell('Videos', n(a.video_count), 'video_count'), cell('Total likes', n(a.total_likes), 'total_likes')];
 }
 
+/** TikTok and Instagram numbers read more than 3 days ago: still shown, but said to be old. */
+export function oldNumbers(a: { platform: string; stats_checked_at?: string | null }, now = Date.now()): boolean {
+  return a.platform !== 'youtube' && !!a.stats_checked_at && now - Date.parse(a.stats_checked_at) > 3 * 86400_000;
+}
+
 /** Where a creator's numbers came from, in words. */
 export function sourceLabel(source: string | null | undefined): string {
   switch (source) {

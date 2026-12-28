@@ -276,6 +276,12 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       const ctx = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 1, serviceWorkers: 'block', colorScheme: scheme });
       await ctx.addInitScript(([sb, a, token, uid, e]) => {
         if (window.top !== window) return;
+        // 0.11.0: a stand-in extension that works through its creators, one per question
+        let job = null;
+        const answer = (m) => { if (m.type === 'vl-job-start') { job = { kind: m.job.kind, links: m.job.links, at: 0, running: true, text: '12 of 240+ · 96 MB · 6.1 MB/s', results: [], asked: m.job }; window.__job = m.job; return m.job.links.length; }
+          if (m.type === 'vl-job-status' && job?.running && job.seen) { job.results.push({ link: job.links[job.at], ok: job.at === 0, text: job.at ? 'No videos showed on this profile.' : 'Downloaded 240 videos' }); job.at++; if (job.at >= job.links.length) { job.running = false; job.text = 'Finished: 1 done, 1 failed'; } }
+          if (job) job.seen = true; return m.type === 'vl-ping' ? '0.11.0' : structuredClone(job); };
+        window.chrome = { ...window.chrome, runtime: { sendMessage: (_id, m, cb) => setTimeout(() => cb({ ok: true, data: answer(m) }), 20) } };
         localStorage.setItem('vl-web-config', JSON.stringify({ supabaseUrl: sb, anonKey: a }));
         localStorage.setItem('sb-uscxrjuwvhhoufkdkpnf-auth-token', JSON.stringify({ access_token: token, refresh_token: 'made-up-refresh', expires_at: e, expires_in: 3600, token_type: 'bearer',
           user: { id: uid, email: 'alex.demo@example.com', aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-12-01T00:00:00Z' } }));
@@ -333,6 +339,21 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
         .filter((e) => e.getBoundingClientRect().height < 32).length);
       check(!mobile || small === 0, `${name}: card buttons are big enough to tap (${small} small)`);
       await page.screenshot({ path: join(out, `${name}-competitors.png`), fullPage: true });
+
+      // 0.11.0: download several creators, by the extension
+      check(await igCard.getByRole('button', { name: /^Refresh/ }).count() === 1 && await ytCard.getByRole('button', { name: /^Download/ }).count() === 0, `${name}: Refresh on TikTok and Instagram cards, no Download on YouTube`);
+      await page.getByRole('button', { name: 'Download creators' }).click();
+      const many = page.getByRole('dialog', { name: 'Download creators’ videos' });
+      check(await many.getByRole('button', { name: 'Download from 0 creators' }).isDisabled(), `${name}: nothing starts before a creator is picked`);
+      await many.getByLabel(/Made-up Kitchen/).check(); await many.getByLabel('Or paste profile links').fill('instagram.com/made.up.extra');
+      await page.screenshot({ path: join(out, `${name}-download-creators.png`) });
+      check(await fits(), `${name}: the dialog fits the width`);
+      await many.getByRole('button', { name: 'Download from 2 creators' }).click();
+      await many.getByText(/96 MB/).waitFor({ timeout: 4000 }); await page.screenshot({ path: join(out, `${name}-downloading.png`) });
+      await many.getByText('Finished: 1 done, 1 failed').waitFor({ timeout: 9000 }); await page.screenshot({ path: join(out, `${name}-downloaded.png`) });
+      const asked = await page.evaluate(() => window.__job);
+      check(asked.links.length === 2 && asked.quality === null && asked.skip === true, `${name}: asks the extension for both creators, in the best quality`);
+      await many.getByRole('button', { name: 'Done' }).click();
 
       // Creator page
       await ttCard.getByRole('link', { name: /All 6 videos/ }).click();

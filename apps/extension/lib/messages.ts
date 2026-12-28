@@ -24,6 +24,10 @@ export interface AlertItem {
 
 export type Msg =
   | { type: 'load-joiner' }
+  | { type: 'save-file'; url: string; name: string }
+  | { type: 'job-here' }
+  | { type: 'job-progress'; at: number; text: string }
+  | { type: 'job-done'; at: number; ok: boolean; text: string }
   | { type: 'state' }
   | { type: 'sign-in'; email: string; password: string }
   | { type: 'sign-up'; email: string; password: string; displayName: string }

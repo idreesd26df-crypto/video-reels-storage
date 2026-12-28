@@ -2,6 +2,8 @@ import { parseCount } from '../metrics';
 import { get, jsonScript, num, text } from './common';
 
 export interface ProfileSnapshot {
+  /** You asked for it now (Refresh in the web app): not held back by the once-an-hour limit. */
+  force?: boolean;
   platform: 'tiktok' | 'instagram';
   handle: string;
   followers?: number;

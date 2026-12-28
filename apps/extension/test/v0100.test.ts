@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FeedItem, VideoFile } from '@vl/core';
 import { cleanScrollPrefs, createAutoScroll, glide, SCROLL_DEFAULTS, slides, type ScrollPrefs } from '../lib/auto-scroll';
-import { EXPIRED, fetchVideo, fileLabel, fileName } from '../lib/download';
+import { EXPIRED, fetchVideo, fileLabel, fileName, saveBlob } from '../lib/download';
 import { FEED_SOURCE, FeedStore } from '../lib/feed-hook';
 import { createPageTools } from '../lib/page-tools';
 
@@ -28,7 +28,7 @@ describe('files', () => {
     const parts: number[] = [];
     const b = await fetchVideo({ ...FILES[1]!, bytes: 10 }, f as never, noJoin, (p) => parts.push(p));
     expect(b.size).toBe(10); expect(f).toHaveBeenCalledTimes(2); expect(parts.at(-1)).toBe(0.99);
-    expect(f.mock.calls[1]![1 as never]).toEqual({ credentials: 'include' });
+    expect(f.mock.calls[1]![1 as never]).toMatchObject({ credentials: 'include' });
   });
   it('says so when the links ran out, came as a web page, or stopped half way', async () => {
     await expect(fetchVideo(FILES[0]!, (async () => new Response('', { status: 403 })) as never, noJoin, () => undefined)).rejects.toThrow(EXPIRED);
@@ -58,7 +58,8 @@ describe('buttons', () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = host.attachShadow({ mode: 'open' });
     const save = vi.fn();
-    const t = createPageTools({ root, item: () => item, scrollKind: () => 'feed', grid: () => null, loadJoiner: async () => undefined, load: async () => saved, save });
+    const t = createPageTools({ root, item: () => item, scrollKind: () => 'feed', grid: () => null, loadJoiner: async () => undefined, load: async () => saved, save,
+      saveFile: async (b, n) => saveBlob(document, b, n), creator: () => null, videos: () => [], toGrid: () => undefined, history: { load: async () => [], add: () => undefined } });
     t.layout({ download: true, scroll: true, bottom: 144 });
     const q = (s: string) => root.querySelector<HTMLElement>(s)!;
     const names: string[] = [];
@@ -66,20 +67,20 @@ describe('buttons', () => {
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => undefined }));
     return { t, q, root, save, names, label: () => q('[data-tool="download"] .label').textContent };
   };
-  it('one tap downloads 720p; the menu offers the rest and is remembered', async () => {
+  it('one tap downloads the best quality; another one picked in the menu is remembered', async () => {
     const x = setup(ITEM); const f = vi.fn(async (_u: string) => file(10)); vi.stubGlobal('fetch', f);
     x.q('[data-tool="download"] .run').click();
     await vi.waitFor(() => expect(x.names).toHaveLength(1));
-    expect(x.names[0]).toMatch(/720p\.mp4$/); expect(x.label()).toBe('Downloaded 720p');
+    expect(x.names[0]).toMatch(/1080p\.mp4$/); expect(x.label()).toBe('Downloaded 1080p');
     x.q('[data-tool="download"] .more').click();
     const items = Array.from(x.root.querySelectorAll('.toolmenu button'));
-    expect(items.map((b) => b.firstChild!.textContent)).toEqual(['1080p · 13 MB', '720p · 12 MB', 'Cover image', 'Copy caption']);
-    (items[0] as HTMLElement).click();
+    expect(items.map((b) => b.firstChild!.textContent)).toEqual(['1080p · 13 MB · best', '720p · 12 MB', 'Cover image', 'Copy caption']);
+    (items[1] as HTMLElement).click();
     await vi.waitFor(() => expect(x.names).toHaveLength(2));
-    expect(x.save).toHaveBeenCalledWith(expect.objectContaining({ quality: 1080 }));
+    expect(x.save).toHaveBeenCalledWith(expect.objectContaining({ quality: 720 }));
     x.q('[data-tool="download"] .run').click();
     await vi.waitFor(() => expect(x.names).toHaveLength(3));
-    expect(x.names[2]).toMatch(/1080p\.mp4$/);
+    expect(x.names[2]).toMatch(/720p\.mp4$/);
   });
   it('downloads the cover, and explains when the page listed no video', async () => {
     const x = setup({ ...ITEM, files: undefined }); vi.stubGlobal('fetch', async () => file(9, 'image/jpeg'));
@@ -96,7 +97,7 @@ describe('buttons', () => {
     expect(x.q('[data-speed="slow"]').getAttribute('aria-pressed')).toBe('true');
     x.q('[data-speed="fast"]').click();
     const r = x.q('input[type="range"]') as HTMLInputElement; r.value = '12'; r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change'));
-    expect(x.save).toHaveBeenLastCalledWith({ quality: null, scroll: { speed: 'fast', wait: 12, finish: false } });
+    expect(x.save).toHaveBeenLastCalledWith({ quality: null, all: { limit: null, skip: true }, scroll: { speed: 'fast', wait: 12, finish: false } });
     x.t.layout({ download: false, scroll: false, bottom: 144 });
     expect(x.root.querySelector('.toolmenu')).toBeNull();
   });

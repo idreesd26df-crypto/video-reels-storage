@@ -3,6 +3,8 @@ import { embeddedVideoData, parseInstagramFeed, parseTikTokItemList, readPage, p
 import { fillRead, videoFrame, type CoverSource } from '../lib/cover';
 import { FEED_READY, FEED_SOURCE, FeedStore } from '../lib/feed-hook';
 import { videoOnScreen, type ScrollKind } from '../lib/auto-scroll';
+import { saveBlob } from '../lib/download';
+import type { PageJob } from '../lib/jobs';
 import { createPageTools, TOOLS_CSS, TOOLS_KEY } from '../lib/page-tools';
 import { CREATOR_CSS, openCreatorPanel, type PanelData, type SendKind } from '../lib/creator-panel';
 import type { AccountStatus, CreatorInfo, CreatorSendOutcome, Folder, KnownVideo, Prefs, ProductOutcome, ProductsOutcome, ProductsSaveRequest, SaveOutcome, Tag, TrackOutcome } from '../lib/messages';
@@ -130,18 +132,37 @@ export default defineContentScript({
     /** Pages that go on to a next video: a TikTok video does, a single Instagram Reel doesn't (its Reels feed does). */
     const hasNext = () => (feed?.platform === 'instagram' ? /^\/reels\//.test(location.pathname) : !!feed && !!pickReader(new URL(location.href)));
     const scrollKind = (): ScrollKind | null => (orphaned ? null : mode === 'feed' || isShorts() || (mode === 'save' && hasNext()) ? 'feed' : mode === 'track' && feed && creatorHere() ? 'grid' : null);
+    const HAD_KEY = 'vl-downloaded'; let hadLine: Promise<unknown> = Promise.resolve();
     const tools = createPageTools({
       root, item: itemHere, scrollKind,
       grid: () => document.querySelector('[data-e2e="user-post-item"], main a[href*="/reel/"], main a[href*="/p/"]'),
       loadJoiner: async () => { await ask({ type: 'load-joiner' }, 10000); },
       load: async () => (await chrome.storage.local.get(TOOLS_KEY))[TOOLS_KEY],
       save: (v) => { try { void chrome.storage.local.set({ [TOOLS_KEY]: v }); } catch { /* cut off: kept for this tab only */ } },
+      saveFile: async (blob, name) => {
+        const url = URL.createObjectURL(blob);
+        const r = await ask<{ ok: boolean; data?: unknown; error?: string }>({ type: 'save-file', url, name }, 125000);
+        window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+        if (r.kind === 'answer' && r.value?.ok && typeof r.value.data === 'number') return;
+        if (r.kind === 'answer' && r.value?.error === 'Canceled') throw new Error('Canceled');
+        // One of many: Chrome quietly drops a page's own downloads after ten, so this one counts as failed
+        if (name.includes('/')) throw new Error(r.kind === 'answer' ? r.value?.error ?? 'Chrome could not save the file' : 'The extension did not answer. Reload the page.');
+        saveBlob(document, blob, name); // the extension couldn't: the page's own way
+      },
+      creator: () => { const c = feed && !orphaned && mode === 'track' ? creatorHere() : null; return c && c.platform !== 'youtube' ? { platform: c.platform, handle: c.handle, total: null } : null; },
+      videos: (h) => feed!.forHandle(h).filter((i) => i.files?.length),
+      toGrid: () => { const c = creatorHere(); if (c?.platform === 'instagram' && location.pathname.replace(/\/$/, '').toLowerCase() !== `/${c.handle}`) document.querySelector<HTMLElement>(`main a[href="/${c.handle}/" i]`)?.click(); },
+      history: {
+        load: async () => { const v: unknown = (await chrome.storage.local.get(HAD_KEY))[HAD_KEY]; return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; },
+        // One after the other, so files that finish together are all remembered
+        add: (id) => { hadLine = hadLine.then(async () => { const v: unknown = (await chrome.storage.local.get(HAD_KEY))[HAD_KEY]; const list = Array.isArray(v) ? v.filter((x) => x !== id) : []; await chrome.storage.local.set({ [HAD_KEY]: [...list, id].slice(-10000) }); }).catch(() => undefined); },
+      },
     });
     /** Above whatever other buttons show now: Save, then Tag & note or Creator stats, then Products. */
     function syncTools() {
       const kind = scrollKind();
       btn.hidden = mode === 'feed';
-      tools.layout({ download: !!feed && !orphaned && (mode === 'feed' || mode === 'save'), scroll: kind !== null,
+      tools.layout({ download: !!feed && !orphaned && (mode === 'feed' || mode === 'save' || (mode === 'track' && creatorHere() !== null)), scroll: kind !== null,
         bottom: mode === 'feed' ? 96 : 144 + (tagBtn.hidden ? 0 : 40) + (statsBtn.hidden ? 0 : 48) + (prodBtn.hidden ? 0 : 48) });
     }
     /** TikTok Shop products the page shows right now (read from the page only; nothing is fetched). */
@@ -323,6 +344,7 @@ export default defineContentScript({
         load: creatorPanelData,
         live: c.platform !== 'youtube',
         send: c.platform === 'youtube' ? undefined : sendCreator,
+        download: c.platform === 'youtube' ? undefined : async (ids) => { const s = await tools.selected(new Set(ids)); return { ok: s.saved > 0 && !s.failed, text: s.text }; },
         check: async () => {
           const id = profile?.status?.accountId;
           if (!id) return { ok: false, text: 'Track this channel first' };
@@ -647,24 +669,62 @@ export default defineContentScript({
     };
     chrome.runtime.onMessage.addListener(onMessage);
 
-    // TikTok profiles: send visible posts and views to libraries that track this creator (the background limits this to every 6 hours)
+    // TikTok profiles: send visible posts and views to libraries that track this creator (the background limits this to once an hour)
     let snapTimer: number | undefined;
     // 0.9.0: Instagram profiles too, with totals and every loaded video's counts (the library skips creators nobody tracks)
     function maybeSnapshot() {
       clearTimeout(snapTimer);
+      if (jobRuns) return; // a refresh sends its own
       const c = creatorHere();
       if (!c || c.platform === 'youtube') return;
-      snapTimer = ctx.setTimeout(() => {
-        const now = creatorHere();
-        if (!now || now.handle !== c.handle) return;
+      snapTimer = ctx.setTimeout(() => { if (creatorHere()?.handle === c.handle) void sendSnapshot(false); }, 4000);
+    }
+    /** Sends what the open profile shows; answers how many videos the library stored (null: nothing to read here). */
+    async function sendSnapshot(force: boolean): Promise<number | null> {
+        const c = creatorHere();
+        if (!c || c.platform === 'youtube') return null;
+        const now = c;
         const r = readCreatorPage();
-        if (!r || r.items.length === 0) return;
+        if (!r || r.items.length === 0) return null;
         const s = r.stats;
-        void ask({ type: 'profile-snapshot', snapshot: { platform: c.platform, handle: c.handle, profile: creatorProfile({ platform: now.platform as 'tiktok' | 'instagram', handle: now.handle }), ...(s?.followers != null ? { followers: s.followers } : {}),
+        const a = await ask<{ ok: boolean; data?: number; error?: string }>({ type: 'profile-snapshot', snapshot: { ...(force ? { force } : {}), platform: c.platform, handle: c.handle, profile: creatorProfile({ platform: now.platform as 'tiktok' | 'instagram', handle: now.handle }), ...(s?.followers != null ? { followers: s.followers } : {}),
           stats: s ? { followers: s.followers, following: s.following, total_likes: s.total_likes, video_count: s.video_count } : null,
           items: r.items.slice(0, 300).map((i) => ({ platform_id: i.platform_id, url: i.url, views: i.views, likes: i.likes, comments: i.comments, shares: i.shares, saves: i.saves,
-            ...(i.caption ? { caption: i.caption } : {}), ...(i.published_at ? { published_at: i.published_at } : {}), ...(i.thumbnail_url ? { thumbnail_url: i.thumbnail_url } : {}) })) } }, 15000);
-      }, 4000);
+            ...(i.caption ? { caption: i.caption } : {}), ...(i.published_at ? { published_at: i.published_at } : {}), ...(i.thumbnail_url ? { thumbnail_url: i.thumbnail_url } : {}) })) } }, 20000);
+        if (a.kind !== 'answer' || !a.value?.ok) throw new Error(a.kind === 'answer' ? a.value?.error ?? NO_ANSWER : a.kind === 'error' ? a.error : NO_ANSWER);
+        return a.value.data ?? 0;
+    }
+
+    // 0.11.0: this tab was opened for a Download or Refresh you pressed in the web app
+    let jobRuns = false;
+    async function runJob() {
+      if (!feed) return;
+      const r = await ask<{ ok: boolean; data?: PageJob | null }>({ type: 'job-here' }, 8000);
+      const job = r.kind === 'answer' && r.value?.ok ? r.value.data : null;
+      if (!job) return;
+      jobRuns = true; clearTimeout(snapTimer);
+      let ok = false, text = '', said = 'Reading the page…';
+      const tell = () => void ask({ type: 'job-progress', at: job.at, text: said }, 5000);
+      tell();
+      const beat = window.setInterval(tell, 1500);
+      const until = async (ready: () => boolean, ms: number) => { const end = Date.now() + ms; while (!ready() && Date.now() < end) await new Promise((x) => setTimeout(x, 300)); return ready(); };
+      try {
+        if (job.kind === 'video') {
+          if (!(await until(() => !!itemHere()?.files?.length, 20000))) throw new Error('The page did not show its video file. It may be private, removed, or need you to sign in.');
+          text = await tools.one(job.quality, (t) => { said = t; }); ok = true;
+        } else if (!(await until(() => (job.kind === 'creator' ? !!creatorHere() && feed.forHandle(creatorHere()!.handle).some((i) => i.files?.length) : !!readCreatorPage()?.items.length), 25000))) {
+          throw new Error('No videos showed on this profile. It may be private, or need you to sign in.');
+        } else if (job.kind === 'creator') {
+          const s = await tools.creatorVideos({ quality: job.quality, limit: job.limit, skip: job.skip, onText: (t) => { said = t; } });
+          ok = !s.failed && s.found > 0; text = s.text;
+        } else {
+          said = 'Sending the numbers…'; await new Promise((x) => setTimeout(x, 2500)); // the counts arrive just after the tiles
+          const n = await sendSnapshot(true);
+          ok = !!n; text = n ? `${n} videos updated` : 'Nothing was stored: is this creator tracked in a library you can edit?';
+        }
+      } catch (e) { text = e instanceof Error ? e.message : String(e); }
+      clearInterval(beat); jobRuns = false;
+      void ask({ type: 'job-done', at: job.at, ok, text }, 10000);
     }
 
     // These sites change pages without reloading, so show the button only on video pages.
@@ -733,6 +793,7 @@ export default defineContentScript({
     }
     try { chrome.storage.onChanged.addListener(onStorage); } catch { /* no storage access: settings apply on reload */ }
     sync();
+    void runJob();
     ctx.addEventListener(document, 'yt-navigate-finish', sync);
     ctx.addEventListener(window, 'scroll', placeSoon);
     ctx.addEventListener(window, 'resize', placeSoon);

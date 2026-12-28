@@ -94,7 +94,7 @@ describe('v0.2 background features', () => {
     expect(f.rpc).toHaveBeenCalledWith('save_video_transcript', { v: 'video-1', t: 'made-up words' });
   });
 
-  it('sends a TikTok profile snapshot to each library it can edit, then waits 6 hours (0.9.0: totals and counts in one call)', async () => {
+  it('sends a TikTok profile snapshot to each library it can edit, then waits an hour, unless you pressed Refresh (0.9.0: totals and counts in one call)', async () => {
     const f = fakeClient({ rpc: async () => ({ data: { videos: 3 }, error: null }) });
     const s = new Service(kv, db, () => f.client);
     const snap = { platform: 'tiktok' as const, handle: 'madeupcreator', followers: 1000, items: [{ platform_id: '7300000000000000009', url: 'https://www.tiktok.com/@madeupcreator/video/7300000000000000009', views: 50, likes: 7 }] };
@@ -104,6 +104,17 @@ describe('v0.2 background features', () => {
       items: [{ platform_id: '7300000000000000009', views: 50, likes: 7, comments: null, shares: null, saves: null }] }) });
     expect(await s.profileSnapshot(snap)).toBe(0);
     expect(f.rpc).toHaveBeenCalledTimes(1);
+    expect(await s.profileSnapshot({ ...snap, force: true })).toBe(3);
+  });
+
+  it('a look before the creator was tracked does not hold back the first real one (0.11.0)', async () => {
+    let tracked = false;
+    const f = fakeClient({ rpc: async () => ({ data: { videos: tracked ? 2 : 0 }, error: null }) });
+    const s = new Service(kv, db, () => f.client);
+    const snap = { platform: 'tiktok' as const, handle: 'madeupcreator3', items: [{ platform_id: '7300000000000000007', url: 'https://www.tiktok.com/@madeupcreator3/video/7300000000000000007', views: 5 }] };
+    expect(await s.profileSnapshot(snap)).toBe(0);
+    tracked = true;
+    expect(await s.profileSnapshot(snap)).toBe(2);
   });
 
   it('falls back to the older snapshot call before the 0.9.0 database update', async () => {

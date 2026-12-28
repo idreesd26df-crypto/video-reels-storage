@@ -32,6 +32,8 @@ export interface PanelDeps {
   /** Read again every second while open (pages that load more as you scroll). */
   live: boolean;
   send?(kind: SendKind, saveIds: string[], data: PanelData): Promise<{ ok: boolean; text: string }>;
+  /** Downloads the ticked videos (TikTok and Instagram). */
+  download?(ids: string[]): Promise<{ ok: boolean; text: string }>;
   check?(): Promise<{ ok: boolean; text: string }>;
   track?(): Promise<{ ok: boolean; text: string }>;
   /** The site's own video grid: the sorted grid covers it, and scrolling on moves the page under it. */
@@ -405,6 +407,7 @@ export function openCreatorPanel(root: ShadowRoot, deps: PanelDeps) {
       const sel = d.items.filter((i) => picked.has(i.platform_id)).map((i) => i.platform_id);
       acts.append(
         btn(`Save selected to Inbox${sel.length ? ` (${sel.length})` : ''}`, false, () => deps.send!('save-selected', sel, d), sel.length === 0),
+        ...(deps.download ? [btn(`Download selected${sel.length ? ` (${sel.length})` : ''}`, false, () => deps.download!(sel), sel.length === 0)] : []),
         // The 10 highest by the chosen column (whichever way the list is turned), among those shown
         btn('Save top 10', false, () => deps.send!('save-top', sortByStat(filterMinViews(d.items, min), key, 'desc').filter((i) => sortValueKnown(i, key)).slice(0, 10).map((i) => i.platform_id), d), d.items.length === 0),
         btn('Send stats to Competitors', true, () => deps.send!('stats', [], d), d.items.length === 0 && !d.stats),
@@ -497,9 +500,8 @@ export function summaryLine(items: PanelItem[], now = Date.now()): string {
   const views = median(list.flatMap((i) => (i.views != null ? [i.views] : [])));
   const eng = median(list.flatMap((i) => { const e = engagementRate(i); return e != null ? [e] : []; }));
   const times = list.flatMap((i) => (i.published_at ? [Date.parse(i.published_at)] : [])).filter(Number.isFinite);
-  // A creator who fills the page within a week is counted per day ("70 posts a week" said nothing true)
   const days = times.length >= 8 ? Math.max(1, (now - Math.min(...times)) / 86400_000) : 0;
-  return [views != null ? `Typical video ${shortCount(views)} views` : '', eng != null ? `${percent(eng)} engagement` : '', !days ? '' : days < 7 ? `${Math.round(times.length / days)} posts a day` : `${(times.length / (days / 7)).toFixed(1)} posts a week`].filter(Boolean).join(' · ');
+  return [views != null ? `Typical video ${shortCount(views)} views` : '', eng != null ? `${percent(eng)} engagement` : '', !days ? '' : `${(times.length / days).toFixed(1)} posts a day${days < 7 ? '' : ` (${(times.length / (days / 7)).toFixed(1)} a week)`}`].filter(Boolean).join(' · ');
 }
 
 const DAYS = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
