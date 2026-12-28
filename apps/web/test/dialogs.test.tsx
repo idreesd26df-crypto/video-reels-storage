@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { DialogProvider, Drawer, thumbSources, useDialog } from '../src/ui/kit';
 import { videoTitle } from '../src/lib/model';
+import { postTitle } from '../src/lib/creators';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | null = null;
@@ -62,6 +63,10 @@ describe('a video without a title', () => {
     expect(videoTitle(v)).toBe('TikTok video (no title yet)');
     expect(videoTitle({ ...v, accounts: { handle: 'shop_demo', display_name: null } })).toBe('TikTok video by @shop_demo');
     expect(videoTitle({ ...v, caption: 'Best gadget' })).toBe('Best gadget');
+    const reel = { platform: 'instagram' as const, title: null, caption: null, published_at: '2026-01-15T12:00:00Z' };
+    expect(postTitle(reel)).toMatch(/^Reel from .*2026/);
+    expect(postTitle({ ...reel, published_at: null })).toBe('Reel (no title yet)');
+    expect(postTitle({ ...reel, caption: ' Best gadget ' })).toBe('Best gadget');
   });
 });
 

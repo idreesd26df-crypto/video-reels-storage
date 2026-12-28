@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Radar, Plus, ExternalLink, Trash2, AlertTriangle, RefreshCw, BarChart3, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { guessNiche, median, percent, statReason, type SortDir } from '@vl/core';
-import { creatorCells, engagementOfRow, loadCreators, loadCreatorVideos, loadTopVideos, sortCreatorVideos, sourceLabel, type CreatorRow, type CreatorSort, type TopVideo } from '../lib/creators';
+import { creatorCells, engagementOfRow, loadCreators, loadCreatorVideos, loadTopVideos, postTitle, sortCreatorVideos, sourceLabel, type CreatorRow, type CreatorSort, type TopVideo } from '../lib/creators';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { accountLabel, bestStats, formatCount, outlier, parseAccountUrl, shownAsShort, timeAgo, type VideoRow } from '../lib/model';
@@ -203,7 +203,7 @@ function CreatorCard({ a, edit, checking, top, insightOpen, libraryId, onCheck, 
           {list.map((v, i) => (
             <li key={v.id}>
               <span className="faint tabular rank">{i + 1}</span>
-              <a className="ellipsis grow" href={v.url} target="_blank" rel="noreferrer noopener" title={v.title ?? v.caption ?? v.url}>{v.title ?? v.caption ?? 'Untitled video'}</a>
+              <a className="ellipsis grow" href={v.url} target="_blank" rel="noreferrer noopener" title={v.title ?? v.caption ?? v.url}>{postTitle(v)}</a>
               <span className="tabular small" title={v.views != null ? `${v.views.toLocaleString()} views` : undefined}><strong>{formatCount(v.views)}</strong></span>
               <span className="tabular small faint" title={v.likes != null ? `${v.likes.toLocaleString()} likes` : statReason(v.platform, 'likes')}>{formatCount(v.likes)} ♥</span>
             </li>
@@ -301,7 +301,7 @@ export function CreatorPage({ id }: { id: string }) {
                     <td className="creator-video">
                       <a href={v.url} target="_blank" rel="noreferrer noopener" className="row" title={v.title ?? v.caption ?? v.url}>
                         <span className="mini-thumb"><Thumb src={v.thumbnail_url} platform={v.platform} /></span>
-                        <span className="ellipsis">{v.title ?? v.caption ?? 'Untitled video'}</span>
+                        <span className="ellipsis">{postTitle(v)}</span>
                       </a>
                       {v.source === 'saved' && <span className="badge badge-neutral">Saved</span>}
                     </td>

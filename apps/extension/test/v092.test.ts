@@ -51,6 +51,19 @@ describe('covers', () => {
     const u = await service({ id: VID, library_id: LIB, platform: 'tiktok', thumbnail_url: 'https://example.com/old.jpg' }, { uploadError: true });
     expect(await u.s.saveCover(VID, { url: PIC })).toBe(false);
   });
+  it('sending a creator’s stats keeps the cover of every saved video, not only the most viewed ones', async () => {
+    const t = await service(null);
+    const items = Array.from({ length: 40 }, (_, i) => ({ platform_id: `70000000000000000${10 + i}`, views: 1000 - i, thumbnail_url: PIC }));
+    const rows = items.map((i, n) => ({ id: `row-${n}`, platform_id: i.platform_id, thumbnail_url: PIC, source: n === 39 ? 'saved' : 'tracked' }));
+    let asked: string[] = [];
+    const q: any = { eq: () => q, in: async (_c: string, ids: string[]) => { asked = ids; return { data: rows.filter((r) => ids.includes(r.platform_id)), error: null }; } };
+    (t.s as any).sb = async () => ({ from: () => ({ select: () => q }) });
+    const kept = vi.spyOn(t.s, 'saveCover').mockResolvedValue(true);
+    await (t.s as any).keepCreatorDetails(LIB, 'tiktok', VID, null, items, []);
+    expect(asked).toHaveLength(40);
+    expect(kept.mock.calls[0]![0]).toBe('row-39');          // the saved one, first
+    expect(kept).toHaveBeenCalledTimes(13);                 // and the 12 most viewed, no more
+  });
   it('uses the still of the playing video when the picture can’t be copied; refuses anything that isn’t a picture', async () => {
     const refused = (async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch;
     expect((await smallCover({ url: PIC, frame: 'data:image/jpeg;base64,/9j/' }, refused))?.type).toBe('image/jpeg');

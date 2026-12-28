@@ -57,6 +57,12 @@ export async function loadTopVideos(libraryId: string, n = 5): Promise<Map<strin
   return out;
 }
 
+/** A creator's post by name. Instagram's lists hold no captions, so those go by their date. */
+export function postTitle(v: { platform: Platform; title: string | null; caption: string | null; published_at: string | null }): string {
+  const day = v.published_at ? new Date(v.published_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : null;
+  return v.title?.trim() || v.caption?.trim() || `${v.platform === 'instagram' ? 'Reel' : 'Video'}${day ? ` from ${day}` : ' (no title yet)'}`;
+}
+
 /** True when these totals came from the YouTube API more than 30 days ago (no longer shown as current). */
 export function staleYouTube(source: string | null | undefined, checkedAt: string | null | undefined, now = Date.now()): boolean {
   return source === 'youtube_api' && (!checkedAt || now - Date.parse(checkedAt) > YOUTUBE_STATS_MAX_DAYS * 86400_000);

@@ -635,11 +635,13 @@ export class Service {
       const patch: Record<string, unknown> = { ...rest, ...(link ? { bio_link: link } : {}) };
       if (avatar_url) { const own = await this.keepPicture(`${library_id}/creator-${accountId}.jpg`, { url: avatar_url }); if (own) patch.avatar_url = `${own}?v=${Math.floor(Date.now() / 86400_000)}`; }
       if (Object.keys(patch).length) await sb.from('accounts').update(patch).eq('id', accountId);
-      const top = [...items].sort((a, b) => (b.views ?? -1) - (a.views ?? -1)).slice(0, 12).map((i) => i.platform_id);
-      const wanted = [...new Set([...saveIds, ...top])].slice(0, 60);
+      const byViews = [...items].sort((a, b) => (b.views ?? -1) - (a.views ?? -1)).map((i) => i.platform_id);
+      const wanted = new Set([...saveIds, ...byViews.slice(0, 12)]);
       const byId = new Map(items.map((i) => [i.platform_id, i.thumbnail_url]));
-      const { data } = await sb.from('videos').select('id, platform_id, thumbnail_url').eq('library_id', library_id).eq('platform', platform).in('platform_id', wanted);
-      const todo = ((data ?? []) as { id: string; platform_id: string; thumbnail_url: string | null }[]).filter((v) => !v.thumbnail_url?.includes(OWN_COVER) && byId.get(v.platform_id));
+      const { data } = await sb.from('videos').select('id, platform_id, thumbnail_url, source').eq('library_id', library_id).eq('platform', platform).in('platform_id', [...new Set([...saveIds, ...byViews])].slice(0, 200));
+      const todo = ((data ?? []) as { id: string; platform_id: string; thumbnail_url: string | null; source: string }[])
+        .filter((v) => (v.source === 'saved' || wanted.has(v.platform_id)) && !v.thumbnail_url?.includes(OWN_COVER) && byId.get(v.platform_id))
+        .sort((a, b) => Number(b.source === 'saved') - Number(a.source === 'saved')).slice(0, 60);
       for (let i = 0; i < todo.length; i += 4) await Promise.all(todo.slice(i, i + 4).map((v) => this.saveCover(v.id, { url: byId.get(v.platform_id) })));
     } catch { /* the numbers are in; details come with the next visit */ }
   }

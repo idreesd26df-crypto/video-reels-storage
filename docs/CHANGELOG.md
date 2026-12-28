@@ -1,5 +1,13 @@
 # Video Library changelog
 
+## 0.9.3 (web app and extension), December 2026
+
+- **Covers.** "Send stats to Competitors" copied covers only for a creator's 12 most viewed videos, so saved videos with
+  fewer views kept the site's own link, which stops working after a few days. Every saved video is now included, first.
+- **Competitors.** Instagram Reels without a caption show as "Reel from" and their date instead of "Untitled video".
+
+To install: upload the web build, then reload the extension. No database or function changes. Android stays at 0.9.1.
+
 ## 0.9.2 (web app and extension), December 2026
 
 - **Sorting on TikTok and Instagram.** "Creator stats & sort" now opens a full grid of covers over the profile, sorted
