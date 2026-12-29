@@ -24,7 +24,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox'] });
 
 /** The made-up site in one page, the popup in another; what the popup runs "in the tab" really runs in the site's page. */
-async function open(body, { refuse = false, scheme = 'light', tab = 'https://watch.example/v/made-up-1', helper = 'none' } = {}) {
+async function open(body, { refuse = false, scheme = 'light' } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1000, height: 700 }, serviceWorkers: 'block', acceptDownloads: true, bypassCSP: true, colorScheme: scheme });
   await ctx.route('**/*', (r) => {
     const u = new URL(r.request().url()), name = u.pathname.slice(1);
@@ -42,15 +42,14 @@ async function open(body, { refuse = false, scheme = 'light', tab = 'https://wat
   await site.waitForTimeout(400);
   const popup = await ctx.newPage(); popup.on('pageerror', (e) => errors.push(String(e))); await popup.setViewportSize({ width: 380, height: 640 });
   await popup.exposeFunction('__run', async (o) => { if (o.file) { await site.addScriptTag({ content: readFileSync(join(ext, o.file), 'utf8') }); return null; } return site.evaluate(([f, a]) => (0, eval)(`(${f})`)(...a), [o.func, o.args]); });
-  await popup.addInitScript(([tab, helper]) => {
+  await popup.addInitScript(() => {
     const LIB = '11111111-1111-4111-8111-111111111111';
-    const answers = { state: { configured: true, signedIn: true, email: 'alex.demo@example.com', userId: 'u', displayName: 'Alex Demo', provider: 'google', defaultLibraryId: LIB, webAppUrl: 'https://example.com', queue: { pending: 0, failed: 0, held: 0 } }, libraries: [{ id: LIB, name: 'Kitchen gadgets swipe file', role: 'owner' }], 'library-extras': { folders: [], tags: [] }, alerts: [], recent: [], 'inbox-count': 0, 'helper-ping': { state: helper, version: '2026.12.06', ffmpeg: true }, 'helper-list': [] };
-    window.__got = [];
-    window.chrome = { runtime: { id: 'x', getManifest: () => ({ version: '0', content_scripts: [] }), sendMessage: async (m) => { if (m.type === 'helper-get') { window.__got.push(m); answers['helper-list'] = [{ id: 1, url: m.url, title: 'Made-up desk setup tour', status: 'running', text: 'Downloading 41.0% · 3.00MiB/s' }]; } return { ok: true, data: answers[m.type] ?? null }; } }, storage: { onChanged: { addListener() {}, removeListener() {} } },
-      tabs: { query: async () => [{ id: 1, url: tab }], create: async () => ({}), sendMessage: async () => null },
+    const answers = { state: { configured: true, signedIn: true, email: 'alex.demo@example.com', userId: 'u', displayName: 'Alex Demo', provider: 'google', defaultLibraryId: LIB, webAppUrl: 'https://example.com', queue: { pending: 0, failed: 0, held: 0 } }, libraries: [{ id: LIB, name: 'Kitchen gadgets swipe file', role: 'owner' }], 'library-extras': { folders: [], tags: [] }, alerts: [], recent: [], 'inbox-count': 0 };
+    window.chrome = { runtime: { id: 'x', getManifest: () => ({ version: '0', content_scripts: [] }), sendMessage: async (m) => ({ ok: true, data: answers[m.type] ?? null }) }, storage: { onChanged: { addListener() {}, removeListener() {} } },
+      tabs: { query: async () => [{ id: 1, url: 'https://watch.example/v/made-up-1' }], create: async () => ({}), sendMessage: async () => null },
       scripting: { executeScript: async (o) => [{ result: await window.__run(o.files ? { file: o.files[0] } : { func: o.func.toString(), args: o.args ?? [] }) }] } };
     window.browser = window.chrome;
-  }, [tab, helper]);
+  });
   await popup.goto('https://popup.example/popup.html');
   const line = async () => { await site.waitForFunction(() => /Downloaded|Chrome is|This /.test(document.querySelector('[data-vl-anywhere]')?.shadowRoot.querySelector('span').textContent ?? ''), null, { timeout: 15000 }).catch(() => undefined); return site.evaluate(() => document.querySelector('[data-vl-anywhere]')?.shadowRoot.querySelector('span').textContent); };
   const card = popup.getByRole('region', { name: 'Download from this page' });
@@ -80,14 +79,6 @@ await Promise.all([
     const t = await open(stream('master.m3u8')); await t.card.waitFor(); await t.card.getByLabel('Quality').selectOption('720'); await t.go(); await t.line();
     check(t.saved[0]?.[2] === '360+aac 4s' && /-360p\.mp4$/.test(t.saved[0][1]), `stream: never above the picked quality, and the name says the real one (${t.saved[0]?.[2]})`); await t.ctx.close();
   })(),
-  ...['light', 'dark'].map(async (scheme) => {
-    const t = await open('', { scheme, tab: 'https://www.youtube.com/watch?v=mAdEuPvid01', helper: 'ready' }); const c = t.popup.getByRole('region', { name: 'Download with yt-dlp' }); await c.waitFor();
-    await c.getByLabel('Quality for yt-dlp').selectOption('1080'); await c.getByRole('button', { name: 'Download', exact: true }).click(); await c.getByText('Downloading 41.0%').waitFor();
-    const m = await t.popup.evaluate(() => window.__got); await t.popup.screenshot({ path: join(out, `youtube-${scheme}.png`) });
-    check(m.length === 1 && m[0].quality === 1080 && m[0].folder === 'Video Library/youtube' && /mAdEuPvid01/.test(m[0].url) && !t.errors.length, `YouTube (${scheme}): asks yt-dlp for the picked quality and shows progress`);
-    check(await t.card.count() === 0 && !(await t.popup.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), `YouTube (${scheme}): one download card, and it fits`); await t.ctx.close();
-  }),
-  (async () => { const t = await open('', { tab: 'https://www.youtube.com/watch?v=mAdEuPvid01' }); check(await t.popup.getByText('install.bat').waitFor({ timeout: 8000 }).then(() => true, () => false), 'YouTube without the helper: says how to set it up'); await t.popup.screenshot({ path: join(out, 'youtube-setup.png') }); await t.ctx.close(); })(),
   ...[['locked.m3u8', /copy-protected/], ['live.m3u8', /live stream/]].map(async ([name, say]) => {
     const t = await open(stream(name)); await t.card.waitFor(); await t.go(); const said = await t.line();
     check(say.test(said) && !t.saved.length, `${name}: left alone, and says why`); await t.ctx.close();

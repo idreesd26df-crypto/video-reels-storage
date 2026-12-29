@@ -15,7 +15,6 @@ import { InboxLink, SearchTab, TrackCard } from './Extras';
 import { AccountMenu, Brand, SignIn } from './Auth';
 import { ProductsCard } from './Products';
 import { PageVideo } from './PageVideo';
-import { HelperCard } from './HelperCard';
 
 /** Same short counts as the web app (6.28B, 32.5M, 12.3K). */
 const fmt = (n: number | undefined) => formatCount(n);
@@ -191,7 +190,6 @@ function SaveTab({ state }: { state: State }) {
       {read === null && tabRead?.url && <TrackCard url={tabRead.url} tabId={tabRead.tabId} />}
       {read === undefined && <div className="preview"><div className="preview-thumb skeleton" /><div className="grow stack-sm"><div className="skeleton" style={{ height: 14 }} /><div className="skeleton" style={{ height: 12, width: '60%' }} /></div></div>}
       {read === null && <PageVideo tabId={tabRead?.tabId} url={tabRead?.url} />}
-      {read === null && tabRead?.url && <HelperCard url={tabRead.url} />}
       {read === null && <Anywhere state={state} libs={libs} libraryId={libraryId} setLibraryId={pick} />}
       {read && (
         <section className="preview" aria-label="Video on this page">
@@ -210,7 +208,6 @@ function SaveTab({ state }: { state: State }) {
           </div>
         </section>
       )}
-      {read?.platform === 'youtube' && <HelperCard youtube url={read.url} title={shownTitle} />}
       {read && tabRead?.via === 'page' && <ProductsCard tabId={tabRead.tabId} read={read} libraryId={libraryId} viewer={lib?.role === 'viewer'} />}
       {read && (
         <form className="stack" onSubmit={async (e) => {

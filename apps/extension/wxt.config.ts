@@ -20,8 +20,7 @@ export default defineConfig({
     key: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxuu7UgHi+oslHTQBFrn5KxnfvvwU1xgYJETVcShDRmirQ9wFqpJKB3ukn1Rv/YyEN/fcUVAL3H4iR2MgmGjOkMno8D/eqqEP1jD/5aUETl9KaQW5Xp8tcJw7AiS+1vCyyYmXNKiRAVd8uIYwBmpEu0HPsnyx7cIr2yOx41RXZm48wh0Jmz/ezxq59mMBENcXVILCTiBYqvIAKb9i1FONSuclTHpm4MdHYv7x7r6zk1Eypz8n8XCpzoA0GrewscnbSA4+V4gJx5g9XxzCp0PezujLYDCWyfyHc+5Z8mxU+WuzQH0loHomvVOVoaOP//frE7DRoQyKoybU5GcYAgoXbQIDAQAB',
     // scripting: puts the page script back into tabs that were open when the extension was reloaded or updated
     // downloads: saves videos into a folder per creator, without asking for every file
-    permissions: ['storage', 'contextMenus', 'alarms', 'activeTab', 'notifications', 'identity', 'scripting', 'downloads', 'nativeMessaging'],
-    // nativeMessaging: starts yt-dlp on this computer for a video you download from the popup (public/helper)
+    permissions: ['storage', 'contextMenus', 'alarms', 'activeTab', 'notifications', 'identity', 'scripting', 'downloads'],
     // The web app's Download and Refresh buttons talk to the extension (checked again in background.ts)
     externally_connectable: { matches: webApp() },
     host_permissions: [

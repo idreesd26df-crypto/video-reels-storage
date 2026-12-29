@@ -1,7 +1,0 @@
-{
-  "name": "com.videolibrary.helper",
-  "description": "Video Library: downloads with yt-dlp on this computer",
-  "path": "vl-helper.bat",
-  "type": "stdio",
-  "allowed_origins": ["chrome-extension://aimilfijkimeccbcamhalplfhclaeehb/"]
-}
