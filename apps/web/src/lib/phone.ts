@@ -272,6 +272,13 @@ export async function serverConfig(): Promise<{ vapidPublicKey: string | null; t
   return res.ok ? res.json() : { vapidPublicKey: null, telegramBot: null };
 }
 
+/** What the Work page offers this device: a button, how to get one on iPhone, or nothing (already on, or no alerts here). */
+export function alertOffer(d: { ready: boolean; supported: boolean; ios: boolean; installed: boolean; on: boolean }): 'button' | 'install' | null {
+  if (!d.ready || d.on) return null;
+  if (d.supported) return 'button';
+  return d.ios && !d.installed ? 'install' : null;
+}
+
 /** Turns on push for this phone or computer. Call from a tap (iPhone requires it). */
 export async function enablePush(friendSaves: boolean): Promise<void> {
   if (!pushSupported()) throw new Error(isIos() && !isStandalone() ? 'On iPhone, add the app to your Home Screen first, then turn this on from there.' : 'This browser can\'t show push alerts.');

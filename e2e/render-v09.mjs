@@ -261,7 +261,7 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       const p = u.pathname;
       if (p === '/auth/v1/settings') return route.fulfill({ json: { external: { google: true, email: true } } });
       if (p.startsWith('/auth/v1/')) return route.fulfill({ status: 401, json: {} });
-      if (p === '/functions/v1/quick-save') return route.fulfill({ json: { vapidPublicKey: null, telegramBot: null } });
+      if (p === '/functions/v1/quick-save') return route.fulfill({ json: { vapidPublicKey: page.alertKey ?? null, telegramBot: null } });
       if (p === '/functions/v1/enrich-video' && route.request().postDataJSON()?.similar) return route.fulfill({ json: { ok: true, channels: [
         { id: 'UCmadeupmadeupmadeup0001', title: 'Made-up Chef', handle: '@madeupchef', url: 'https://www.youtube.com/channel/UCmadeupmadeupmadeup0001', thumb: null, country: 'US', subscribers: 1230000, videos: 340, views: 98000000, matches: 3, example: 'I tested every made-up air fryer' },
         { id: 'UCmadeupmadeupmadeup0009', title: 'Made-up gadgets with a very long channel name for a phone', handle: null, url: 'https://www.youtube.com/channel/UCmadeupmadeupmadeup0009', thumb: null, country: null, subscribers: 5400, videos: 61, views: 910000, matches: 1, example: 'Ten made-up kitchen gadgets that are longer than they need to be' }] } });
@@ -555,7 +555,12 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       await give.getByLabel('Instructions').fill('Made-up instructions'); check(await fits(), `${name}: Give task fits`); await page.screenshot({ path: join(out, `${name}-give.png`) });
       await give.locator('button.btn-primary').click(); await give.waitFor({ state: 'detached' });
       check(page.tasks.length === 1 && page.tasks[0].step === 'script' && page.tasks[0].assignee_id === UID && page.told.length === 1, `${name}: one task for one step, and the person is told`);
-      await page.goto(`${APP}#/work`); await page.getByRole('button', { name: /Made-up knife test/ }).first().click();
+      // 0.13.1: alerts are offered here, but only once the server can send them
+      await page.goto(`${APP}#/work`); await page.getByRole('button', { name: /Made-up knife test/ }).first().waitFor();
+      check(await page.getByLabel('Task alerts').count() === 0, `${name}: no alert offer without server keys`);
+      page.alertKey = 'made-up'; await page.goto(`${APP}#/settings`); await page.locator('main h1').first().waitFor(); await page.goto(`${APP}#/work`);
+      await page.getByLabel('Task alerts').waitFor(); check(await fits(), `${name}: the alert offer fits`); await page.screenshot({ path: join(out, `${name}-task-alerts.png`) }); page.alertKey = null;
+      await page.getByRole('button', { name: /Made-up knife test/ }).first().click();
       const sheet = page.getByRole('dialog').last();
       await sheet.getByText('Made-up instructions').waitFor(); await sheet.getByLabel('Link to your work').fill('https://drive.example.com/made-up'); check(await fits(), `${name}: a task fits`); await page.screenshot({ path: join(out, `${name}-task.png`) });
       await sheet.getByRole('button', { name: 'Hand in' }).click(); await page.getByRole('radio', { name: 'To approve (1)' }).click();

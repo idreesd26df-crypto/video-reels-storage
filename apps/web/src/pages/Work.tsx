@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react';
-import { Check, ClipboardCheck, Copy, ExternalLink, Pencil, Plus, Send, Trash2, Undo2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { BellRing, Check, ClipboardCheck, Copy, ExternalLink, Pencil, Plus, Send, Trash2, Undo2 } from 'lucide-react';
 import { formatCount } from '@vl/core';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { addDays, localDate } from '../lib/dates';
 import { spokenText } from '../lib/make';
 import { timeAgo } from '../lib/model';
+import { alertOffer, currentPush, enablePush, isIos, isStandalone, pushSupported, serverConfig } from '../lib/phone';
 import { loadPeople, type Person, type PipelineItem } from '../lib/pipeline';
 import { useSession } from '../lib/session';
 import { canManage, giveTasks, isLate, loadItem, loadTasks, myWork, onTime, reviewTask, submitTask, teamResults, tell, type Task } from '../lib/team';
@@ -43,6 +44,7 @@ export function WorkPage() {
     <div className="page">
       <header className="page-head"><div><h1>Work</h1><p className="muted">{boss ? 'Give out tasks, check what comes in and see how everyone is doing.' : 'Your tasks: open one, do it, and hand it in with a link.'}</p></div>
         {boss && <button className="btn btn-primary" onClick={() => setGiving(true)}><Plus /> New task</button>}</header>
+      <TaskAlerts />
       {whole && (
         <div className="segmented work-tabs" role="radiogroup" aria-label="View">
           <button role="radio" aria-checked={shown === 'mine'} onClick={() => setTab('mine')}>Mine{mineOpen ? ` (${mineOpen})` : ''}</button>
@@ -70,6 +72,30 @@ export function WorkPage() {
       {task && <TaskSheet key={`${task.id}-${task.status}-${task.sent_back}`} t={task} me={userId} boss={boss} people={people.data ?? []} name={name} onClose={() => setOpen(null)} onSaved={() => void tasks.reload()} />}
       {giving && <GiveTask libraryId={lib.id} items={[]} people={people.data ?? []} onClose={() => setGiving(false)} onSaved={() => void tasks.reload()} />}
     </div>
+  );
+}
+
+/** Offers alerts on this device, so a new task is seen with the app closed. Gone once they are on. */
+function TaskAlerts() {
+  const toast = useToast();
+  const [offer, setOffer] = useState<ReturnType<typeof alertOffer>>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void Promise.all([serverConfig(), currentPush()]).then(([c, p]) => { if (live) setOffer(alertOffer({ ready: !!c.vapidPublicKey, supported: pushSupported(), ios: isIos(), installed: isStandalone(), on: p.on })); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  async function turnOn() {
+    setBusy(true);
+    try { await enablePush(false); setOffer(null); toast('Task alerts are on for this device'); } catch (e) { toast((e as Error).message, 'error'); }
+    setBusy(false);
+  }
+  if (!offer) return null;
+  return (
+    <section className="card row-between wrap" aria-label="Task alerts">
+      <span className="row"><BellRing aria-hidden style={{ flex: 'none' }} /> {offer === 'button' ? 'Get told about your tasks, even when the app is closed.' : 'To get told about your tasks: in Safari tap Share, then Add to Home Screen, and open the app from there.'}</span>
+      {offer === 'button' && <button className="btn btn-secondary" disabled={busy} onClick={turnOn}>Turn on task alerts</button>}
+    </section>
   );
 }
 

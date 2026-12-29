@@ -1,5 +1,11 @@
 # Video Library changelog
 
+## 0.13.1 (web app), December 2026
+
+- **Task alerts are easy to find.** The Work page has a **Turn on task alerts** button (on iPhone: how to add the app to the
+  Home Screen first). It shows only where alerts can work and once the server has its alert keys (`VAPID_PUBLIC_KEY`,
+  `VAPID_PRIVATE_KEY`), and goes away when they are on. The switch in Settings now says it covers tasks too.
+
 ## 0.13.0 (web app and database), December 2026
 
 The pipeline, for making videos in bulk:

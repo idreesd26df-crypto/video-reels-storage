@@ -218,7 +218,7 @@ try {
   check(r.ok && /^Saved to the Inbox/.test(await r.text()), 'that key works the way the iPhone Shortcut uses it');
   await page.getByRole('button', { name: 'Link Telegram' }).click();
   check(/\/start [A-F0-9]{10}/.test(await page.locator('code.key-box').last().textContent()), 'Link Telegram shows a one-time code to send the bot');
-  const pushShown = await page.getByRole('checkbox', { name: 'Outlier alerts', exact: true }).waitFor({ state: 'attached', timeout: 8000 }).then(() => true, () => false);
+  const pushShown = await page.getByRole('checkbox', { name: 'Tasks and outlier alerts', exact: true }).waitFor({ state: 'attached', timeout: 8000 }).then(() => true, () => false);
   const pushInfo = await page.evaluate(() => ({ sw: 'serviceWorker' in navigator, pm: 'PushManager' in window, n: 'Notification' in window }));
   if (!pushShown) { await page.locator('.card', { hasText: 'Push alerts on this device' }).scrollIntoViewIfNeeded().catch(() => {}); await shot(page, 'fail-push'); pushInfo.text = await page.locator('.card', { hasText: 'Push alerts on this device' }).textContent().catch(() => 'no card'); }
   check(pushShown, 'the push alerts switch shows on a browser that supports push', JSON.stringify(pushInfo));
