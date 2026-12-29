@@ -1,5 +1,13 @@
 # Video Library changelog
 
+## 0.15.1 (extension), December 2026
+
+Found by using 0.15.0 on real TikTok:
+
+- After a download the message says the quality the files really have ("480p to 720p"): many videos have no 1080p.
+- The small download button no longer covers a video's length, and Start in the menus is no longer covered by other buttons.
+- The quality list in the panel works with the arrow keys.
+
 ## 0.15.0 (extension and web app), December 2026
 
 Downloads:

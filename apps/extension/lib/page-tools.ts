@@ -27,7 +27,7 @@ export const TOOLS_CSS = `
     display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 12px; border-radius: 14px; background: #fff; color: #1c1c28; color-scheme: light; box-shadow: 0 14px 44px rgba(0,0,0,.35); font: 500 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   .toolmenu * { box-sizing: border-box; }
   .toolmenu strong { font-weight: 700; font-size: 14px; padding: 0 4px 4px; }
-  .toolmenu button { position: static; display: flex; justify-content: space-between; width: 100%; max-width: none; height: auto; min-height: 38px; gap: 10px; white-space: nowrap; padding: 6px 10px; border-radius: 9px; background: none; box-shadow: none; color: #1c1c28; }
+  .toolmenu button { position: static; z-index: auto; display: flex; justify-content: space-between; width: 100%; max-width: none; height: auto; min-height: 38px; gap: 10px; white-space: nowrap; padding: 6px 10px; border-radius: 9px; background: none; box-shadow: none; color: #1c1c28; }
   .toolmenu button:hover { transform: none; box-shadow: none; background: #f1f1f5; }
   .toolmenu button small { font: 500 11.5px/1.3 ui-sans-serif, system-ui, sans-serif; color: #6b6b80; text-align: right; white-space: normal; }
   .toolmenu button[aria-pressed="true"] { background: #ece9ff; color: #4537c9; }
@@ -43,7 +43,7 @@ export const TOOLS_CSS = `
   .toolmenu input[type="number"] { appearance: textfield; text-align: center; padding: 0 2px; } .toolmenu input:focus-visible, .toolmenu select:focus-visible { outline: 3px solid #5eead4; }
   .toolmenu .seg.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .toolmenu .times { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; } .toolmenu .times label { display: grid; gap: 2px; font: 600 10.5px/1.2 ui-sans-serif, system-ui, sans-serif; color: #6b6b80; text-align: center; }
-  .toolmenu [hidden] { display: none; } .toolmenu .stick { position: sticky; bottom: -4px; z-index: 1; box-shadow: 0 0 0 4px #fff; } .tools .run svg { flex: none; }
+  .toolmenu [hidden] { display: none; } .toolmenu .stick { position: sticky; bottom: -4px; z-index: 1; box-shadow: 0 0 0 4px #fff, 0 8px 0 4px #fff; } .tools .run svg { flex: none; }
   .tiledl { all: initial; box-sizing: border-box; position: fixed; z-index: 2147483645; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; background: rgba(24,24,32,.88); color: #fff; box-shadow: 0 0 0 1px rgba(255,255,255,.3); }
   .tiledl:hover { background: #0f766e; } .tiledl:focus-visible { outline: 3px solid #5eead4; } .tiledl[hidden], .tiledl:has(~ .cpanel) { display: none; }
   .toolmenu input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: #0f766e; }
@@ -74,6 +74,8 @@ export interface ToolsOptions {
   /** The web app's Competitors, where many creators are downloaded in one go. */
   openCompetitors?: () => void;
 }
+/** What the files really are: a creator may never have uploaded in the quality you picked. */
+const range = (q: number[]) => { const a = Math.min(...q), b = Math.max(...q); return a === b ? `${a}p` : `${a}p to ${b}p`; };
 export interface BulkRequest { quality: number | null; limit: number | null; skip: boolean; only?: ReadonlySet<string>; onText?: (t: string) => void;
   /** The folder all creators go under (each keeps its own inside it); null: as set for this creator. */ folder?: string | null; /** Go on with what stopped partway here. */ resume?: boolean }
 const NO_FILE = 'No video file found. Open the video on its own page, reload, and try again.';
@@ -167,7 +169,7 @@ export function createPageTools(o: ToolsOptions) {
       remember(state);
       const had = new Set([...state.done, ...(r.skip ? await o.history.load().catch(() => []) : [])]);
       if (![...(r.only ?? [])].length || o.videos(handle).filter((i) => r.only!.has(i.platform_id)).length < r.only!.size) o.toGrid();
-      let gone = '', hidden = false;
+      let gone = '', hidden = false; const sizes: number[] = [];
       const loader = gridLoader({ doc, box: () => scrollerOf(o.grid(), doc), count: () => o.videos(handle).length, gone: () => !!gone,
         hidden: (on) => { if (on !== hidden) { hidden = on; if (on) show('Waiting: show this tab to load more'); } } });
       // "12 of 240+ · 96 MB · 6.1 MB/s"
@@ -181,6 +183,7 @@ export function createPageTools(o: ToolsOptions) {
         save: async (i) => {
           const f = pickVideoFile(i.files ?? [], r.quality); t0 ||= Date.now();
           await keepVideo(i, f, `${folder}/`, (n) => { got.set(i.platform_id, n * (f?.bytes ?? 0)); speed(); }, () => !!gone);
+          if (f) sizes.push(f.quality);
           state.done.push(i.platform_id); remember(state);
         },
         onState: (s) => { state.found = Math.max(state.found, s.found); words = / of /.test(s.text) ? s.text : ''; if (!s.running || !words) { if (!hidden || !s.running) show(s.text); } else speed(); },
@@ -189,7 +192,7 @@ export function createPageTools(o: ToolsOptions) {
       const end = await b.done;
       // Done with everything: nothing left to continue. Stopped, or some failed: kept for Continue
       remember(gone || end.failed ? state : null);
-      return { ...end, text: end.saved ? `${end.text}, in Downloads › ${folder.replaceAll('/', ' › ')}` : end.text };
+      return { ...end, text: end.saved ? `${end.text}${sizes.length ? `, ${range(sizes)}` : ''}, in Downloads › ${folder.replaceAll('/', ' › ')}` : end.text };
     } finally { window.removeEventListener('offline', offline); bulk = null; mark(); }
   }
   /** From the button or the sorted panel: the result stays on the button for a while. */
