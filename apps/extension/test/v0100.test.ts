@@ -162,6 +162,11 @@ describe('hands-free scrolling', () => {
     const list = document.createElement('div'); list.append(...Array.from(box.children)); box.append(list); rect(list, () => -top, H * 3);
     expect(slides(box).next).toBe(list.children[1]);
   });
+  it('finds the videos in a box one screen tall that they stick out of (YouTube Shorts)', () => {
+    const list = document.createElement('div'); list.append(...Array.from(box.children)); box.append(list); rect(list, () => -top, H);
+    expect(slides(box)).toEqual({ now: list.children[0], next: list.children[1] });
+    prefs = { ...SCROLL_DEFAULTS, speed: 'fast', wait: 1, finish: false }; start(); vi.advanceTimersByTime(2600); expect(top).toBe(H); expect(text()).not.toMatch(/Waiting/);
+  });
   it('reads odd settings as the defaults', () => {
     expect(cleanScrollPrefs(null)).toEqual(SCROLL_DEFAULTS); expect(cleanScrollPrefs({ speed: 'warp', wait: 999, finish: 'x' })).toEqual({ ...SCROLL_DEFAULTS, wait: 60 });
   });

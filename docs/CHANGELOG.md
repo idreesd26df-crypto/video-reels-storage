@@ -1,5 +1,10 @@
 # Video Library changelog
 
+## 0.15.2 (extension), December 2026
+
+- **Auto scroll on YouTube Shorts** went on for about five videos, said "Waiting for more videos" and stopped. It took the
+  box around all Shorts for the video. It now finds each Short, and glides instead of pressing YouTube's own button.
+
 ## 0.15.1 (extension), December 2026
 
 Found by using 0.15.0 on real TikTok:

@@ -39,7 +39,7 @@ export const TOOLS_CSS = `
   .toolmenu .seg button[aria-pressed="true"] { background: #0f766e; color: #fff; }
   .toolmenu input[type="range"] { width: 100%; margin: 0; accent-color: #0f766e; }
   .toolmenu label.check { display: flex; gap: 8px; align-items: center; padding: 6px 4px; font-weight: 600; cursor: pointer; }
-  .toolmenu input[type="text"], .toolmenu input[type="number"], .toolmenu select { all: unset; box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 9px; border-radius: 9px; background: #f1f1f5; color: #1c1c28; font-weight: 600; }
+  .toolmenu input[type="text"], .toolmenu input[type="number"], .toolmenu select { all: unset; box-sizing: border-box; width: 100%; min-width: 0; height: 34px; line-height: 34px; padding: 0 9px; border-radius: 9px; background: #f1f1f5; color: #1c1c28; font-weight: 600; }
   .toolmenu input[type="number"] { appearance: textfield; text-align: center; padding: 0 2px; } .toolmenu input:focus-visible, .toolmenu select:focus-visible { outline: 3px solid #5eead4; }
   .toolmenu .seg.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .toolmenu .times { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; } .toolmenu .times label { display: grid; gap: 2px; font: 600 10.5px/1.2 ui-sans-serif, system-ui, sans-serif; color: #6b6b80; text-align: center; }
