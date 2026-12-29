@@ -32,14 +32,14 @@ export function PageVideo({ tabId, url }: { tabId?: number; url?: string }) {
   const best = Math.max(0, ...v.main.map(lines));
   if (v.locked) return <Notice kind="info">The video on this page is copy-protected, so it can’t be downloaded.</Notice>;
   if (!v.main.length && !v.others.length) return v.players.length ? (
-    <section className="card card-pad stack-sm" aria-label="Video on this page">
+    <section className="card card-pad stack-sm" aria-label="Download from this page">
       <strong className="row"><Download size={16} /> Download</strong>
       <p className="faint small">The video here plays inside another site’s player. Open the player, start the video, then open this popup again.</p>
       {v.players.map((p) => <a key={p} className="link-btn small" href={p} target="_blank" rel="noreferrer">Open {new URL(p).hostname} <ExternalLink size={12} /></a>)}
     </section>
   ) : null;
   return (
-    <section className="card card-pad stack-sm" aria-label="Video on this page">
+    <section className="card card-pad stack-sm" aria-label="Download from this page">
       <div className="row-between"><strong className="row"><Download size={16} /> Video on this page</strong>
         <select className="select select-sm" aria-label="Quality" value={quality} onChange={(e) => setQuality(Number(e.target.value))}>
           {QUALITIES.map(([q, name]) => <option key={q} value={q}>{q === 0 && best ? `Best (${best}p)` : name}</option>)}

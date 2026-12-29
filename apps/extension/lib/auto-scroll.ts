@@ -70,7 +70,9 @@ export function slides(box: Element): { now: Element | null; next: Element | nul
   let list: Element = box, after: Element | null = null;
   for (let depth = 0; depth < 5; depth++) {
     const kids = Array.from(list.children).filter((c) => c.getBoundingClientRect().height > r.height * 0.4);
-    const i = kids.findIndex((c) => { const b = c.getBoundingClientRect(); return b.top <= mid && b.bottom > mid; });
+    const here = (c: Element) => { const b = c.getBoundingClientRect(); return b.top <= mid && b.bottom > mid; };
+    // Once you are further down, a one-screen list has itself left the screen: then the one holding the video in the middle
+    const i = kids.some(here) ? kids.findIndex(here) : kids.findIndex((c) => Array.from(c.children).some(here));
     if (i < 0) return { now: null, next: null };
     after = kids[i + 1] ?? after;
     // One list inside the box: the videos are its children. It may be tall, or one screen high with the videos sticking out (YouTube Shorts)

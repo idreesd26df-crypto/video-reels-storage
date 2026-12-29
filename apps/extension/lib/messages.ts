@@ -26,6 +26,10 @@ export type Msg =
   | { type: 'load-joiner' }
   | { type: 'save-file'; url: string; name: string }
   | { type: 'save-link'; url: string; name: string }
+  | { type: 'helper-ping' }
+  | { type: 'helper-list' }
+  | { type: 'helper-stop'; id: number }
+  | { type: 'helper-get'; url: string; quality: number | null; folder: string; title?: string }
   | { type: 'job-here' }
   | { type: 'job-progress'; at: number; text: string }
   | { type: 'job-done'; at: number; ok: boolean; text: string }

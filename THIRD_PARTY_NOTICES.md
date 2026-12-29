@@ -11,3 +11,7 @@ the tag picker; this project uses its own simpler tag field instead.
 `planner.md`, `architect.md`, `code-reviewer.md`, `typescript-reviewer.md`, `database-reviewer.md`, `security-reviewer.md`,
 `tdd-guide.md` and `build-error-resolver.md` are copied unchanged from ECC (https://github.com/affaan-m/ecc, commit 88e768f),
 MIT License, Copyright (c) 2026 Affaan Mustafa (full text in .claude/agents/LICENSE-ecc.txt). Only these prompt files are copied; no ECC hooks or install scripts are used.
+
+## yt-dlp (not included, started if installed)
+
+https://github.com/yt-dlp/yt-dlp, Unlicense. `helper/install.bat` can install it through winget, which adds FFmpeg (GPL) and Deno (MIT).
