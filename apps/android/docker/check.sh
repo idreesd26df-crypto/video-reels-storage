@@ -9,7 +9,7 @@ JAR=$(ls /t/all/android-all-14-robolectric-*.jar)
 W=$(mktemp -d); mkdir -p "$W/gen" "$W/classes/com/android/tools"
 AAPT2=$(command -v aapt2 || echo /usr/lib/android-sdk/build-tools/debian/aapt2)
 "$AAPT2" compile --dir /app/res -o "$W/res.zip"
-"$AAPT2" link -o "$W/res.apk" -I "$JAR" --manifest /app/AndroidManifest.xml --java "$W/gen" --min-sdk-version 26 --target-sdk-version 34 "$W/res.zip"
+"$AAPT2" link -o "$W/res.apk" -I "$JAR" -A /app/assets --manifest /app/AndroidManifest.xml --java "$W/gen" --min-sdk-version 26 --target-sdk-version 34 "$W/res.zip"
 sed 's|package="app.videolibrary.saver">|package="app.videolibrary.saver"><uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />|' /app/AndroidManifest.xml > "$W/AndroidManifest.xml"
 cat > "$W/classes/com/android/tools/test_config.properties" <<P
 android_merged_manifest=$W/AndroidManifest.xml

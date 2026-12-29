@@ -36,12 +36,17 @@ public class ShareActivity extends Activity {
     if (subject != null) sb.append(' ').append(subject);
     final String shared = sb.toString();
     card = new AlertDialog.Builder(this, dialogTheme(this)).setTitle("Video Library").setMessage("Saving…")
-        .setPositiveButton("Done", null).setNeutralButton("Add note", null)
+        .setPositiveButton("Done", null).setNeutralButton("Add note", null).setNegativeButton("Download", null)
         .setOnCancelListener(new DialogInterface.OnCancelListener() { public void onCancel(DialogInterface d) { finish(); } }).create();
     card.setCanceledOnTouchOutside(true);
     card.show();
     card.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
     card.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new android.view.View.OnClickListener() { public void onClick(android.view.View v) { close(); } });
+    Button download = card.getButton(AlertDialog.BUTTON_NEGATIVE);
+    if (VideoLink.find(shared) == null) download.setVisibility(android.view.View.GONE); // YouTube lists no file to download
+    download.setOnClickListener(new android.view.View.OnClickListener() {
+      public void onClick(android.view.View v) { startActivity(new Intent(ShareActivity.this, GrabActivity.class).putExtra(GrabActivity.EXTRA_LINK, shared)); close(); }
+    });
     new Thread(new Runnable() {
       public void run() {
         final Saver.Outcome r = Saver.saveWithOutcome(ShareActivity.this, shared, "android");

@@ -4,7 +4,7 @@
 import { BufferTarget, EncodedAudioPacketSource, EncodedPacketSink, EncodedVideoPacketSource, HLS_FORMATS, Input, Mp4OutputFormat, Output, UrlSource, type EncodedPacket } from 'mediabunny';
 import { fileAddress, lines, type AnyFile } from '../lib/any-video';
 import { fetchFile, saveBlob } from '../lib/download';
-import { joinMp4 } from './joiner';
+import { joinMp4 } from '../lib/join';
 
 export interface AnyRequest { files: AnyFile[]; quality: number | null; folder: string; name: string }
 const VIDEO = /^(video\/|application\/octet-stream|binary\/octet-stream|application\/mp4)/;

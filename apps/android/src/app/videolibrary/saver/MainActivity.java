@@ -12,6 +12,9 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -27,6 +30,8 @@ public class MainActivity extends Activity {
   private Button removeKey;
   private EditText keyField;
   private TextView statusLine;
+  private Button helperButton;
+  private TextView helperLine;
 
   @Override protected void onCreate(Bundle state) {
     super.onCreate(state);
@@ -129,6 +134,8 @@ public class MainActivity extends Activity {
     tile.setPadding(0, pad, 0, 0);
     box.addView(tile);
 
+    addHelper(box);
+
     // The last saves from this phone, with how each went
     recentBox = new LinearLayout(this);
     recentBox.setOrientation(LinearLayout.VERTICAL);
@@ -139,6 +146,89 @@ public class MainActivity extends Activity {
     ScrollView scroll = new ScrollView(this);
     scroll.addView(box);
     setContentView(scroll);
+  }
+
+  /** The floating icon: its switch (Android keeps it in Accessibility), auto scroll's times, and the download quality. */
+  private void addHelper(LinearLayout box) {
+    final SharedPreferences prefs = Saver.prefs(this);
+    TextView title = heading("Floating icon");
+    box.addView(title);
+    helperLine = new TextView(this);
+    box.addView(helperLine);
+    helperButton = new Button(this);
+    helperButton.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (HelperService.isOn(MainActivity.this)) openAccessibility(); else explainHelper(); } });
+    box.addView(helperButton);
+    renderHelper();
+
+    box.addView(heading("Auto scroll"));
+    TextView about = new TextView(this);
+    about.setText("Seconds to stay on each video, one after the other. 2, 4, 5, 3 means: first video 2 seconds, second 4, and so on.");
+    box.addView(about);
+    final EditText times = field("2, 4, 5, 3", prefs.getString("times", Pace.DEFAULT), false);
+    times.setContentDescription("Seconds for each video");
+    box.addView(times);
+    final CheckBox mix = new CheckBox(this);
+    mix.setText("Mix the order each round (off: repeat the same order)");
+    mix.setChecked(prefs.getBoolean("shuffle", false));
+    box.addView(mix);
+    int stop = prefs.getInt("limit", 0);
+    final EditText limit = field("Stop after this many videos (empty: go on)", stop > 0 ? String.valueOf(stop) : "", false);
+    limit.setInputType(InputType.TYPE_CLASS_NUMBER);
+    box.addView(limit);
+    Button keep = new Button(this);
+    keep.setText("Save scroll times");
+    keep.setOnClickListener(new View.OnClickListener() {
+      public void onClick(View v) {
+        String t = Pace.text(Pace.parse(times.getText().toString()));
+        int n = Pace.limit(limit.getText().toString());
+        prefs.edit().putString("times", t).putBoolean("shuffle", mix.isChecked()).putInt("limit", n).apply();
+        times.setText(t);
+        limit.setText(n > 0 ? String.valueOf(n) : "");
+        Toast.makeText(MainActivity.this, "Scroll times saved", Toast.LENGTH_SHORT).show();
+      }
+    });
+    box.addView(keep);
+
+    box.addView(heading("Download quality"));
+    final int[] sizes = { 0, 720, 540 };
+    RadioGroup group = new RadioGroup(this);
+    int now = prefs.getInt("quality", 0);
+    for (int i = 0; i < sizes.length; i++) {
+      RadioButton b = new RadioButton(this);
+      b.setId(i + 1);
+      b.setText(i == 0 ? "Best the site has (up to 1080p)" : i == 1 ? "720p, smaller file" : "540p, smallest file");
+      group.addView(b);
+      if (sizes[i] == now) group.check(i + 1);
+    }
+    group.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
+      public void onCheckedChanged(RadioGroup g, int id) { if (id >= 1 && id <= sizes.length) prefs.edit().putInt("quality", sizes[id - 1]).apply(); }
+    });
+    box.addView(group);
+  }
+  private TextView heading(String text) {
+    TextView t = new TextView(this);
+    t.setText(text);
+    t.setTextSize(18);
+    t.setTypeface(Typeface.DEFAULT_BOLD);
+    t.setPadding(0, pad, 0, pad / 4);
+    return t;
+  }
+  private void renderHelper() {
+    if (helperLine == null) return;
+    boolean on = HelperService.isOn(this);
+    helperLine.setText(on ? "On. Open TikTok, Instagram or YouTube and tap the purple icon." : "A small icon over TikTok, Instagram and YouTube: save, download, or let it scroll for you.");
+    helperButton.setText(on ? "Turn off" : "Turn on");
+  }
+  private void explainHelper() {
+    confirm("Turn on the floating icon", "Android keeps this switch in its Accessibility settings, because the icon swipes to the next video for you.\n\n"
+        + "It sees which app is open, to show the icon only over TikTok, Instagram and YouTube. It can't read your screen, messages or what you type, and it scrolls only after you press Start.\n\n"
+        + "On the next screen: Installed (or Downloaded) apps, then Video Library floating icon, then turn it on.\n\n"
+        + "If the switch is grey (\"Restricted setting\"): open the phone's Settings, Apps, Video Library Saver, tap the three dots at the top, then Allow restricted settings, and try again.",
+        "Open settings", new Runnable() { public void run() { openAccessibility(); } });
+  }
+  private void openAccessibility() {
+    try { startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+    catch (Exception e) { Toast.makeText(this, "Open the phone's Settings, then Accessibility", Toast.LENGTH_LONG).show(); }
   }
 
   /** Saves the key, then asks the library whose it is (shown as "Connected as …"). */
@@ -190,6 +280,7 @@ public class MainActivity extends Activity {
     super.onResume();
     renderRecent();
     renderAccount();
+    renderHelper();
     if (Saver.configured(this) && Saver.account(Saver.prefs(this)).isEmpty()) checkAccount();
     if (!Saver.configured(this) || Saver.outbox(this).size() == 0) return;
     final Activity self = this;

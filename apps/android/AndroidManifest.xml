@@ -4,6 +4,8 @@
   <uses-permission android:name="android.permission.INTERNET" />
   <!-- RetryJob waits for the network: without this, Android 14 and newer stop the app when a save is kept for later -->
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <!-- Only Android 9 and older ask for this, to put a downloaded video in the gallery -->
+  <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
   <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:allowBackup="false"
       android:usesCleartextTraffic="false" android:theme="@style/AppTheme">
     <activity android:name=".MainActivity" android:exported="true" android:label="@string/app_name">
@@ -23,6 +25,22 @@
         <data android:mimeType="text/plain" />
       </intent-filter>
     </activity>
+    <!-- "Download video" in the Share menu: opens the video's own page, in view, and takes the file that page lists -->
+    <activity android:name=".GrabActivity" android:exported="true" android:label="@string/download_label"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
+        android:taskAffinity="" android:excludeFromRecents="true">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="text/plain" />
+      </intent-filter>
+    </activity>
+    <!-- The floating icon over TikTok, Instagram and YouTube. Off until you switch it on in Accessibility settings -->
+    <service android:name=".HelperService" android:exported="true" android:label="@string/helper_label"
+        android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+      <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+      <meta-data android:name="android.accessibilityservice" android:resource="@xml/helper" />
+    </service>
     <!-- Reads the copied link (Android only lets the app on screen read it), saves it, closes -->
     <activity android:name=".ClipboardActivity" android:exported="true" android:label="@string/paste_label"
         android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:noHistory="true"
