@@ -3,6 +3,7 @@ package app.videolibrary.saver;
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 
+import android.accessibilityservice.GestureDescription;
 import android.app.AlertDialog;
 import android.app.Application;
 import android.app.job.JobInfo;
@@ -15,9 +16,16 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.net.Uri;
 import android.os.Looper;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.webkit.WebView;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
@@ -37,7 +45,9 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadows.ShadowAccessibilityService;
 import org.robolectric.shadows.ShadowDialog;
+import org.robolectric.shadows.ShadowWindowManagerImpl;
 import org.robolectric.shadows.ShadowToast;
 
 /** The app's own screens on Android 14, against a made-up save address on this computer. */
@@ -173,5 +183,158 @@ public class DeviceTest {
 
   @Test @Config(qualifiers = "+night") public void darkMode() throws Exception {
     shot(Robolectric.buildActivity(MainActivity.class).setup().get().getWindow().getDecorView(), "android-dark");
+  }
+
+  // ---------- 0.13.0: the floating icon ----------
+  static final String TIKTOK = "com.zhiliaoapp.musically";
+  HelperService helper() {
+    HelperService h = Robolectric.setupService(HelperService.class);
+    h.onServiceConnected();
+    ((ShadowAccessibilityService) shadowOf(h)).setCanDispatchGestures(true);
+    return h;
+  }
+  static void front(HelperService h, String app, String screen) {
+    AccessibilityEvent e = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
+    e.setPackageName(app); e.setClassName(screen); h.onAccessibilityEvent(e);
+  }
+  static List<View> over(HelperService h) { return ((ShadowWindowManagerImpl) shadowOf(h.getSystemService(WindowManager.class))).getViews(); }
+  static int swipes(HelperService h) { return shadowOf(h).getGesturesDispatched().size(); }
+  static void press(HelperService h, String label) {
+    for (View v : over(h)) { TextView t = find(v, TextView.class, label); if (t != null) { t.performClick(); return; } }
+    fail("no \"" + label + "\" on the screen");
+  }
+  static void seconds(int n) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(n)); }
+  static void touch(View v, int what, float x, float y) { MotionEvent e = MotionEvent.obtain(0, 0, what, x, y, 0); v.dispatchTouchEvent(e); e.recycle(); }
+
+  @Test public void theIconShowsOnlyOverVideoApps() throws Exception {
+    HelperService h = helper();
+    front(h, "com.example.notes", "com.example.notes.MainActivity");
+    assertEquals(0, over(h).size());
+    front(h, TIKTOK, "com.ss.android.ugc.aweme.main.MainActivity");
+    assertEquals(1, over(h).size());
+    press(h, "▶");
+    assertEquals("the menu opens", 2, over(h).size());
+    shot(over(h).get(1), "android-menu");
+    front(h, "com.example.notes", "com.example.notes.MainActivity");
+    assertEquals("all gone in another app", 0, over(h).size());
+    front(h, TIKTOK, "x"); press(h, "▶"); press(h, "Hide icon for now");
+    front(h, TIKTOK, "x");
+    assertEquals("hidden while you stay", 0, over(h).size());
+    front(h, "com.example.notes", "y"); front(h, TIKTOK, "x");
+    assertEquals("back when you come back", 1, over(h).size());
+  }
+
+  @Test public void autoScrollSwipesOnlyAfterStartAndStopsWhenYouLeave() throws Exception {
+    Saver.prefs(app).edit().putString("times", "2, 4").commit();
+    HelperService h = helper();
+    front(h, TIKTOK, "x");
+    seconds(30);
+    assertEquals("nothing by itself", 0, swipes(h));
+    press(h, "▶"); press(h, "Start auto scroll");
+    seconds(2); assertEquals(1, swipes(h));
+    seconds(3); assertEquals(1, swipes(h));
+    seconds(1); assertEquals(2, swipes(h));
+    Path p = shadowOf(h).getGesturesDispatched().get(0).description().getStroke(0).getPath();
+    RectF r = new RectF(); p.computeBounds(r, true);
+    assertTrue("up through the middle: " + r, r.height() > 600 && r.width() < 1 && r.left == 390f);
+    front(h, "com.example.notes", "y");
+    seconds(60); assertEquals("stopped on leaving", 2, swipes(h));
+    front(h, TIKTOK, "x");
+    seconds(60); assertEquals("and stays stopped", 2, swipes(h));
+  }
+
+  @Test public void autoScrollStopsAtTheLimitAndOnThePress() throws Exception {
+    Saver.prefs(app).edit().putString("times", "2").putInt("limit", 3).commit();
+    HelperService h = helper();
+    front(h, TIKTOK, "x"); press(h, "▶"); press(h, "Start auto scroll");
+    seconds(60);
+    assertEquals(3, swipes(h));
+    assertEquals("Auto scroll stopped after 3 videos", ShadowToast.getTextOfLatestToast());
+    press(h, "▶"); press(h, "Start auto scroll"); seconds(2);
+    over(h).get(0).performClick(); seconds(60);
+    assertEquals("the red icon stops it", 4, swipes(h));
+    press(h, "▶"); press(h, "Start auto scroll");
+    app.sendBroadcast(new Intent(Intent.ACTION_SCREEN_OFF)); seconds(60);
+    assertEquals("screen off stops it", 4, swipes(h));
+  }
+
+  @Test public void touchingTheVideoGivesItMoreTime() throws Exception {
+    Saver.prefs(app).edit().putString("times", "5").commit();
+    HelperService h = helper();
+    front(h, TIKTOK, "x"); press(h, "▶"); press(h, "Start auto scroll");
+    seconds(4);
+    touch(over(h).get(0), MotionEvent.ACTION_OUTSIDE, 0, 0);
+    seconds(2); assertEquals(0, swipes(h));
+    seconds(1); assertEquals(1, swipes(h));
+  }
+
+  @Test public void theIconIsDraggedAndRemembered() throws Exception {
+    HelperService h = helper();
+    front(h, TIKTOK, "x");
+    View icon = over(h).get(0);
+    touch(icon, MotionEvent.ACTION_DOWN, 10, 600); touch(icon, MotionEvent.ACTION_MOVE, 310, 900); touch(icon, MotionEvent.ACTION_UP, 310, 900);
+    WindowManager.LayoutParams at = (WindowManager.LayoutParams) icon.getLayoutParams();
+    assertEquals(300, at.x);
+    assertEquals(300, Saver.prefs(app).getInt("iconX", -1));
+    assertEquals("a drag isn't a press", 1, over(h).size());
+  }
+
+  // ---------- 0.13.0: Download ----------
+  static WebView web(GrabActivity a) { return find2(a.findViewById(android.R.id.content), WebView.class); }
+  static <T extends View> T find2(View v, Class<T> type) {
+    if (type.isInstance(v)) return type.cast(v);
+    if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) { T t = find2(((ViewGroup) v).getChildAt(i), type); if (t != null) return t; }
+    return null;
+  }
+  GrabActivity grab(String text) { return Robolectric.buildActivity(GrabActivity.class, new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)).setup().get(); }
+
+  @Test public void downloadTurnsDownWhatItCant() throws Exception {
+    GrabActivity a = grab("https://youtu.be/abcdefghijk");
+    assertTrue(text(a.findViewById(android.R.id.content)).contains("YouTube doesn't give out its video files"));
+    assertNull(web(a));
+    assertNull(web(grab("https://example.com/video.mp4")));
+  }
+
+  @Test public void downloadOpensTheVideosOwnPageAndKeepsTheFile() throws Exception {
+    GrabActivity a = grab(LINK);
+    WebView w = web(a);
+    assertEquals("https://www.tiktok.com/@made.up.kitchen/video/7400000000000000001", shadowOf(w).getLastLoadedUrl());
+    assertTrue("a computer's page, with the app's name", w.getSettings().getUserAgentString().matches("Mozilla/5.0 \\(X11; Linux x86_64\\).*VideoLibrarySaver"));
+    seconds(1);
+    java.util.regex.Matcher m = java.util.regex.Pattern.compile("'([0-9a-f-]{36})'").matcher(shadowOf(w).getLastEvaluatedJavascript());
+    assertTrue(m.find());
+    String token = m.group(1);
+    Object page = shadowOf(w).getJavascriptInterface("VLApp");
+    ByteArrayOutputStream file = new ByteArrayOutputStream();
+    for (int i = 0; i < 20; i++) shadowOf(app.getContentResolver()).registerOutputStream(Uri.parse("content://media/external/video/media/" + i), file);
+    java.lang.reflect.Method begin = page.getClass().getDeclaredMethod("begin", String.class, String.class, String.class, int.class);
+    java.lang.reflect.Method piece = page.getClass().getDeclaredMethod("piece", String.class, String.class), done = page.getClass().getDeclaredMethod("done", String.class);
+    begin.setAccessible(true); piece.setAccessible(true); done.setAccessible(true);
+    String half = Base64.getEncoder().encodeToString(new byte[1500]);
+    begin.invoke(page, "someone-else", "bad", "x", 1); piece.invoke(page, "someone-else", half);
+    assertEquals("the page's own scripts can't hand over a file", 0, file.size());
+    begin.invoke(page, token, "Made-up video", "made.up.kitchen", 1080); piece.invoke(page, token, half); piece.invoke(page, token, half); done.invoke(page, token);
+    seconds(1);
+    assertEquals(3000, file.size());
+    String said = text(a.findViewById(android.R.id.content));
+    assertTrue(said, said.contains("Saved to your gallery (Movies/Video Library/@made.up.kitchen)") && said.contains("Open video"));
+    assertNull("the page closes", web(a));
+  }
+
+  @Test public void theShareCardOffersDownload() throws Exception {
+    ActivityController<ShareActivity> c = share(LINK);
+    until("the card says Saved", () -> card().contains("Saved to the Inbox in Made Up"));
+    ((AlertDialog) ShadowDialog.getLatestDialog()).getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+    Intent next = shadowOf(c.get()).getNextStartedActivity();
+    assertEquals(GrabActivity.class.getName(), next.getComponent().getClassName());
+    assertEquals(LINK, next.getStringExtra(GrabActivity.EXTRA_LINK).trim());
+  }
+
+  @Test public void theCopiedLinkIsDownloaded() throws Exception {
+    ((ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("", LINK));
+    ActivityController<ClipboardActivity> c = Robolectric.buildActivity(ClipboardActivity.class, new Intent().putExtra(ClipboardActivity.EXTRA_DOWNLOAD, true)).setup();
+    c.windowFocusChanged(true);
+    assertEquals(GrabActivity.class.getName(), shadowOf(c.get()).getNextStartedActivity().getComponent().getClassName());
+    assertEquals(0, got.size());
   }
 }
