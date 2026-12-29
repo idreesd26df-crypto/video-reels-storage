@@ -39,7 +39,7 @@ export async function whenOnline(stopped: () => boolean = () => false): Promise<
 interface Got { parts: BlobPart[]; n: number; total: number; type: string }
 const RESUMES = 3;
 /** One address of a file. A connection that breaks partway goes on from the bytes already here, not from the start. */
-async function fetchFile(url: string, fetcher: typeof fetch, kind: RegExp, onBytes: (n: number, total: number) => void, stopped: () => boolean = () => false): Promise<Blob> {
+export async function fetchFile(url: string, fetcher: typeof fetch, kind: RegExp, onBytes: (n: number, total: number) => void, stopped: () => boolean = () => false): Promise<Blob> {
   const got: Got = { parts: [], n: 0, total: 0, type: '' };
   for (let tries = 0, had = 0; ; tries++) {
     try { return await fetchPart(url, fetcher, kind, got, onBytes); }

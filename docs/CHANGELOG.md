@@ -1,6 +1,14 @@
 # Video Library changelog
 
-## 0.15.2 (extension), December 2026
+## 0.16.0 (extension), December 2026
+
+- **Download from other sites**: on any page with a video, the popup shows it with a quality list and a Download button.
+  It reads what the page already loaded (its players, the data they were given, streams the page fetched). A plain file goes
+  to Chrome's downloads; a stream (HLS) is put together into one MP4 without re-encoding. Files go to
+  `Video Library/<site>`. No new permissions: Chrome lets the popup read the open tab only when you open it.
+- Never YouTube. Copy-protected and live streams are left alone, and the page says why. A mark inside the picture stays.
+- Tried on X (its data only), Facebook, Threads, Pinterest, Kickstarter, TED, Streamable and Loom. Bilibili is written from its known page data,
+  not tried: it refused the visit. A video inside another site's player has to be opened on its own page first.
 
 - **Auto scroll on YouTube Shorts** went on for about five videos, said "Waiting for more videos" and stopped. It took the
   box around all Shorts for the video. It now finds each Short, and glides instead of pressing YouTube's own button.

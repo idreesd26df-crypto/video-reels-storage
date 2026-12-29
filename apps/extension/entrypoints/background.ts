@@ -15,6 +15,7 @@ import { chromeTabs, injectIntoOpenTabs } from '../lib/inject';
 import { badgeFor } from '../lib/badge';
 import { ensureAlarms } from '../lib/alarms';
 import { createJobs, ownBlob, savePath, type Job } from '../lib/jobs';
+import { fileAddress } from '../lib/any-video';
 import { videoPageLink } from '../lib/placement';
 
 export default defineBackground(() => {
@@ -45,6 +46,7 @@ export default defineBackground(() => {
     if (msg.type === 'job-progress') { void jobs.progress(sender.tab?.id, msg.at, msg.text).then((data) => reply({ ok: true, data }), failed); return true; }
     if (msg.type === 'job-done') { void jobs.done(sender.tab?.id, msg.at, msg.ok, msg.text).then(() => reply({ ok: true, data: null }), failed); return true; }
     if (msg.type === 'save-file') { void saveFile(msg.url, msg.name, sender.tab?.url ?? sender.url).then((data) => reply({ ok: true, data }), failed); return true; }
+    if (msg.type === 'save-link') { void saveLink(msg.url, msg.name).then((data) => reply({ ok: true, data }), failed); return true; }
     if (msg.type === 'open-web') { void openWeb(msg.path).then(() => reply({ ok: true, data: null }), failed); return true; }
     service.handle(msg)
       .then((data) => {
@@ -95,6 +97,23 @@ export default defineBackground(() => {
       await new Promise((r) => setTimeout(r, 200));
     }
     return id;
+  }
+
+  /** A video file of any site, by Chrome's own downloads (0.16.0). Answers once it is really arriving, or that the site refused. */
+  async function saveLink(raw: unknown, name: unknown): Promise<number> {
+    const filename = savePath(name), url = fileAddress(raw);
+    if (!filename || !url) throw new Error('Not allowed from this page');
+    const id = await chrome.downloads.download({ url, filename, conflictAction: 'uniquify', saveAs: false });
+    const drop = async (why: string) => { await chrome.downloads.cancel(id).catch(() => undefined); await chrome.downloads.removeFile(id).catch(() => undefined); await chrome.downloads.erase({ id }).catch(() => []); throw new Error(why); };
+    for (let i = 0; i < 150; i++) {
+      const [d] = await chrome.downloads.search({ id });
+      if (!d) throw new Error('Canceled');
+      if (d.state === 'interrupted') return drop(d.error === 'USER_CANCELED' ? 'Canceled' : 'Refused');
+      if (d.bytesReceived > 0 && d.mime) return /^(video\/|application\/(octet-stream|mp4)|binary\/)/.test(d.mime) ? id : drop('Refused');
+      if (d.state === 'complete') return d.fileSize ? id : drop('Refused');
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return drop('Refused');
   }
 
   /**
