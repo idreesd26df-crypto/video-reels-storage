@@ -1,5 +1,25 @@
 # Video Library changelog
 
+## 0.15.0 (extension and web app), December 2026
+
+Downloads:
+
+- **Quality in the creator panel**, with the size it makes for the ticked videos (or all loaded so far). Before, the panel
+  used the last quality picked elsewhere without saying so.
+- **One video** straight from a creator's page: a button on the tile under the mouse, and one on each card of the panel.
+  **Download all** is in the panel too.
+- **A folder for each creator**, inside Chrome's Downloads (Chrome lets no extension save elsewhere; another drive is picked
+  in Chrome's own Settings, Downloads). The web app's Download asks for a folder as well.
+- **Continue.** What is done is kept on this computer: after Stop, a closed window or a closed Chrome the button offers
+  Continue, and starts only when pressed. Without internet a download waits. A file cut off halfway asks only for the rest.
+- Web app: up to 50 creators in one go (20 before), **Continue** and **Try again** for the failed ones. A page that stays
+  silent is opened once more before it is given up.
+
+Auto scroll:
+
+- **My own times:** up to 20 waits, one for each video, then the same order again or shuffled anew.
+- **Stop by itself** after 10 to 200 videos.
+
 ## 0.14.0 (web app, database and daily check), December 2026
 
 Tracking:

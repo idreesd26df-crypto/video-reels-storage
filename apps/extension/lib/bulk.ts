@@ -2,6 +2,7 @@
 // It uses the files the profile's own lists hold, scrolls the visible page so the site loads the rest, and waits when
 // you look at another tab. Four files at a time.
 import type { FeedItem } from '@vl/core';
+import { whenOnline } from './download';
 
 export interface BulkState { running: boolean; saved: number; skipped: number; failed: number; found: number; text: string }
 export interface BulkOptions {
@@ -41,7 +42,7 @@ export function startBulk(o: BulkOptions): { stop: (why?: string) => void; done:
     if (o.had(item.platform_id)) { s.skipped++; count(); return; }
     // A second try covers a connection that dropped for a moment
     for (let n = 0; ; n++) {
-      try { await o.save(item); s.saved++; break; } catch { if (n || stopped) { s.failed++; break; } await wait(800); }
+      try { await o.save(item); s.saved++; break; } catch { if (navigator.onLine === false && !stopped) { say('Waiting for the internet…'); await whenOnline(() => !!stopped); n = -1; if (!stopped) { await wait(800); continue; } } if (n || stopped) { s.failed++; break; } await wait(800); }
     }
     count();
   }
@@ -84,6 +85,8 @@ export function gridLoader(o: { doc: Document; box: () => Element; count: () => 
   return async (): Promise<boolean> => {
     while (o.doc.hidden && !o.gone()) { o.hidden(true); await wait(500); }
     o.hidden(false);
+    // Without internet nothing more shows, which is not the end of the list
+    await whenOnline(o.gone);
     if (o.gone()) return false;
     const before = o.count(), box = o.box();
     // Up a little first: at the very end already, no scroll would be noticed

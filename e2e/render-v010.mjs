@@ -75,6 +75,8 @@ await Promise.all([
     d = await take(t.page, () => t.page.locator('.toolmenu button', { hasText: 'Cover' }).click());
     const c = probe(d.path).streams[0]; check(d.name.endsWith('cover.jpg') && c.codec_name === 'mjpeg' && c.width === 600, `for you: the cover is a full-size JPEG (${c.width}x${c.height})`);
     await press(t.page, '[data-tool=scroll] .more'); await t.page.screenshot({ path: join(out, 'scroll-menu.png') });
+    await t.page.locator('.toolmenu button', { hasText: 'My own times' }).click(); await t.page.screenshot({ path: join(out, 'scroll-own.png') });
+    check((await t.page.locator('.toolmenu .times input').count()) === 4, 'for you: your own waiting times show, one box for each video');
     check(t.errors.length === 0, `for you: no page errors ${t.errors[0] ?? ''}`); await t.ctx.close();
   })(),
   (async () => {
@@ -125,6 +127,20 @@ await Promise.all([
     for (let i = 0; i < 100 && !/^Downloaded/.test(await label()); i++) await t.page.waitForTimeout(300);
     const saved = await t.page.evaluate(() => window.__saved ?? []), names = saved.map((s) => s[0]);
     check(new Set(names).size === 12 && saved.every(([n, size]) => n.startsWith(`Video Library/${site} @made.up.kitchen/`) && n.endsWith('1080p.mp4') && size === FILES['whole.mp4'].length), `${site}: all 12 videos of the creator saved once, in the best quality (${names.length}; "${await label()}")`);
+    // 0.15.0: the sorted panel's own quality, folder and one-video button, and the button on the page's tiles
+    const inRoot = (f, a) => t.page.evaluate(`(${f})(document.querySelector('[data-vl-version]').shadowRoot, ${JSON.stringify(a ?? null)})`);
+    await t.page.evaluate(() => scrollTo(0, 0)); await t.page.waitForTimeout(400);
+    await t.page.locator('#g a').first().hover(); check(await t.page.locator('.tiledl').isVisible(), `${site}: a tile under the mouse has its own Download`); await t.page.screenshot({ path: join(out, `tile-${site}.png`) });
+    await t.page.locator('.tiledl').click(); await t.page.waitForTimeout(1500);
+    check((await t.page.evaluate(() => window.__saved.length)) === 13, `${site}: and it downloads that one video`);
+    await t.page.locator('.statsbtn').click(); await t.page.waitForTimeout(1500);
+    const opts = await inRoot((r) => [...r.querySelectorAll('.dls option')].map((o) => o.textContent));
+    check(opts.length === 5 && /^Best/.test(opts[0]) && /1080p/.test(opts[0]), `${site}: the panel offers a quality with its size (${opts.join(' | ')})`);
+    await t.page.locator('.dls input').fill('Clients/Kitchen'); await t.page.locator('.dls input').press('Tab');
+    await t.page.locator('.cpanel .dl1').first().click(); await t.page.waitForTimeout(1500);
+    const last = await t.page.evaluate(() => window.__saved.at(-1)[0]); check(last.startsWith('Clients/Kitchen/') && (await t.page.evaluate(() => window.__saved.length)) === 14, `${site}: one video from the panel, into the folder you typed (${last})`);
+    await t.page.screenshot({ path: join(out, `panel-${site}.png`) });
+    const fit = await inRoot((r) => { const p = r.querySelector('.cpanel'); return p.scrollWidth <= p.clientWidth + 1; }); check(fit, `${site}: the panel's download row fits`);
     check(t.errors.length === 0, `${site} creator: no page errors ${t.errors[0] ?? ''}`); await t.ctx.close();
   }),
 ]);

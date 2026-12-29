@@ -68,6 +68,7 @@ Names only are listed in `supabase/functions/.env.example`, `workers/*/.dev.vars
   watched, from addresses the page listed; **Auto scroll** (0.10.0) moves the visible page and pauses in a background tab;
   **Download all** (0.11.0) scrolls a creator's visible profile and fetches the files its own lists hold; the web app's
   **Download** and **Refresh** (0.11.0) open the picked videos or profiles one after the other in one visible window.
+  **Continue** (0.15.0) goes on with a stopped download, also after Chrome was closed: offered, never started by itself.
   Never start any of them by itself or on a timer, never run them hidden, and add nothing meant to hide them from the sites or
   get past their challenge or sign-in pages. No YouTube downloads.
 - Edge functions: keep shared logic in `_shared/*.ts` with vitest tests (`*.test.ts` run by the core workspace).
