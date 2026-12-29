@@ -86,13 +86,13 @@ What's in v0.2:
    each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.17.1.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.18.0.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.17.1.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.18.0.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.
@@ -175,6 +175,7 @@ Uses the bot from step 6.
 
 ## Limits to know
 - Phone saves carry only the link. YouTube details come from the YouTube API; TikTok's title and creator come from TikTok's free oEmbed; Instagram Reels saved from a phone show only their link until someone opens them with the extension. View counts for TikTok and Instagram still come from the extension.
+- The extension's own buttons on a phone need a browser that takes extensions (Vivaldi on Android, Orion on iPhone, a beta); steps on `/download`.
 - iPhone gets the Home Screen web app plus Shortcuts, not an App Store app: publishing a native iPhone app needs Apple's paid developer program, which breaks the free rule.
 - Saves made with no connection go out the next time the app is open and online (not in the background).
 - The Android app is installed outside the Play Store. Google plans developer checks for such apps from 2027 (a free account covers a small group of devices); if it stops installing, the installable web app still works. Each build is signed with a key made on the computer that built it, so a newer build from another computer needs the old app removed first (then paste the save key again).

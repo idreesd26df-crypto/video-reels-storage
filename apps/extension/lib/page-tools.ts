@@ -78,7 +78,7 @@ export interface ToolsOptions {
 const range = (q: number[]) => { const a = Math.min(...q), b = Math.max(...q); return a === b ? `${a}p` : `${a}p to ${b}p`; };
 export interface BulkRequest { quality: number | null; limit: number | null; skip: boolean; only?: ReadonlySet<string>; onText?: (t: string) => void;
   /** The folder all creators go under (each keeps its own inside it); null: as set for this creator. */ folder?: string | null; /** Go on with what stopped partway here. */ resume?: boolean }
-const NO_FILE = 'No video file found. Open the video on its own page, reload, and try again.';
+const NO_FILE = 'No video file found. Open the video on its own page, reload, and try again. On a phone, turn on "Desktop site" in the browser menu first.';
 
 export function createPageTools(o: ToolsOptions) {
   const doc = o.root.ownerDocument;

@@ -121,6 +121,8 @@ export function createAutoScroll(o: ScrollerOptions) {
   /** Where we are: a value that changes once the page has moved on. */
   function here(kind: ScrollKind): { key: unknown; next: number | null } {
     if (kind === 'grid') { box = scrollerOf(o.grid?.() ?? null, doc); return { key: Math.round(box.scrollTop), next: Math.min(box.clientHeight || win.innerHeight, win.innerHeight) * 0.8 }; }
+    // YouTube on a phone moves its Shorts itself, in a box that doesn't scroll
+    if (win.location.hostname === 'm.youtube.com') return { key: win.location.href, next: null };
     const v = videoOnScreen(doc);
     if (v) box = scrollerOf(v, doc);
     if (!box?.isConnected) return { key: v ?? win.location.href, next: null };
@@ -141,7 +143,9 @@ export function createAutoScroll(o: ScrollerOptions) {
     };
     if (!target || dist == null) {
       // No next video in the list we can see: the site's own "next" button knows
-      doc.querySelector<HTMLElement>(NEXT)?.click();
+      const button = doc.querySelector<HTMLElement>(NEXT);
+      // YouTube on a phone has no such button, but its Down arrow key does the same
+      if (button) button.click(); else if (win.location.hostname === 'm.youtube.com') doc.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, bubbles: true }));
       win.setTimeout(check, 1500); return;
     }
     const start = target.scrollTop, ms = GLIDE_MS[o.prefs().speed], t0 = win.performance.now();
