@@ -762,5 +762,30 @@ select pg_temp.refused($$insert into products (library_id, name) values ('111111
 reset role;
 delete from libraries where id = '11111111-1111-1111-1111-11111111131a';
 
+-- ---------- 0.14.0: growth, honest 7-day numbers, what a product earns ----------
+insert into libraries (id, name, owner_id) values ('11111111-1111-1111-1111-1111111114a0', 'Growth', '00000000-0000-0000-0000-00000000000a') on conflict do nothing;
+insert into library_members (library_id, user_id, role) values ('11111111-1111-1111-1111-1111111114a0', '00000000-0000-0000-0000-00000000000a', 'owner') on conflict do nothing;
+insert into accounts (id, library_id, platform, handle, url, tracked) values ('00000000-0000-0000-0014-000000000001', '11111111-1111-1111-1111-1111111114a0', 'youtube', 'UCmadeupgrowth0000000001', 'https://www.youtube.com/channel/UCmadeupgrowth0000000001', true);
+insert into account_snapshots (library_id, account_id, followers, total_views, taken_at, source) values
+  ('11111111-1111-1111-1111-1111111114a0', '00000000-0000-0000-0014-000000000001', 100, 1000, now() - interval '7 days', 'api'),
+  ('11111111-1111-1111-1111-1111111114a0', '00000000-0000-0000-0014-000000000001', 140, 1900, now() - interval '1 second', 'api'),
+  ('11111111-1111-1111-1111-1111111114a0', '00000000-0000-0000-0014-000000000001', 150, 2000, now(), 'api');
+select upsert_tracked_videos(jsonb_build_array(jsonb_build_object('library_id', '11111111-1111-1111-1111-1111111114a0', 'account_id', '00000000-0000-0000-0014-000000000001', 'platform', 'youtube', 'platform_id', 'madeupG0001',
+  'format', 'long', 'url', 'https://www.youtube.com/watch?v=madeupG0001', 'title', 'Made up', 'duration_s', 412, 'stats', jsonb_build_object('views', 500))));
+select pg_temp.check((select duration_s from videos where platform_id = 'madeupG0001') = 412, 'v0.14: the daily run keeps how long a video is');
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+select pg_temp.check((select gained from video_momentum('11111111-1111-1111-1111-1111111114a0', 7)) is null and (select views from video_momentum('11111111-1111-1111-1111-1111111114a0', 7)) = 500, 'v0.14: a video read once has no "gained", not 0');
+select pg_temp.check(jsonb_array_length(account_history('11111111-1111-1111-1111-1111111114a0', 90)->'00000000-0000-0000-0014-000000000001') = 2
+  and account_history('11111111-1111-1111-1111-1111111114a0', 90)->'00000000-0000-0000-0014-000000000001'->1->>1 = '150', 'v0.14: history has one reading a day, the last one');
+insert into products (library_id, name, price, cost, shipping, fee_pct, stage, offers) values ('11111111-1111-1111-1111-1111111114a0', 'Made-up lamp', 30, 8, 4, 10, 'testing', '[{"kind":"supplier","name":"Made-up supplier","price":8}]');
+select pg_temp.refused($$update products set stage = 'maybe' where name = 'Made-up lamp'$$, 'v0.14: an unknown product stage');
+select pg_temp.refused($$update products set cost = -1 where name = 'Made-up lamp'$$, 'v0.14: a cost below zero');
+select pg_temp.refused($$update products set offers = '{}' where name = 'Made-up lamp'$$, 'v0.14: prices that are not a list');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
+select pg_temp.check(account_history('11111111-1111-1111-1111-1111111114a0', 90) = '{}'::jsonb, 'v0.14: an outsider sees no history');
+reset role;
+delete from libraries where id = '11111111-1111-1111-1111-1111111114a0';
+
 select 'ALL ROLE TESTS PASSED' as result;
 

@@ -1,15 +1,19 @@
 import { useMemo, useState } from 'react';
-import { Radar, Plus, ExternalLink, Trash2, AlertTriangle, RefreshCw, BarChart3, Search, ChevronDown, ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import { Radar, Plus, ExternalLink, Trash2, AlertTriangle, RefreshCw, BarChart3, Search, ChevronDown, ChevronLeft, ChevronRight, Download, Scale, TrendingUp, TrendingDown } from 'lucide-react';
 import { downloadable, type JobKind } from '../lib/extension';
 import { JobModal } from '../ui/jobs';
 import { AddedBy } from '../ui/added-by';
 import { searchWords } from '../lib/similar';
 import { SimilarChannels } from './Similar';
+import { CompareCreators, signed } from './Compare';
+import { gain, lateCheck, loadHistory, monthlyRate, type Gain, type Point } from '../lib/growth';
+import { whatWorks, type Trait } from '../lib/what-works';
+import { GrowthChart } from '../ui/growth-chart';
 import { guessNiche, median, percent, statReason, type SortDir } from '@vl/core';
-import { creatorCells, engagementOfRow, loadCreators, loadCreatorVideos, loadTopVideos, oldNumbers, postTitle, sortCreatorVideos, sourceLabel, type CreatorRow, type CreatorSort, type TopVideo } from '../lib/creators';
+import { creatorCells, engagementOfRow, loadCreators, loadCreatorVideos, loadTopVideos, oldNumbers, postTitle, sortCreatorVideos, sourceLabel, type CreatorRow, type CreatorVideo, type CreatorSort, type TopVideo } from '../lib/creators';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
-import { accountLabel, bestStats, formatCount, outlier, parseAccountUrl, shownAsShort, timeAgo, type VideoRow } from '../lib/model';
+import { accountLabel, bestStats, formatCount, matchesSearch, outlier, parseAccountUrl, shownAsShort, timeAgo, type VideoRow } from '../lib/model';
 import { accountInsights, hourRange } from '../lib/insights';
 import { timeZone } from '../lib/dates';
 import { canEdit, useSession } from '../lib/session';
@@ -25,12 +29,16 @@ export function AccountsPage() {
   const dialog = useDialog();
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
-  const [show, setShow] = useState<'all' | 'tracked'>('all');
+  const [picked, setShow] = useState<'all' | 'tracked' | 'other' | null>(null);
+  const [q, setQ] = useState('');
+  const [order, setOrder] = useState<'name' | 'followers' | 'growth' | 'checked'>('name');
+  const [comparing, setComparing] = useState<string[] | null>(null);
   const [checking, setChecking] = useState<string[]>([]);
   const [insight, setInsight] = useState<string | null>(null);
   const [similar, setSimilar] = useState<string | null>(null);
   const [job, setJob] = useState<{ kind: JobKind; picked?: string[] } | null>(null);
   const list = useLive(() => loadCreators(lib.id), ['accounts', 'account_snapshots'], lib.id);
+  const history = useLive(() => loadHistory(lib.id), ['account_snapshots'], lib.id);
   const top = useLive(() => loadTopVideos(lib.id, 5).catch(() => new Map<string, { top: TopVideo[]; low: TopVideo[] }>()), ['accounts', 'video_stats'], lib.id);
 
   const parsed = url.trim() ? parseAccountUrl(url) : null;
@@ -85,8 +93,15 @@ export function AccountsPage() {
   }
 
   const all = list.data?.rows ?? [];
-  const rows = all.filter((a) => show === 'all' || a.tracked);
   const trackedCount = all.filter((a) => a.tracked).length;
+  // The ones being tracked come first; creators only saved from are one press away
+  const show = picked ?? (trackedCount ? 'tracked' : 'all');
+  const growth = (a: AccountRow) => gain(history.data?.get(a.id), 'followers', 30);
+  const rows = all.filter((a) => (show === 'all' || a.tracked === (show === 'tracked')) && matchesSearch(`${a.handle} ${accountLabel(a)} ${a.bio ?? ''} ${a.category ?? ''}`.toLowerCase(), q))
+    .sort((a, b) => order === 'followers' ? (creatorCells(b)[0]!.value ?? -1) - (creatorCells(a)[0]!.value ?? -1)
+      : order === 'growth' ? (monthlyRate(growth(b)) ?? -Infinity) - (monthlyRate(growth(a)) ?? -Infinity) || 0
+      : order === 'checked' ? (b.stats_checked_at ?? '').localeCompare(a.stats_checked_at ?? '') : 0);
+  const late = lateCheck(all);
 
   return (
     <div className="page">
@@ -95,11 +110,15 @@ export function AccountsPage() {
         <div className="row wrap">
           {edit && all.some((a) => a.tracked && downloadable(a)) && <button className="btn btn-secondary" onClick={() => setJob({ kind: 'refresh', picked: all.filter((a) => a.tracked && downloadable(a)).map((a) => a.url) })} title="Read the tracked TikTok and Instagram profiles again now"><RefreshCw /> Refresh TikTok &amp; Instagram</button>}
           {edit && <button className="btn btn-secondary" onClick={() => setSimilar('')} title="YouTube channels about the same thing"><Search /> Find channels</button>}
+          {all.length > 1 && <button className="btn btn-secondary" onClick={() => setComparing(all.filter((a) => a.tracked).slice(0, 2).map((a) => a.id))} title="Two to four creators next to each other"><Scale /> Compare</button>}
           <button className="btn btn-secondary" onClick={() => setJob({ kind: 'creator' })} title="All videos of one or more TikTok and Instagram creators"><Download /> Download creators</button>
         </div>
       </header>
       {job && <JobModal kind={job.kind} picked={job.picked} items={all.map((a) => ({ platform: a.platform, url: a.url, label: accountLabel(a) }))} onClose={() => { setJob(null); void list.reload(); void top.reload(); }} onFinished={() => { void list.reload(); void top.reload(); }} />}
 
+      {comparing && <CompareCreators creators={all} history={history.data ?? new Map()} libraryId={lib.id} start={comparing} onClose={() => setComparing(null)} />}
+      {late && <Notice kind="info"><span className="row-between wrap"><span>The daily YouTube check has {late.last ? `not read ${late.count === 1 ? 'one channel' : `${late.count} channels`} since ${timeAgo(late.last)}` : 'not run yet'}, so numbers may be old. Whoever runs this app can see why in Cloudflare, video-library-cron, Observability.</span>
+        {edit && <button className="btn btn-secondary btn-sm" disabled={checking.length > 0} onClick={() => void (async () => { for (const a of all.filter((x) => x.tracked && x.platform === 'youtube')) await check(a.id); })()}><RefreshCw /> Check now</button>}</span></Notice>}
       {similar !== null && <SimilarChannels libraryId={lib.id} words={similar} onClose={() => setSimilar(null)}
         tracked={(c) => all.some((a) => a.tracked && a.platform === 'youtube' && (a.platform_account_id === c.id || a.handle === c.id || (!!c.handle && a.handle.toLowerCase().replace(/^@/, '') === c.handle.toLowerCase().slice(1))))}
         onTrack={async (c) => { if (!(await track(parseAccountUrl(c.url)!, c.title))) throw new Error('not added'); }} />}
@@ -120,21 +139,28 @@ export function AccountsPage() {
 
       <div className="row wrap">
         <div className="segmented" role="tablist">
-          <button role="tab" aria-selected={show === 'all'} onClick={() => setShow('all')}>All ({all.length})</button>
           <button role="tab" aria-selected={show === 'tracked'} onClick={() => setShow('tracked')}>Tracked ({trackedCount})</button>
+          <button role="tab" aria-selected={show === 'other'} onClick={() => setShow('other')}>Not tracked ({all.length - trackedCount})</button>
+          <button role="tab" aria-selected={show === 'all'} onClick={() => setShow('all')}>All ({all.length})</button>
         </div>
+        {all.length > 1 && <>
+          <div className="input-icon grow" style={{ minWidth: 180, maxWidth: 320 }}><Search aria-hidden /><input className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search creators" aria-label="Search creators" /></div>
+          <select className="select w-auto" value={order} onChange={(e) => setOrder(e.target.value as typeof order)} aria-label="Sort creators">
+            <option value="name">A to Z</option><option value="followers">Most followers</option><option value="growth">Fastest growing (30 days)</option><option value="checked">Checked last</option>
+          </select>
+        </>}
         {list.data && !list.data.updated && <span className="small warning-text row-xs"><AlertTriangle /> Followers only: the library needs the 0.9.0 database update for videos, likes and top videos.</span>}
       </div>
 
       {list.error && <Notice>{list.error}</Notice>}
       {!list.data && !list.error ? <SkeletonRows rows={3} height={180} /> : list.data && rows.length === 0 ? (
-        <Empty icon={<Radar />} title={show === 'tracked' ? 'No tracked competitors yet' : 'No creators yet'}>
+        <Empty icon={<Radar />} title={q ? 'No creator matches' : show === 'tracked' ? 'No tracked competitors yet' : show === 'other' ? 'You track everyone here' : 'No creators yet'}>
           {edit ? 'Paste a profile link above, or save a TikTok or Reels video and its creator shows up here.' : 'When an editor tracks a competitor, it shows up here.'}
         </Empty>
       ) : (
         <ul className="creator-grid" aria-label="Creators">
           {rows.map((a) => (
-            <CreatorCard key={a.id} a={a} edit={edit} checking={checking.includes(a.id)} top={top.data?.get(a.id)} insightOpen={insight === a.id} libraryId={lib.id}
+            <CreatorCard key={a.id} a={a} points={history.data?.get(a.id)} edit={edit} checking={checking.includes(a.id)} top={top.data?.get(a.id)} insightOpen={insight === a.id} libraryId={lib.id}
               onCheck={() => check(a.id)} onPatch={(v) => patch(a.id, v)} onRemove={lib.areas ? undefined : () => remove(a)} onJob={(kind) => setJob({ kind, picked: [a.url] })} onSimilar={() => { const t = top.data?.get(a.id); setSimilar(searchWords([...(t?.top ?? []), ...(t?.low ?? [])].map((v) => v.title ?? v.caption), a.bio, a.category) || accountLabel(a).replace(/^@/, '')); }} onInsight={() => setInsight(insight === a.id ? null : a.id)} />
           ))}
         </ul>
@@ -169,8 +195,15 @@ function Avatar({ a }: { a: AccountRow }) {
   return <img className="creator-avatar" src={a.avatar_url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBad(true)} />;
 }
 
-function CreatorCard({ a, edit, checking, top, insightOpen, libraryId, onCheck, onPatch, onRemove, onJob, onSimilar, onInsight }: {
-  a: AccountRow; edit: boolean; checking: boolean; top?: { top: TopVideo[]; low: TopVideo[] }; insightOpen: boolean; libraryId: string;
+/** "+1.2K followers in 7 days", from the readings the library kept. */
+function Growth({ g, what }: { g: Gain | null; what: string }) {
+  if (!g) return null;
+  const Icon = g.gained < 0 ? TrendingDown : TrendingUp;
+  return <span className="small row-xs"><Icon aria-hidden className="inline-icon" /> <strong className="tabular">{signed(g.gained)}</strong> <span className="muted">{what} in {g.days} day{g.days === 1 ? '' : 's'}</span></span>;
+}
+
+function CreatorCard({ a, points, edit, checking, top, insightOpen, libraryId, onCheck, onPatch, onRemove, onJob, onSimilar, onInsight }: {
+  a: AccountRow; points?: Point[]; edit: boolean; checking: boolean; top?: { top: TopVideo[]; low: TopVideo[] }; insightOpen: boolean; libraryId: string;
   onCheck: () => void; onPatch: (v: Partial<Pick<AccountRow, 'tracked' | 'post_limit'>>) => void; onRemove?: () => void; onJob: (kind: JobKind) => void; onSimilar: () => void; onInsight: () => void;
 }) {
   const [which, setWhich] = useState<'top' | 'low'>('top');
@@ -213,6 +246,7 @@ function CreatorCard({ a, edit, checking, top, insightOpen, libraryId, onCheck, 
             : edit && <button className="btn btn-primary btn-sm" onClick={a.tracked ? onCheck : () => onPatch({ tracked: true })} disabled={checking}>{checking ? <span className="spinner" /> : <RefreshCw />} {a.tracked ? 'Get stats' : 'Track and get stats'}</button>}
         </div>
       )}
+      {hasStats && (gain(points, 'followers', 7) || gain(points, 'views', 7)) && <div className="row wrap"><Growth g={gain(points, 'followers', 7)} what={a.platform === 'youtube' ? 'subscribers' : 'followers'} /><Growth g={gain(points, 'views', 7)} what="views" /></div>}
       {(list.length > 0 || videos > 0) && <><div className="row-between">
         <strong className="small">{which === 'top' ? 'Top videos' : 'Lowest videos'} <span className="faint">by views</span></strong>
         <div className="segmented segmented-sm" role="tablist" aria-label="Top or lowest videos">
@@ -257,6 +291,7 @@ export function CreatorPage({ id }: { id: string }) {
   const lib = library!;
   const creators = useLive(() => loadCreators(lib.id), ['accounts'], lib.id);
   const vids = useLive(() => loadCreatorVideos(id), ['video_stats'], lib.id, [id]);
+  const history = useLive(() => loadHistory(lib.id), ['account_snapshots'], lib.id);
   const [key, setKey] = useState<CreatorSort>('views');
   const [dir, setDir] = useState<SortDir>('desc');
   const [format, setFormat] = useState<'' | 'short' | 'long'>('');
@@ -289,6 +324,8 @@ export function CreatorPage({ id }: { id: string }) {
         <div title="Videos in this library from this creator (saved and tracked)"><dt>Known videos</dt><dd className="tabular">{vids.data?.length ?? '…'}</dd><span className="faint xsmall">in this library</span></div>
         <div title="The middle view count of the known videos: half have more, half have fewer"><dt>Typical views</dt><dd className="tabular">{formatCount(median((vids.data ?? []).flatMap((v) => (v.views != null ? [v.views] : []))))}</dd><span className="faint xsmall">middle video</span></div>
       </dl>
+      <CreatorGrowth a={a} points={history.data?.get(a.id)} />
+      <WhatWorks videos={vids.data} />
       <section className="toolbar" aria-label="Sort">
         <select className="select w-auto" value={key} onChange={(e) => setKey(e.target.value as CreatorSort)} aria-label="Sort by">
           {cols.filter((c) => c.show).map((c) => <option key={c.k} value={c.k}>{c.label}</option>)}
@@ -344,6 +381,41 @@ export function CreatorPage({ id }: { id: string }) {
       )}
       <p className="faint small">Engagement = (likes + comments + shares + saves) ÷ views, calculated by Video Library.{a.platform === 'youtube' ? ' View, like and comment counts from the YouTube Data API (YouTube rounds subscriber counts).' : a.platform === 'instagram' ? ' Instagram gives views for Reels only.' : ' TikTok numbers are as the profile page showed them when last sent from the extension.'}</p>
     </div>
+  );
+}
+
+/** Followers (and YouTube views) over time, with what they gained in 7 and 30 days. */
+function CreatorGrowth({ a, points }: { a: AccountRow; points?: Point[] }) {
+  const line = (k: 'followers' | 'views') => (points ?? []).flatMap((p) => (p[k] != null ? [{ day: p.day, value: p[k]! }] : []));
+  const who = a.platform === 'youtube' ? 'subscribers' : 'followers';
+  const f = line('followers'), v = line('views');
+  return (
+    <section className="card stack" aria-label="Growth">
+      <h2 className="row section-title"><TrendingUp aria-hidden /> Growth</h2>
+      {f.length < 2 && v.length < 2 ? <p className="muted small">{a.tracked ? `Shows once there are readings from two days. ${a.platform === 'tiktok' || a.platform === 'instagram' ? 'Press Refresh on their card now and then.' : 'The daily check adds one each day.'}` : 'Track this creator to see how they grow.'}</p> : <>
+        <div className="row wrap">{([7, 30] as const).map((d) => { const x = gain(points, 'followers', d); return x && (d === 7 || x.days > 7) ? <Growth key={d} g={x} what={who} /> : null; })}
+          {([7, 30] as const).map((d) => { const x = gain(points, 'views', d); return x && (d === 7 || x.days > 7) ? <Growth key={`v${d}`} g={x} what="views" /> : null; })}</div>
+        <div className="growth-pair"><GrowthChart label={a.platform === 'youtube' ? 'Subscribers' : 'Followers'} points={f} /><GrowthChart label="Total views" points={v} /></div>
+        {a.platform === 'youtube' && <p className="faint small">YouTube rounds subscriber counts, and its numbers may be kept for 30 days only.</p>}
+      </>}
+    </section>
+  );
+}
+
+/** What their better videos have in common, next to the rest. */
+function WhatWorks({ videos }: { videos: CreatorVideo[] | null }) {
+  const w = useMemo(() => (videos ? whatWorks(videos, { timeZone: timeZone() }) : null), [videos]);
+  if (!videos) return null;
+  const list = (title: string, l: Trait[]) => l.length > 0 && <div className="stack-sm"><strong className="small">{title}</strong><ul className="traits">{l.map((t) => (
+    <li key={t.group + t.label}><span className="grow">{t.label}</span><strong className="tabular">{t.times.toFixed(1)}x</strong><span className="faint small tabular">{formatCount(t.median)} against {formatCount(t.rest)} · {t.videos} videos</span></li>))}</ul></div>;
+  return (
+    <section className="card stack" aria-label="What works for them">
+      <h2 className="row section-title"><BarChart3 aria-hidden /> What works for them</h2>
+      {!w ? <p className="muted small">Needs at least 10 videos with views that have been up for 3 days or more.</p>
+        : !w.better.length && !w.worse.length ? <p className="muted small">Nothing stands out in their {w.videos} {w.format === 'short' ? 'short' : 'long'} videos: openings, length and posting time all do about the same.</p>
+        : <><div className="growth-pair">{list('Gets more views', w.better)}{list('Gets fewer views', w.worse)}</div>
+          <p className="faint small">Middle views of the videos with it against those without, from {w.videos} {w.format === 'short' ? 'short' : 'long'} videos of the last year. A sign of what to try, not proof of why.</p></>}
+    </section>
   );
 }
 

@@ -8,7 +8,7 @@ import {
   parsePlaylistVideoIds, parseYouTubeVideos, youtubeUrl, YT_VIDEO_PARTS,
 } from '../_shared/enrich.ts';
 import { parseIgCounts, uploadsToRead } from '../_shared/creator.ts';
-import { readYouTubeChannel, refreshOldYouTubeCounts, storeInstagram, storeYouTubeChannel } from '../_shared/creator-run.ts';
+import { readYouTubeChannel, refreshOldYouTubeCounts, refreshSavedYouTube, storeInstagram, storeYouTubeChannel } from '../_shared/creator-run.ts';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -156,7 +156,7 @@ Deno.serve(async (req) => {
   // YouTube API numbers are kept 30 days at most (YouTube API policy): refresh those 25+ days old (1 unit per 50 videos),
   // then drop whatever couldn't be refreshed
   if (ytKey) {
-    try { report.refreshed = await refreshOldYouTubeCounts(db, yt, 500); } catch (e) { report.errors.push(`YouTube refresh: ${(e as Error).message}`); }
+    try { report.refreshed = await refreshSavedYouTube(db, yt, 500) + await refreshOldYouTubeCounts(db, yt, 500); } catch (e) { report.errors.push(`YouTube refresh: ${(e as Error).message}`); }
   }
   report.expired = await db.rpc('expire_old_youtube_stats', {}).catch(() => null);
 

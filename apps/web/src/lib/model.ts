@@ -83,11 +83,12 @@ export interface Filters {
 }
 
 /** Library order (0.9.0: fewest-first, comments, engagement and oldest too). Unknown counts always go last. */
-export type LibrarySort = 'newest' | 'oldest' | 'views' | 'views_asc' | 'likes' | 'likes_asc' | 'comments' | 'engagement' | 'outlier';
+export type LibrarySort = 'newest' | 'oldest' | 'views' | 'views_asc' | 'likes' | 'likes_asc' | 'comments' | 'engagement' | 'outlier' | 'per_day';
 export const LIBRARY_SORTS: { id: LibrarySort; label: string }[] = [
   { id: 'newest', label: 'Newest saves' }, { id: 'oldest', label: 'Oldest saves' }, { id: 'views', label: 'Most views' }, { id: 'views_asc', label: 'Fewest views' },
   { id: 'likes', label: 'Most likes' }, { id: 'likes_asc', label: 'Fewest likes' }, { id: 'comments', label: 'Most comments' },
   { id: 'engagement', label: 'Engagement % (calculated)' }, { id: 'outlier', label: 'Outlier score' },
+  { id: 'per_day', label: 'Views per day (rising fast)' },
 ];
 export const isLibrarySort = (v: unknown): v is LibrarySort => LIBRARY_SORTS.some((s) => s.id === v);
 
@@ -127,6 +128,15 @@ export function engagementOf(v: Pick<VideoRow, 'video_stats'> & { platform?: Pla
   return engagementRate(bestStats(v, now));
 }
 
+/** Views for each day since it was posted (0.14), so a new fast video isn't buried under old big ones; null without both. */
+export function viewsPerDay(v: Pick<VideoRow, 'video_stats' | 'published_at'> & { platform?: Platform }, now = Date.now()): number | null {
+  const views = bestStats(v, now).views;
+  if (views == null || !v.published_at) return null;
+  // Up to the last reading: a video read once and left alone keeps its rate
+  const read = Math.max(...v.video_stats.map((s) => Date.parse(s.taken_at)));
+  return Math.round(views / Math.max(1, (read - Date.parse(v.published_at)) / 86400_000));
+}
+
 /** A row's value for a Library order; null when unknown (sorted last whichever way). */
 export function sortValueOf(v: VideoRow, sort: LibrarySort, now = Date.now()): number | null {
   switch (sort) {
@@ -135,6 +145,7 @@ export function sortValueOf(v: VideoRow, sort: LibrarySort, now = Date.now()): n
     case 'comments': return bestStats(v, now).comments;
     case 'engagement': return engagementOf(v, now);
     case 'outlier': return outlier(v);
+    case 'per_day': return viewsPerDay(v, now);
     default: return Date.parse(v.created_at);
   }
 }

@@ -112,13 +112,16 @@ export interface CreatorVideo {
   id: string; platform: Platform; platform_id: string; format: 'short' | 'long'; url: string; title: string | null; caption: string | null; thumbnail_url: string | null;
   published_at: string | null; created_at: string; source: 'saved' | 'tracked';
   views: number | null; likes: number | null; comments: number | null; shares: number | null; saves: number | null; checked_at: string | null;
+  /** 0.14, YouTube only: seconds */ duration_s?: number | null;
 }
 
 /** All known videos of one creator with their latest counts (0.9.0 columns, or the readings before the update). */
 export async function loadCreatorVideos(accountId: string): Promise<CreatorVideo[]> {
   const cols = 'id, platform, platform_id, format, url, title, caption, thumbnail_url, published_at, created_at, source';
-  const r = await sb().from('videos').select(`${cols}, views, likes, comments, shares, saves, counts_source, counts_checked_at`).eq('account_id', accountId).is('archived_at', null)
+  const q = (more: string) => sb().from('videos').select(`${cols}, views, likes, comments, shares, saves, counts_source, counts_checked_at${more}`).eq('account_id', accountId).is('archived_at', null)
     .order('published_at', { ascending: false, nullsFirst: false }).limit(1000);
+  let r = await q(', duration_s');
+  if (r.error && missingUpdate(r.error)) r = await q('');
   const now = Date.now();
   if (!r.error) return ((r.data ?? []) as any[]).map((v) => {
     const stale = staleYouTube(v.counts_source, v.counts_checked_at, now);
@@ -139,7 +142,7 @@ export async function loadCreatorVideos(accountId: string): Promise<CreatorVideo
 
 function pickVideo(v: any) {
   return { id: v.id, platform: v.platform, platform_id: v.platform_id, format: v.format, url: v.url, title: v.title ?? null, caption: v.caption ?? null,
-    thumbnail_url: v.thumbnail_url ?? null, published_at: v.published_at ?? null, created_at: v.created_at, source: v.source };
+    thumbnail_url: v.thumbnail_url ?? null, published_at: v.published_at ?? null, created_at: v.created_at, source: v.source, duration_s: v.duration_s ?? null };
 }
 
 export type CreatorSort = Exclude<SortKey, 'shares' | 'saves'> | 'shares' | 'saves';

@@ -36,7 +36,7 @@ describe('Library orders', () => {
   it('an old saved order still works; every order is listed', () => {
     expect(isLibrarySort('views')).toBe(true); expect(isLibrarySort('nonsense')).toBe(false);
     expect(applyFilters(rows(), { ...emptyFilters, sort: 'nonsense' as any }, NOW).map((r) => r.id)[0]).toBe('b');
-    expect(LIBRARY_SORTS.map((s) => s.id)).toEqual(['newest', 'oldest', 'views', 'views_asc', 'likes', 'likes_asc', 'comments', 'engagement', 'outlier']);
+    expect(LIBRARY_SORTS.map((s) => s.id)).toEqual(['newest', 'oldest', 'views', 'views_asc', 'likes', 'likes_asc', 'comments', 'engagement', 'outlier', 'per_day']);
   });
   it('YouTube Shorts filter', () => {
     const list = [v('s', { platform: 'youtube', url: 'https://www.youtube.com/shorts/madeupS0001' }), v('l', { platform: 'youtube', format: 'long', url: 'https://www.youtube.com/watch?v=madeupL0001' }), v('t')];

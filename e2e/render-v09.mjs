@@ -243,6 +243,16 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
   // 0.12.0: one planned idea with an AI script; edits are kept, as the database would
   const ITEM = () => ({ id: '00000000-0000-4000-8000-0000000000c1', stage: 'scripted', title: 'Made-up knife test', due_date: new Date(now).toLocaleDateString('en-CA'), assignee_id: UID, version: 1, video_id: null, hook: 'Your knife is lying to you', angle: null, notes: null, product_id: null, platforms: ['tiktok', 'reels', 'shorts'], repurpose: {}, videos: null,
     script: { kind: 'script', hooks: ['Your knife is lying to you', 'Stop buying dull knives', 'One pull. Sharp.'], beats: [{ label: 'Hook', say: 'Your knife is lying to you', show: 'knife' }, { label: 'Demo', say: 'Watch this tomato fall apart in one slice, then watch the old knife crush it.', show: 'tomato' }], on_screen_text: [], cta: 'Link is in the shop.', caption: 'Sharp in one pull', hashtags: ['kitchen', 'knife', 'gadgets', 'cooking', 'tools', 'chef'], length_seconds: 20 } });
+  // 0.14.0: a month of readings, a channel with enough videos to compare, and products with costs and results
+  const GROW = (f, df, v, dv) => Array.from({ length: 30 }, (_, i) => [iso(now - (29 - i) * day).slice(0, 10), Math.round(f + i * df + 900 * Math.sin(i)), v && v + i * dv, 340 + Math.floor(i / 4), null]);
+  const MANY = Array.from({ length: 14 }, (_, i) => vid(20 + i, { platform: 'youtube', format: 'long', url: 'https://www.youtube.com/watch?v=madeupM00' + i, title: i % 2 ? `Is this made-up pan number ${i} worth it?` : 'A made-up kitchen tour', caption: null, account_id: ACC.yt, duration_s: i % 2 ? 240 : 900,
+    published_at: iso(now - (10 + i * 5) * day), video_stats: st(i % 2 ? 90000 + i : 20000 + i, 900), views: i % 2 ? 90000 + i : 20000 + i, likes: 900 }));
+  const PRODUCTS = [
+    { id: '00000000-0000-4000-8000-0000000000e1', name: 'Made-up mini blender with a long name for a narrow phone', url: 'https://example.com/a', price: 29.9, currency: 'USD', price_text: null, commission_pct: null, shop_name: 'Made-up shop', notes: null, winning_angle: null, cost: 8, shipping: 4, fee_pct: 10, stage: 'testing', added_by: UID, added_at: iso(now - day),
+      offers: [{ kind: 'supplier', name: 'Made-up supplier', price: 8, url: 'https://example.com/s' }, { kind: 'supplier', name: 'Second supplier', price: 9.5, url: null }, { kind: 'shop', name: 'Other made-up shop', price: 24.9, url: 'https://example.com/o' }] },
+    { id: '00000000-0000-4000-8000-0000000000e2', name: 'Made-up egg cooker', url: null, price: 20, currency: 'USD', price_text: null, commission_pct: 15, shop_name: null, notes: null, winning_angle: null, cost: null, shipping: null, fee_pct: null, stage: 'idea', added_by: UID, added_at: iso(now - day), offers: [] },
+  ];
+  const MADE = [1, 2].map((i) => ({ ...ITEM(), id: `00000000-0000-4000-8000-000000000c9${i}`, title: `Blender ad ${i}`, hook: i === 1 ? 'Smoothies in ten seconds' : 'Stop buying smoothies', stage: 'posted', kind: 'ad', product_id: PRODUCTS[0].id, work: { result: i === 1 ? { views: 40000, spend: 50, sales: 299 } : { views: 9000, spend: 40, sales: 29.9 } } }));
   async function stub(page) {
     const ideas = page.ideas = [ITEM()];
     page.channels = [];
@@ -267,6 +277,9 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
         { id: 'UCmadeupmadeupmadeup0009', title: 'Made-up gadgets with a very long channel name for a phone', handle: null, url: 'https://www.youtube.com/channel/UCmadeupmadeupmadeup0009', thumb: null, country: null, subscribers: 5400, videos: 61, views: 910000, matches: 1, example: 'Ten made-up kitchen gadgets that are longer than they need to be' }] } });
       if (p === '/functions/v1/enrich-video' && route.request().postDataJSON()?.taskIds) { page.told.push(route.request().postDataJSON().taskIds); return route.fulfill({ json: { ok: true } }); }
       if (p === '/functions/v1/enrich-video') return route.fulfill({ json: { ok: true, videos: 3 } });
+      if (page.v14 && p === '/rest/v1/rpc/account_history') return route.fulfill({ json: { [ACC.yt]: GROW(1200000, 1100, 96000000, 70000), [ACC.tt]: GROW(1234000, 20, null, 0).slice(-1) } });
+      if (page.v14 && p === '/rest/v1/rpc/video_momentum') return route.fulfill({ json: [{ video_id: videos[0].id, views: 4200000, gained: null }, { video_id: videos[1].id, views: 12300, gained: 900 }] });
+      if (page.v14 && p === '/rest/v1/products' && route.request().method() === 'PATCH') { Object.assign(PRODUCTS.find((x) => `eq.${x.id}` === u.searchParams.get('id')), route.request().postDataJSON()); return route.fulfill({ status: 204, body: '' }); }
       if (p === '/rest/v1/rpc/creator_top_videos') return route.fulfill({ json: [...Object.values(ACC).flatMap((a) => [...top(a, 'top'), ...top(a, 'low')])] });
       if (p === '/rest/v1/rpc/library_people') return route.fulfill({ json: [{ user_id: UID, display_name: 'Alex Demo', role: 'owner' }, ...page.members.slice(1).map((m) => ({ user_id: m.user_id, display_name: 'Sam Demo', role: m.role }))] });
       if (p === '/rest/v1/library_members' && route.request().method() === 'PATCH') { Object.assign(page.members.find((m) => `eq.${m.user_id}` === u.searchParams.get('user_id')), route.request().postDataJSON()); return route.fulfill({ status: 204, body: '' }); }
@@ -288,10 +301,15 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       const acc = u.searchParams.get('account_id')?.match(/^eq\.(.+)$/)?.[1];
       const data = table === 'library_members' ? [{ role: 'owner', areas: null, manager: false, paused: false, ...page.me, libraries: page.me?.paused ? null : { id: LIB, name: 'Kitchen gadgets swipe file', outlier_threshold: 3 } }]
         : table === 'profiles' ? [{ display_name: 'Alex Demo' }]
+        : page.v14 && table === 'videos' ? (acc ? [...videos.filter((v) => v.account_id === acc), ...(acc === ACC.yt ? MANY : [])] : videos.map((v, i) => (i < 2 ? { ...v, video_products: [{ products: { id: PRODUCTS[i].id, name: PRODUCTS[i].name } }] } : v)))
+        : page.v14 && table === 'accounts' ? accounts.map((a) => (a.id === ACC.yt ? { ...a, last_checked_at: iso(now - 3 * day) } : a))
+        : page.v14 && table === 'products' ? PRODUCTS
+        : page.v14 && table === 'pipeline_items' ? MADE
         : table === 'videos' ? (acc ? videos.filter((v) => v.account_id === acc) : videos)
         : table === 'accounts' ? accounts
         : table === 'products' ? [{ id: '00000000-0000-4000-8000-0000000000e1', name: 'TEST product with a very long made-up name '.repeat(4).trim(), created_at: iso(now) }]
         : table === 'pipeline_items' ? ideas
+        : page.v14 && table === 'video_products' ? [0, 1].map((i) => ({ product_id: PRODUCTS[0].id, video_id: videos[i].id, videos: i ? null : videos[0] })).concat({ product_id: PRODUCTS[1].id, video_id: videos[1].id, videos: videos[1] }).filter((l) => l.videos)
         : table === 'folders' ? page.folders
         : table === 'channels' ? page.channels
         : table === 'tasks' ? page.tasks
@@ -327,7 +345,7 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       await page.getByText('Mini blender for dorm smoothies').first().waitFor({ timeout: 15000 });
       const sort = page.getByLabel('Sort');
       const opts = await sort.locator('option').allInnerTexts();
-      check(['Newest saves', 'Oldest saves', 'Most views', 'Fewest views', 'Most likes', 'Fewest likes', 'Most comments', 'Engagement % (calculated)', 'Outlier score'].every((o) => opts.includes(o)), `${name}: Library sort menu has most/fewest views and likes, comments, engagement, outlier, oldest`);
+      check(['Newest saves', 'Oldest saves', 'Most views', 'Fewest views', 'Most likes', 'Fewest likes', 'Most comments', 'Engagement % (calculated)', 'Outlier score', 'Views per day (rising fast)'].every((o) => opts.includes(o)), `${name}: Library sort menu has most/fewest views and likes, comments, engagement, outlier, oldest`);
       const titles = () => page.locator('.vcard-title').allInnerTexts();
       await sort.selectOption('views_asc');
       let t = await titles();
@@ -350,6 +368,8 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       // Competitors
       await page.goto(`${APP}#/accounts`);
       await page.locator('.creator-card').first().waitFor({ timeout: 10000 });
+      check(await page.locator('.creator-card').count() === 3, `${name}: the creators you track come first`);
+      await page.getByRole('tab', { name: /^All \(4\)/ }).click();
       check(await page.locator('.creator-card').count() === 4, `${name}: one card per creator`);
       const ttCard = page.locator('.creator-card').filter({ hasText: 'Made-up Kitchen' });
       check(/Followers\s*1\.23M/i.test(await ttCard.locator('.creator-stats').innerText()) && /Videos\s*456/i.test(await ttCard.locator('.creator-stats').innerText()) && /Total likes\s*98\.8M/i.test(await ttCard.locator('.creator-stats').innerText()),
@@ -583,6 +603,48 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       page.me = { role: 'viewer', areas: null, paused: true }; await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (/librar/i.test(k)) localStorage.removeItem(k); }); await page.reload();
       check(await page.getByText(/access to a shared library is paused/).waitFor().then(() => true, () => false), `${name}: a paused person is told why`); await page.screenshot({ path: join(out, `${name}-paused.png`) });
       page.me = undefined; await page.reload();
+      // 0.14.0: growth, compare, what works, saved filters, product money
+      page.v14 = true;
+      await page.goto(`${APP}#/accounts`); await page.reload(); await page.locator('.creator-card').first().waitFor();
+      check(await page.getByText(/daily YouTube check has not read one channel since/).isVisible(), `${name}: a daily check that stopped is said out loud`);
+      check(/\+\S+ subscribers in 7 days/.test((await ytCard.innerText()).replace(/\s+/g, ' ')) && !/in \d+ days?/.test(await ttCard.innerText()), `${name}: a card shows what they gained, and nothing for one reading`);
+      await page.getByLabel('Sort creators').selectOption('growth'); check(/Made-up Chef/.test(await page.locator('.creator-card').first().innerText()), `${name}: fastest growing first`);
+      await page.getByLabel('Search creators').fill('kitchen'); check(await page.locator('.creator-card').count() === 1, `${name}: search creators`); await page.getByLabel('Search creators').fill('');
+      check(await fits(), `${name}: Competitors toolbar fits`); await page.screenshot({ path: join(out, `${name}-competitors-v14.png`) });
+      await page.getByRole('button', { name: 'Compare', exact: true }).click();
+      const cmp = page.getByRole('dialog', { name: 'Compare creators' }); await cmp.getByRole('button', { name: 'Made-up Chef' }).waitFor();
+      if (await cmp.getByRole('button', { name: 'Made-up Chef' }).getAttribute('aria-pressed') !== 'true') await cmp.getByRole('button', { name: 'Made-up Chef' }).click();
+      await cmp.getByText(/Is this made-up pan|I tested every/).first().waitFor();
+      check(await cmp.locator('tbody tr').count() === 12 && /Asks a question/.test(await cmp.locator('table').innerText()) && await fits(), `${name}: creators side by side`);
+      await page.screenshot({ path: join(out, `${name}-compare.png`) }); await page.keyboard.press('Escape');
+      await page.goto(`${APP}#/accounts/${ACC.yt}`); await page.locator('.growth-plot').first().waitFor();
+      check(await page.locator('.growth-line').count() === 2, `${name}: two lines, subscribers and total views`);
+      const g1 = page.locator('.growth').first(); const lastSaid = await g1.locator('figcaption').innerText(); await g1.locator('.growth-plot').focus(); await page.keyboard.press('ArrowLeft');
+      check(await g1.locator('figcaption').innerText() !== lastSaid, `${name}: the chart reads another day by keyboard`);
+      const ww = page.getByRole('region', { name: 'What works for them' });
+      check(/Asks a question/.test(await ww.innerText()) && /Under 5 minutes/.test(await ww.innerText()) && /10 to 20 minutes/.test(await ww.innerText()), `${name}: what works names the opening and the length`);
+      check(await fits(), `${name}: growth page fits`); await page.screenshot({ path: join(out, `${name}-growth.png`), fullPage: true });
+      await page.goto(`${APP}#/products`); await page.locator('.product-card').first().waitFor();
+      const blend = page.locator('.product-card').filter({ hasText: 'mini blender' });
+      await blend.getByText(/ROAS 3\.7/).first().waitFor();
+      const bt = (await blend.innerText()).replace(/\s+/g, ' ');
+      check(/14\.91/.test(bt) && /Ads can cost up to/.test(bt) && /break-even ROAS 2\.0/.test(bt), `${name}: profit for one sale and the most an ad may cost`);
+      check(/2 with results/.test(bt) && /49K views/.test(bt) && /Smoothies in ten seconds/.test(bt) && /74\.01? left|74\.\d+ left/.test(bt), `${name}: results of our own videos, what is left, and the best one`);
+      check(/2 suppliers/.test(bt) && /cheaper than you/.test(bt), `${name}: supplier and shop prices`);
+      check(!/\+0/.test(bt) && /—/.test(bt), `${name}: views read once show no gain, not +0`);
+      const egg = await page.locator('.product-card').filter({ hasText: 'egg cooker' }).innerText(); check(/3\.00/.test(egg) && /\+900/.test(egg) && /4\.2M/.test(bt), `${name}: an affiliate product still shows its commission, and real gains`);
+      await blend.getByLabel(/^Stage of/).selectOption('winner'); await page.getByRole('button', { name: 'Winner (1)' }).click();
+      check(await page.locator('.product-card').count() === 1, `${name}: a product moves to Winner, and the stage filters`);
+      check(await fits(), `${name}: product cards fit`); await page.screenshot({ path: join(out, `${name}-products-v14.png`), fullPage: true });
+      await blend.getByRole('button', { name: /edit/i }).first().click(); const pf = page.getByRole('dialog'); await pf.getByLabel('Your cost').fill('28');
+      check(/-|−/.test(await pf.getByText(/for one sale before ads/).innerText()) && await pf.getByLabel('Name 3', { exact: true }).inputValue() === 'Other made-up shop' && await fits(), `${name}: the form works out the profit as you type`);
+      await page.screenshot({ path: join(out, `${name}-product-form.png`) }); await page.keyboard.press('Escape');
+      await page.goto(`${APP}#/library`); await page.getByLabel('Sort').selectOption('per_day'); await page.getByRole('button', { name: 'Save these filters' }).click();
+      await page.getByRole('dialog').getByLabel('Name').fill('Rising'); await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+      await page.getByRole('button', { name: 'Rising', exact: true }).click(); const off = await page.getByLabel('Sort').inputValue(); await page.getByRole('button', { name: 'Rising', exact: true }).click();
+      check(off === 'newest' && await page.getByLabel('Sort').inputValue() === 'per_day' && await fits(), `${name}: saved filters switch on and off`); await page.screenshot({ path: join(out, `${name}-saved-filters.png`) });
+      await page.getByRole('button', { name: 'Remove saved filters Rising' }).click(); await page.getByLabel('Sort').selectOption('newest'); page.v14 = false;
+
       // Every page fits, and the menu has a name for each link (0.9.2: tablets had icons only; the filters widened the page)
       for (const route of ['save', 'inbox', 'library', 'digest', 'hooks', 'alerts', 'week', 'pipeline', 'calendar', 'products', 'activity', 'import', 'members', 'work', 'settings', 'phone-setup', 'more']) {
         await page.goto(`${APP}#/${route}`);
