@@ -73,8 +73,9 @@ export function slides(box: Element): { now: Element | null; next: Element | nul
     const i = kids.findIndex((c) => { const b = c.getBoundingClientRect(); return b.top <= mid && b.bottom > mid; });
     if (i < 0) return { now: null, next: null };
     after = kids[i + 1] ?? after;
-    // One tall list inside the box (YouTube Shorts): the videos are its children
-    if (kids[i]!.getBoundingClientRect().height > r.height * 1.6) { list = kids[i]!; continue; }
+    // One list inside the box: the videos are its children. It may be tall, or one screen high with the videos sticking out (YouTube Shorts)
+    const tops = Array.from(kids[i]!.children).map((c) => c.getBoundingClientRect()).filter((b) => b.height > r.height * 0.4).map((b) => b.top);
+    if (kids[i]!.getBoundingClientRect().height > r.height * 1.6 || (tops.length > 1 && Math.max(...tops) - Math.min(...tops) > r.height * 0.4)) { list = kids[i]!; continue; }
     return { now: kids[i]!, next: after };
   }
   return { now: null, next: null };

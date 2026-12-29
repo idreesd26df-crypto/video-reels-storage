@@ -119,9 +119,9 @@ export function createJobs(api: JobsApi, now = () => Date.now()) {
 export function savePath(raw: unknown): string | null {
   if (typeof raw !== 'string' || raw.length > 400) return null;
   const parts = raw.split('/').map((p) => p.replace(/[\u0000-\u001f\\:*?"<>|]/g, ' ').replace(/^[. ]+|[. ]+$/g, ''));
-  return parts.length <= 6 && parts.every(Boolean) && /\.(mp4|jpg|png)$/.test(parts.at(-1)!) ? parts.join('/') : null;
+  return parts.length <= 6 && parts.every(Boolean) && /\.(mp4|webm|jpg|png)$/.test(parts.at(-1)!) ? parts.join('/') : null;
 }
 /** Only a file this very page made (never a web address) is saved for a page script. */
 export const ownBlob = (url: unknown, pageUrl: unknown): url is string => {
-  try { const o = new URL(String(pageUrl)).origin; return typeof url === 'string' && /^https:\/\/www\.(tiktok|instagram)\.com$/.test(o) && url.startsWith(`blob:${o}/`); } catch { return false; }
+  try { const o = new URL(String(pageUrl)).origin; return typeof url === 'string' && /^https:\/\/(?!([\w-]+\.)*youtube\.com$)/.test(o) && url.startsWith(`blob:${o}/`); } catch { return false; }
 };

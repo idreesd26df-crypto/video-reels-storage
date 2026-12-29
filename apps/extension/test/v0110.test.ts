@@ -103,7 +103,8 @@ describe('work from the web app', () => {
     expect(savePath('Video Library/instagram @made.up./a.mp4')).toBe('Video Library/instagram @made.up/a.mp4');
     for (const bad of ['../../x.mp4', '/etc/x.mp4', 'a.exe', 'a/b/c/d/e/f/g.mp4', 4]) expect(savePath(bad)).toBeNull();
     expect(ownBlob('blob:https://www.tiktok.com/1', 'https://www.tiktok.com/@a')).toBe(true);
-    for (const [u, p] of [['https://www.tiktok.com/a.mp4', 'https://www.tiktok.com/'], ['blob:https://evil.example/1', 'https://www.tiktok.com/'], ['blob:https://evil.example/1', 'https://evil.example/']]) expect(ownBlob(u, p)).toBe(false);
+    for (const [u, p] of [['https://www.tiktok.com/a.mp4', 'https://www.tiktok.com/'], ['blob:https://evil.example/1', 'https://www.tiktok.com/'], ['blob:https://www.youtube.com/1', 'https://www.youtube.com/'], ['blob:http://a.example/1', 'http://a.example/']]) expect(ownBlob(u, p)).toBe(false);
+    expect(ownBlob('blob:https://any.example/1', 'https://any.example/')).toBe(true); // 0.16.0: any site, only after Download in the popup
     const page = { id: 'x', tab: {}, url: 'https://www.tiktok.com/' };
     expect(allowedSender('save-file', page, 'x')).toBe(true); expect(allowedSender('sign-out', page, 'x')).toBe(false);
   });

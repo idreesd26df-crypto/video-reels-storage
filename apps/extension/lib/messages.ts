@@ -25,6 +25,7 @@ export interface AlertItem {
 export type Msg =
   | { type: 'load-joiner' }
   | { type: 'save-file'; url: string; name: string }
+  | { type: 'save-link'; url: string; name: string }
   | { type: 'job-here' }
   | { type: 'job-progress'; at: number; text: string }
   | { type: 'job-done'; at: number; ok: boolean; text: string }
