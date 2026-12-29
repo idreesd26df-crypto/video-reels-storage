@@ -74,6 +74,7 @@ Names only are listed in `supabase/functions/.env.example`, `workers/*/.dev.vars
   Never start any of them by itself or on a timer, never run them hidden, and add nothing meant to hide them from the sites or
   get past their challenge or sign-in pages. No YouTube downloads: its page lists
   no file that opens (403, checked in 0.17.1), and yt-dlp (0.17.0 only) met the "not a robot" question and can't run on phones.
+- The extension also has to run in phone browsers (Vivaldi, Orion): Chrome functions they may lack get a stand-in in `lib/phone.ts`.
 - Edge functions: keep shared logic in `_shared/*.ts` with vitest tests (`*.test.ts` run by the core workspace).
 - Deploy order for a release: migration, then changed functions, then web, then extension / APK.
 - Before calling something done: `npm test`, `./scripts/test-db.sh` (if SQL changed), `npm run build`, and check it in a real browser.

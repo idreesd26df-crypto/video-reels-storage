@@ -16,12 +16,16 @@ import { badgeFor } from '../lib/badge';
 import { ensureAlarms } from '../lib/alarms';
 import { createJobs, ownBlob, savePath, type Job } from '../lib/jobs';
 import { fileAddress } from '../lib/any-video';
+import { fillMissing, signInTab } from '../lib/phone';
 import { videoPageLink } from '../lib/placement';
 
 export default defineBackground(() => {
+  fillMissing(chrome);
+  const backTo = () => (chrome.identity ? chrome.identity.getRedirectURL() : `https://${chrome.runtime.id}.chromiumapp.org/`);
   const service = new Service(chromeKV, new QueueDB(), makeClient, undefined, {
-    redirectUrl: () => chrome.identity.getRedirectURL(),
+    redirectUrl: backTo,
     open: async (url) => {
+      if (!chrome.identity?.launchWebAuthFlow) return signInTab(chrome, url, backTo());
       const done = await chrome.identity.launchWebAuthFlow({ url, interactive: true });
       if (!done) throw new Error('cancelled');
       return done;

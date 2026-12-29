@@ -28,6 +28,8 @@ export default defineConfig({
       'https://m.youtube.com/*',
       'https://www.tiktok.com/*',
       'https://www.instagram.com/*',
+      // Where Google sign-in comes back to, read in a tab by phone browsers without chrome.identity
+      'https://aimilfijkimeccbcamhalplfhclaeehb.chromiumapp.org/*',
       'https://*.supabase.co/*',
       'https://generativelanguage.googleapis.com/*',
       ...configHost(),

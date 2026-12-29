@@ -1,5 +1,13 @@
 # Video Library changelog
 
+## 0.18.0 (extension), December 2026
+
+- **The extension runs in phone browsers** that take Chrome extensions: Vivaldi on Android, Orion on iPhone (beta). It fills in
+  the Chrome functions they may lack (`lib/phone.ts`), signs in with Google in a tab, and lets the page save files itself.
+- **Auto scroll on YouTube's phone page**: 6 moves in 30 seconds on real Shorts.
+- "Desktop site" has to be on for Instagram downloads: its phone page, signed out, lists no video file (the message says so).
+- Checked in Chromium at phone size with those functions removed, on real pages; not on a real phone.
+
 ## 0.17.1 (extension), December 2026
 
 - **yt-dlp is out again**, with its setup files and the `nativeMessaging` permission: YouTube often answered it with a "not a

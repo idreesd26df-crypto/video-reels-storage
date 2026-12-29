@@ -4,6 +4,7 @@ import { fillRead, videoFrame, type CoverSource } from '../lib/cover';
 import { FEED_READY, FEED_SOURCE, FeedStore } from '../lib/feed-hook';
 import { videoOnScreen, type ScrollKind } from '../lib/auto-scroll';
 import { saveBlob } from '../lib/download';
+import { NO_DOWNLOADS } from '../lib/phone';
 import type { PageJob } from '../lib/jobs';
 import { createPageTools, PAUSED_KEY, TOOLS_CSS, TOOLS_KEY, type Paused } from '../lib/page-tools';
 import { CREATOR_CSS, openCreatorPanel, type PanelData, type SendKind } from '../lib/creator-panel';
@@ -71,6 +72,7 @@ export default defineContentScript({
         button[data-state="known"] { background: #fff; color: #15803d; box-shadow: 0 6px 20px rgba(0,0,0,.18), inset 0 0 0 1.5px #22a35a; }
         .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         kbd { font: 500 11px/1 ui-monospace, monospace; padding: 3px 5px; border-radius: 5px; background: rgba(255,255,255,.18); }
+        @media (hover: none) { kbd { display: none; } }
         .spin { width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.9); border-right-color: transparent; border-radius: 50%; animation: s .7s linear infinite; }
         @keyframes s { to { transform: rotate(360deg); } }
         button[data-mode="track"] { background: linear-gradient(135deg, #0f766e, #0d9488); box-shadow: 0 6px 20px rgba(13,148,136,.35); }
@@ -145,6 +147,8 @@ export default defineContentScript({
         window.setTimeout(() => URL.revokeObjectURL(url), 60000);
         if (r.kind === 'answer' && r.value?.ok && typeof r.value.data === 'number') return;
         if (r.kind === 'answer' && r.value?.error === 'Canceled') throw new Error('Canceled');
+        // A phone browser without downloads for extensions: the page saves it, with the folder in the name
+        if (r.kind === 'answer' && r.value?.error === NO_DOWNLOADS) return saveBlob(document, blob, name.split('/').slice(-2).join(' - '));
         // One of many: Chrome quietly drops a page's own downloads after ten, so this one counts as failed
         if (name.includes('/')) throw new Error(r.kind === 'answer' ? r.value?.error ?? 'Chrome could not save the file' : 'The extension did not answer. Reload the page.');
         saveBlob(document, blob, name); // the extension couldn't: the page's own way
