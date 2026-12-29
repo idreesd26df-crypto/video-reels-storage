@@ -71,8 +71,10 @@ Names only are listed in `supabase/functions/.env.example`, `workers/*/.dev.vars
   **Continue** (0.15.0) goes on with a stopped download, also after Chrome was closed: offered, never started by itself.
   **Download on other sites** (0.16.0, `lib/any-video.ts`, `anywhere.ts`): only from the popup, only what the open page has loaded;
   encrypted (`#EXT-X-KEY`) and live streams are refused, never decrypted.
+  **yt-dlp** (0.17.0, `public/helper`, `lib/helper.ts`; the owner chose it, YouTube included): one video per press, run on the
+  user's own computer. No cookies, sign-ins, proxies or options that get around a "not a robot" question or copy protection.
   Never start any of them by itself or on a timer, never run them hidden, and add nothing meant to hide them from the sites or
-  get past their challenge or sign-in pages. No YouTube downloads.
+  get past their challenge or sign-in pages.
 - Edge functions: keep shared logic in `_shared/*.ts` with vitest tests (`*.test.ts` run by the core workspace).
 - Deploy order for a release: migration, then changed functions, then web, then extension / APK.
 - Before calling something done: `npm test`, `./scripts/test-db.sh` (if SQL changed), `npm run build`, and check it in a real browser.

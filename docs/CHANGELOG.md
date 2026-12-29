@@ -1,5 +1,21 @@
 # Video Library changelog
 
+## 0.17.0 (extension), December 2026
+
+- **yt-dlp on your own computer** (Windows): the popup gets a Download button on YouTube videos, up to 4K, and "Another way:
+  yt-dlp" on other sites. Chrome starts a small helper (`helper` in the extension's folder) for each video you press; two run
+  at once, Stop keeps what arrived, and Download again goes on from there. One-time setup: double-click `helper/install.bat`.
+  yt-dlp was picked over cobalt because it needs no server and knows far more sites.
+- New permission `nativeMessaging`, only for that helper; it answers only this extension and runs only yt-dlp.
+- It uses no cookies or sign-ins. YouTube sometimes asks whether you are a robot; then it says so and you try again later.
+  YouTube's terms don't allow downloads without permission: for your own videos and ones you may use.
+- **Auto scroll on YouTube Shorts** keeps its place (10 moves in 48 seconds on real Shorts; before, it lost it after one).
+
+## 0.16.1 (not released), December 2026
+
+- **Auto scroll on YouTube Shorts** still lost its place after the first video in 0.16.0: the box around all Shorts leaves
+  the screen as you go down. Now checked with the built extension on real Shorts.
+
 ## 0.16.0 (extension), December 2026
 
 - **Download from other sites**: on any page with a video, the popup shows it with a quality list and a Download button.
