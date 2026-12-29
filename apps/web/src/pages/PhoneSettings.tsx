@@ -128,11 +128,11 @@ function PushCard() {
   return (
     <section className="card stack">
       <h2 className="row"><BellRing aria-hidden /> Push alerts on this device</h2>
-      <p className="muted">Outlier alerts show as notifications, with a count on the app icon. {isIos() ? 'On iPhone this works in the Home Screen app (iOS 16.4 or later).' : ''}</p>
+      <p className="muted">Tasks and outlier alerts show as notifications, even when the app is closed, with a count on the app icon. {isIos() ? 'On iPhone this works in the Home Screen app (iOS 16.4 or later).' : ''}</p>
       {!pushSupported() && <Notice kind="info">{isIos() && !isStandalone() ? 'Add this app to your Home Screen, open it from there, then turn alerts on.' : 'This browser can\'t show push alerts.'}</Notice>}
       {pushSupported() && state && (
         <div className="stack-sm">
-          <label className="row-between"><span>Outlier alerts</span><span className="switch"><input type="checkbox" checked={state.on} disabled={busy} onChange={(e) => turn(e.target.checked, state.friends)} aria-label="Outlier alerts" /><span /></span></label>
+          <label className="row-between"><span>Tasks and outlier alerts</span><span className="switch"><input type="checkbox" checked={state.on} disabled={busy} onChange={(e) => turn(e.target.checked, state.friends)} aria-label="Tasks and outlier alerts" /><span /></span></label>
           <label className="row-between"><span>Also when a friend saves a video</span><span className="switch"><input type="checkbox" checked={state.friends} disabled={busy || !state.on} onChange={(e) => turn(true, e.target.checked)} aria-label="Friend saves" /><span /></span></label>
         </div>
       )}
