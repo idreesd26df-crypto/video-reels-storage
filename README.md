@@ -86,13 +86,13 @@ What's in v0.2:
    each app and the key is served by a small config worker (see **Built-in library** below). Set that up, then build the apps.
 
 ### 2. Load the extension in Chrome
-1. Unzip `video-library-extension-0.17.0.zip` into a folder you will keep.
+1. Unzip `video-library-extension-0.17.1.zip` into a folder you will keep.
 2. Go to `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, pick that folder.
    (Updating: replace the folder's files and press the reload icon. v0.3 has a fixed extension ID, `aimilfijkimeccbcamhalplfhclaeehb`, so Chrome may show it as a new extension: remove the old one, load this one, and sign in again. Your library is safe in Supabase.)
 3. Click the icon and sign in with **Continue with Google**, or with an email and password (**New here? Create an account** the first time). There is nothing to paste.
 
 ### 3. Put the web app online
-Upload the contents of `video-library-web-0.17.0.zip` to a static host with an https address, for example Cloudflare Pages
+Upload the contents of `video-library-web-0.17.1.zip` to a static host with an https address, for example Cloudflare Pages
 (**Workers & Pages > Create > Pages > Upload assets**). Open it and sign in with Google or email and password.
 The extension's "Open in library" links use the web app address built into it (`WXT_WEB_APP_URL`); change it in the extension's **Settings** tab if yours differs.
 Invite friends from the web app's **Members** page: create a link and send it to them yourself. They open it and sign in with Google or email, or create an account.

@@ -1,5 +1,13 @@
 # Video Library changelog
 
+## 0.17.1 (extension), December 2026
+
+- **yt-dlp is out again**, with its setup files and the `nativeMessaging` permission: YouTube often answered it with a "not a
+  robot" question, every computer needed a setup, and it can't work on phones.
+- Looked for a plain file on YouTube's own page, as on TikTok and Instagram: the one address it lists (360p) answers 403, the
+  higher qualities have none, and a Short had none at all. So no YouTube download. Your own videos: YouTube Studio.
+- Computers that ran 0.17.0's `helper/install.bat` keep one harmless Chrome setting; that version's `uninstall.bat` removes it.
+
 ## 0.17.0 (extension), December 2026
 
 - **yt-dlp on your own computer** (Windows): the popup gets a Download button on YouTube videos, up to 4K, and "Another way:

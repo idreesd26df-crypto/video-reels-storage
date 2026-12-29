@@ -16,8 +16,6 @@ import { badgeFor } from '../lib/badge';
 import { ensureAlarms } from '../lib/alarms';
 import { createJobs, ownBlob, savePath, type Job } from '../lib/jobs';
 import { fileAddress } from '../lib/any-video';
-import { cleanFolder } from '../lib/download';
-import { createHelper, HELPER } from '../lib/helper';
 import { videoPageLink } from '../lib/placement';
 
 export default defineBackground(() => {
@@ -48,11 +46,6 @@ export default defineBackground(() => {
     if (msg.type === 'job-progress') { void jobs.progress(sender.tab?.id, msg.at, msg.text).then((data) => reply({ ok: true, data }), failed); return true; }
     if (msg.type === 'job-done') { void jobs.done(sender.tab?.id, msg.at, msg.ok, msg.text).then(() => reply({ ok: true, data: null }), failed); return true; }
     if (msg.type === 'save-file') { void saveFile(msg.url, msg.name, sender.tab?.url ?? sender.url).then((data) => reply({ ok: true, data }), failed); return true; }
-    // yt-dlp on this computer: only our own popup may ask (none of these is in PAGE_MESSAGES)
-    if (msg.type === 'helper-ping') { void helper.ping().then((data) => reply({ ok: true, data }), failed); return true; }
-    if (msg.type === 'helper-list') { reply({ ok: true, data: helper.list() }); return false; }
-    if (msg.type === 'helper-stop') { helper.stop(msg.id); reply({ ok: true, data: null }); return false; }
-    if (msg.type === 'helper-get') { try { reply({ ok: true, data: helper.get(msg.url, msg.quality, cleanFolder(msg.folder) ?? 'Video Library', msg.title) }); } catch (e) { failed(e); } return false; }
     if (msg.type === 'save-link') { void saveLink(msg.url, msg.name).then((data) => reply({ ok: true, data }), failed); return true; }
     if (msg.type === 'open-web') { void openWeb(msg.path).then(() => reply({ ok: true, data: null }), failed); return true; }
     service.handle(msg)
@@ -65,12 +58,6 @@ export default defineBackground(() => {
       })
       .catch(failed);
     return true; // answer asynchronously
-  });
-
-  // ---- 0.17.0: yt-dlp on this computer ----
-  const helper = createHelper({
-    connect: () => chrome.runtime.connectNative(HELPER),
-    finished: (j) => { chrome.notifications.create(`vl-helper-${j.id}-${Date.now()}`, { type: 'basic', iconUrl: chrome.runtime.getURL('icon/128.png'), title: j.status === 'done' ? 'Video downloaded' : 'Download failed', message: `${j.title.slice(0, 80)}\n${j.text}` }); },
   });
 
   // ---- 0.11.0: downloads and refreshes the web app asks for ----
