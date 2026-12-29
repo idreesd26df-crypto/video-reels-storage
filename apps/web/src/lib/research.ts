@@ -1,4 +1,5 @@
 import { hookCandidate } from './hooks';
+import { profit, type Offer, type ProductStage } from './shop';
 
 export interface ResearchProduct {
   /** 0.13 */ added_by?: string | null; added_at?: string | null;
@@ -6,6 +7,7 @@ export interface ResearchProduct {
   shop_name: string | null; notes: string | null; winning_angle?: string | null; price_text?: string | null;
   /** 0.8.4: the video it was first found on, and how it was read. */
   source_video_id?: string | null; source?: string | null;
+  /** 0.14 */ cost?: number | null; shipping?: number | null; fee_pct?: number | null; stage?: ProductStage; offers?: Offer[];
 }
 export interface ResearchVideo {
   id: string; title: string | null; caption: string | null; platform: string; account_id: string | null; url: string;
@@ -18,8 +20,9 @@ export interface BoardRow {
   perSale: number | null; bestHook: { text: string; views: number | null; videoId: string } | null;
 }
 
-export function perSale(p: Pick<ResearchProduct, 'price' | 'commission_pct'>): number | null {
-  return p.price != null && p.commission_pct != null ? Math.round(Number(p.price) * Number(p.commission_pct)) / 100 : null;
+/** What one sale leaves before ads: profit when the product's cost is known, else the affiliate commission. */
+export function perSale(p: Pick<ResearchProduct, 'price' | 'commission_pct' | 'cost' | 'shipping' | 'fee_pct'>): number | null {
+  return profit(p)?.perSale ?? null;
 }
 
 /** One row per product: its linked videos (most viewed first), total and average views, creators, 7-day momentum, best hook. */

@@ -1,5 +1,31 @@
 # Video Library changelog
 
+## 0.14.0 (web app, database and daily check), December 2026
+
+Tracking:
+
+- **Growth.** Followers and total views gained in 7 and 30 days on each creator's card, and a chart on their page. The daily
+  readings were always kept but never shown. YouTube's cover 30 days at most (its rules).
+- **Honest 7-day numbers.** A video read only once showed "+0"; it now shows "—" until there are two readings.
+- Saved YouTube videos of the last 90 days are read again every day, whether or not the creator is tracked. YouTube videos
+  also get their length.
+- A notice when the daily check has not read a tracked YouTube channel for 36 hours, with **Check now**.
+
+Competitors and Library:
+
+- Tracked creators first, the others one press away; search, and sort by followers, fastest growing or checked last.
+- **Compare** two to four creators side by side.
+- **What works for them**: openings, words, length and posting time of their better videos next to the rest (10 videos or more).
+- Library: sort by **views per day**; **Save these filters** under a name (kept on the device).
+
+Products:
+
+- **Your cost, shipping and fees** give the profit for one sale, the most an ad may cost and the break-even ROAS. Without a
+  cost it shows the affiliate commission, as before.
+- **Stages**: Idea, Testing, Winner, Stopped.
+- **Your videos**: views, ad spend and sales typed in the Pipeline, added up per product, what is left, and the best video.
+- **Suppliers and other shops**: several prices and links for each product.
+
 ## 0.13.1 (web app), December 2026
 
 - **Task alerts are easy to find.** The Work page has a **Turn on task alerts** button (on iPhone: how to add the app to the

@@ -2,7 +2,7 @@
 // fallbacks before the migration is run. Made-up channels and numbers; the APIs and the database are faked.
 import { describe, it, expect } from 'vitest';
 import { accountStatsPatch, apiCount, chunks, isMissingSchema, parseChannelStats, parseIgCounts, parsePlaylistPage, uploadsToRead, youtubeUnits, YT_SCAN_MAX } from './creator';
-import { readYouTubeChannel, refreshOldYouTubeCounts, storeInstagram, storeTrackedVideos, storeYouTubeChannel } from './creator-run';
+import { readYouTubeChannel, refreshOldYouTubeCounts, refreshSavedYouTube, storeInstagram, storeTrackedVideos, storeYouTubeChannel } from './creator-run';
 import { parseIgDiscovery } from './enrich';
 
 const CH = 'UCmadeupmadeupmadeup0001';
@@ -145,6 +145,15 @@ describe('30-day refresh', () => {
     expect(calls[0]!.params.part).toBe('statistics');
     expect(writes[0]!.body).toContain('counts_checked_at=lt.2026-12-03');
     expect(writes.filter((w) => w.table === 'video_stats').flatMap((w) => w.body)[0]).toMatchObject({ video_id: 'v0', views: 1000, source: 'api' });
+  });
+  it('0.14: reads saved videos of the last 90 days again, unless read in the last 20 hours', async () => {
+    const { yt, calls } = fakeYouTube(0);
+    const { db, writes } = fakeDb();
+    db.rows = { videos: Array.from({ length: 60 }, (_, i) => ({ id: `v${i}`, library_id: 'lib1', platform_id: `madeupV${String(i).padStart(4, '0')}` })) };
+    expect(await refreshSavedYouTube(db, yt, 500, Date.parse('2026-12-28T00:00:00Z'))).toBe(60);
+    expect(calls.filter((c) => c.path === 'videos')).toHaveLength(2);
+    expect(writes[0]!.body).toContain('source=eq.saved&created_at=gt.2026-09-29');
+    expect(writes[0]!.body).toContain('or=(counts_checked_at.is.null,counts_checked_at.lt.2026-12-27T04:00:00.000Z)');
   });
   it('does nothing before the migration', async () => {
     const { yt, calls } = fakeYouTube(0);

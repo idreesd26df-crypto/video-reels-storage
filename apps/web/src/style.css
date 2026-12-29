@@ -721,3 +721,31 @@ ul[aria-label="Finished"] { list-style: none; padding: 0; margin: 0; }
   .member-list li { flex-wrap: wrap; } .member-list li > .grow { flex-basis: calc(100% - 60px); } .member-list li > .row-xs { margin-left: auto; }
   .work-tabs { display: flex; width: 100%; } .work-tabs button { flex: 1 1 auto; justify-content: center; padding: 0 6px; }
 }
+
+/* 0.14.0 growth, compare, what works, product money */
+.growth { margin: 0; display: grid; gap: 6px; min-width: 0; }
+.growth-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: var(--s4) var(--s5); }
+.growth-plot { position: relative; height: 150px; touch-action: pan-y; cursor: crosshair; }
+.growth-plot:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--r-sm); }
+.growth-plot svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.growth-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.growth-base, .growth-cross { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.growth-cross { stroke: var(--text-3); }
+.growth-dot { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
+.growth-table { max-height: 220px; overflow-y: auto; margin-top: 6px; }
+.traits { list-style: none; margin: 0; padding: 0; display: grid; }
+.traits li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 7px 0; border-top: 1px solid var(--border); }
+.traits li > .grow { flex: 1 1 140px; overflow-wrap: anywhere; }
+.compare-table th, .compare-table td { min-width: 130px; vertical-align: top; white-space: normal; }
+.compare-table tbody th { position: sticky; left: 0; z-index: 1; min-width: 120px; max-width: 150px; text-transform: none; letter-spacing: 0; font-size: 12px; background: var(--surface); }
+.modal.modal-wide { width: min(960px, 100%); max-width: 960px; }
+.product-card .stats-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.product-card .select-sm { justify-self: start; }
+.select.stage-winner { border-color: var(--success); } .select.stage-testing { border-color: var(--accent); }
+.product-result p { margin: 0; }
+.offers { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; } .offers li { display: flex; gap: 10px; }
+.offers-edit { border: 0; margin: 0; padding: 0; min-width: 0; }
+.offer-row { display: grid; grid-template-columns: 120px minmax(0, 1fr) 90px minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+@media (max-width: 640px) { .offer-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; } .offer-row > :nth-child(3) { grid-column: 1; } .offer-row > :nth-child(4) { grid-column: 2 / -1; } }
+.grid-3 > .field, .grid-3 > label { align-content: start; align-self: start; }
+.growth-pair { align-items: start; } .traits, .stack-sm:has(> .traits) { align-content: start; }

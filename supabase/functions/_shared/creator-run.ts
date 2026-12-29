@@ -46,7 +46,7 @@ async function storeTotals(db: Rest, a: TrackedAccount, source: 'youtube_api' | 
 }
 
 type TrackedItem = { library_id: string; account_id: string; platform: 'youtube' | 'instagram'; platform_id: string; format: 'short' | 'long'; url: string;
-  title: string | null; published_at: string | null; thumbnail_url: string | null; caption?: string | null;
+  title: string | null; published_at: string | null; thumbnail_url: string | null; caption?: string | null; duration_s?: number | null;
   stats: { views?: number | null; likes?: number | null; comments?: number | null } };
 
 /** Videos of a tracked creator in one call (0.9.0), or one by one with the older functions before the migration. Answers how many got counts. */
@@ -57,7 +57,7 @@ export async function storeTrackedVideos(db: Rest, items: TrackedItem[]): Promis
   catch (e) { if (!isMissingSchema(e)) throw e; }
   let n = 0;
   for (const it of [...items].sort((x, y) => (x.published_at ?? '').localeCompare(y.published_at ?? ''))) {
-    const { stats, caption, ...p } = it;
+    const { stats, caption, duration_s: _, ...p } = it;
     const videoId: string = await db.rpc('upsert_tracked_video', { p });
     if (caption && videoId) await db.update('videos', `id=eq.${videoId}&caption=is.null`, { caption: caption.slice(0, 5000) }).catch(() => undefined);
     if (videoId && Object.values(stats).some((v) => v != null)) {
@@ -82,7 +82,7 @@ export async function storeYouTubeChannel(db: Rest, accs: TrackedAccount[], read
       // Short or long from the player's shape, never from length alone
       const format = formatFromSignals(v).format;
       return { library_id: a.library_id, account_id: a.id, platform: 'youtube' as const, platform_id: v.id, format, url: youtubeUrl(v.id, format),
-        title: v.title ?? null, published_at: v.published_at ?? null, thumbnail_url: v.thumbnail_url ?? null, caption: v.caption ?? null,
+        title: v.title ?? null, published_at: v.published_at ?? null, thumbnail_url: v.thumbnail_url ?? null, caption: v.caption ?? null, duration_s: v.duration_seconds ?? null,
         stats: { views: v.stats.views ?? null, likes: v.stats.likes ?? null, comments: v.stats.comments ?? null } };
     }));
   }
@@ -110,11 +110,24 @@ export async function storeInstagram(db: Rest, accs: TrackedAccount[], p: IgProf
  * Saved and tracked YouTube videos whose numbers are 25 or more days old get fresh ones (videos.list statistics, 1 unit
  * per 50), so nothing shown is older than YouTube's 30-day limit. Up to `limit` a day.
  */
-export async function refreshOldYouTubeCounts(db: Rest, yt: YtFetch, limit = 500, now = Date.now()): Promise<number> {
+export function refreshOldYouTubeCounts(db: Rest, yt: YtFetch, limit = 500, now = Date.now()): Promise<number> {
   const before = new Date(now - 25 * 86400_000).toISOString();
+  return refreshCounts(db, yt, `counts_source=eq.youtube_api&counts_checked_at=lt.${before}`, limit);
+}
+
+/**
+ * 0.14: YouTube videos saved in the last 90 days are read again every day (1 unit per 50), tracked creator or not, so
+ * "gained in 7 days" is known for them too. The ones the run already read today are left out.
+ */
+export function refreshSavedYouTube(db: Rest, yt: YtFetch, limit = 500, now = Date.now()): Promise<number> {
+  const at = (ms: number) => new Date(now - ms).toISOString();
+  return refreshCounts(db, yt, `source=eq.saved&created_at=gt.${at(90 * 86400_000)}&or=(counts_checked_at.is.null,counts_checked_at.lt.${at(20 * 3600_000)})`, limit);
+}
+
+async function refreshCounts(db: Rest, yt: YtFetch, which: string, limit: number): Promise<number> {
   let rows: { id: string; library_id: string; platform_id: string }[] = [];
   try {
-    rows = await db.select('videos', `platform=eq.youtube&counts_source=eq.youtube_api&counts_checked_at=lt.${before}&archived_at=is.null&select=id,library_id,platform_id&order=counts_checked_at.asc&limit=${limit}`);
+    rows = await db.select('videos', `platform=eq.youtube&${which}&archived_at=is.null&select=id,library_id,platform_id&order=counts_checked_at.asc.nullsfirst&limit=${limit}`);
   } catch (e) { if (isMissingSchema(e)) return 0; throw e; }
   let n = 0;
   for (const batch of chunks(rows.filter((r) => /^[A-Za-z0-9_-]{6,20}$/.test(r.platform_id)))) {

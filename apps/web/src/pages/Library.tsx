@@ -1,5 +1,6 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Flame, FolderPlus, Puzzle, GraduationCap, ExternalLink, Copy, Archive, FolderInput, KanbanSquare, Tag as TagIcon, X, CheckSquare, Keyboard, RefreshCw, Download, Share2, Pencil, Trash2 } from 'lucide-react';
+import { Search, Flame, FolderPlus, Puzzle, GraduationCap, ExternalLink, Copy, Archive, FolderInput, KanbanSquare, Tag as TagIcon, X, CheckSquare, Keyboard, RefreshCw, Download, Share2, Pencil, Trash2, BookmarkPlus } from 'lucide-react';
+import { dropFilter, keepFilter, readFilters, sameFilters } from '../lib/saved-filters';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { engagementRate, percent } from '@vl/core';
@@ -36,6 +37,8 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
   const toast = useToast();
   const dialog = useDialog();
   const [filters, setFilters] = useState<Filters>(emptyFilters);
+  const [kept, setKept] = useState(() => readFilters(lib.id));
+  useEffect(() => setKept(readFilters(lib.id)), [lib.id]);
   // Tracked posts pile up daily, so they are only fetched when shown (they used to push older saves past the limit),
   // and each video brings only its latest few readings instead of its whole history
   const videos = useLive(async () => {
@@ -129,6 +132,10 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
     el?.scrollIntoView?.({ block: 'nearest' });
   }, [cursor]);
 
+  async function keep() {
+    const name = await dialog.ask({ title: 'Save these filters', label: 'Name', placeholder: 'e.g. Fast TikToks this month', maxLength: 40, ok: 'Save' });
+    if (name?.trim()) { setKept(keepFilter(lib.id, name.trim().slice(0, 40), filters)); toast('Filters saved on this device'); }
+  }
   async function newFolder() {
     const name = await dialog.ask({ title: 'New folder', label: 'Folder name', placeholder: 'e.g. Kitchen gadgets', maxLength: 60, ok: 'Create folder' });
     if (!name) return;
@@ -256,6 +263,15 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
         <label className="check small"><input type="checkbox" checked={!!filters.showArchived} onChange={(e) => set('showArchived', e.target.checked)} /> Show archived</label>
         <button className="btn btn-ghost btn-sm" onClick={() => go(filters.folder ? `study/${filters.folder}` : 'study')}><GraduationCap /> Study mode</button>
       </div>
+
+      {(kept.length > 0 || active || filters.sort !== 'newest') && (
+        <div className="row wrap" role="group" aria-label="Saved filters">
+          {kept.map((k) => { const on = sameFilters(k.f, filters); return (
+            <span key={k.name} className="row-xs"><button className="chip chip-toggle" aria-pressed={on} onClick={() => setFilters(on ? emptyFilters : k.f)}>{k.name}</button>
+              {on && <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setKept(dropFilter(lib.id, k.name))} aria-label={`Remove saved filters ${k.name}`} title="Remove"><X /></button>}</span>); })}
+          {(active || filters.sort !== 'newest') && !kept.some((k) => sameFilters(k.f, filters)) && <button className="btn btn-ghost btn-sm" onClick={() => void keep()}><BookmarkPlus /> Save these filters</button>}
+        </div>
+      )}
 
       {editable && picked.length > 0 && (
         <div className="bulk-bar card" role="toolbar" aria-label="Selected videos">
