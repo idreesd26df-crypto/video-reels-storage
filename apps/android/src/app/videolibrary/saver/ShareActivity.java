@@ -16,7 +16,7 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 
 /**
- * Receives a shared link from TikTok, Instagram, YouTube or any app and saves it at once. A small card says how it went
+ * Receives a shared link from any app and saves it at once. A small card says how it went
  * and offers "Add note" for a few seconds; it closes by itself if left alone, so sharing stays one tap.
  */
 public class ShareActivity extends Activity {
@@ -35,7 +35,13 @@ public class ShareActivity extends Activity {
     if (text != null) sb.append(text);
     if (subject != null) sb.append(' ').append(subject);
     final String shared = sb.toString();
-    card = new AlertDialog.Builder(this, dialogTheme(this)).setTitle("Video Library").setMessage("Saving…")
+    final Button competitor = new Button(this, null, android.R.attr.borderlessButtonStyle);
+    competitor.setText("Add creator to Competitors");
+    competitor.setVisibility(Saver.hasVideoLink(shared) ? android.view.View.VISIBLE : android.view.View.GONE);
+    competitor.setOnClickListener(new android.view.View.OnClickListener() {
+      public void onClick(android.view.View v) { startActivity(new Intent(ShareActivity.this, CompetitorActivity.class).putExtra(CompetitorActivity.EXTRA_LINK, shared)); close(); }
+    });
+    card = new AlertDialog.Builder(this, dialogTheme(this)).setTitle("Video Library").setMessage("Saving…").setView(competitor)
         .setPositiveButton("Done", null).setNeutralButton("Add note", null).setNegativeButton("Download", null)
         .setOnCancelListener(new DialogInterface.OnCancelListener() { public void onCancel(DialogInterface d) { finish(); } }).create();
     card.setCanceledOnTouchOutside(true);

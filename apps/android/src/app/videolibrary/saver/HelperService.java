@@ -24,18 +24,15 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.Random;
-import java.util.Set;
 
 /**
- * The floating icon over TikTok, Instagram and YouTube: save, download, and auto scroll. You switch it on in the phone's
+ * The floating icon over the video apps in Sites: save, download, add the creator to Competitors, and auto scroll. You switch it on in the phone's
  * Accessibility settings, the only place Android lets an app swipe in another one. It learns which app is in front and
  * nothing else: it can't read the screen. Auto scroll starts only when you press it, stays in view, and stops when you
  * leave the app, turn the screen off or press the icon.
  */
 public class HelperService extends AccessibilityService {
-  static final Set<String> APPS = new HashSet<String>(Arrays.asList("com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.instagram.android", "com.google.android.youtube"));
   private static final int SWIPE_MS = 300, PURPLE = 0xFF5B4CF0, RED = 0xFFD64545;
   private final Handler ui = new Handler(Looper.getMainLooper());
   private WindowManager windows;
@@ -64,7 +61,7 @@ public class HelperService extends AccessibilityService {
   @Override public void onAccessibilityEvent(AccessibilityEvent e) {
     if (e == null || e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || e.getPackageName() == null || windows == null) return;
     String app = e.getPackageName().toString(), what = e.getClassName() == null ? "" : e.getClassName().toString();
-    if (APPS.contains(app)) { if (!hidden) showIcon(); return; }
+    if (Sites.APPS.contains(app)) { if (!hidden) showIcon(); return; }
     // The icon and its menu are this app's too; only its full screens count as leaving
     if (app.equals(getPackageName()) && !what.endsWith("Activity")) return;
     if (app.equals("com.android.systemui") && what.toLowerCase(java.util.Locale.ROOT).contains("volume")) return;
@@ -148,12 +145,13 @@ public class HelperService extends AccessibilityService {
     int pad = (int) (8 * dp);
     menu.setPadding(pad, pad, pad, pad);
     item("Start auto scroll", new Runnable() { public void run() { startScroll(); } });
-    item("Save copied link", new Runnable() { public void run() { copied(false); } });
-    item("Download copied link", new Runnable() { public void run() { copied(true); } });
+    item("Save copied link", new Runnable() { public void run() { copied(null); } });
+    item("Download copied link", new Runnable() { public void run() { copied(ClipboardActivity.EXTRA_DOWNLOAD); } });
+    item("Add copied creator to Competitors", new Runnable() { public void run() { copied(ClipboardActivity.EXTRA_COMPETITOR); } });
     item("Scroll times and quality", new Runnable() { public void run() { startActivity(new Intent(HelperService.this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } });
     item("Hide icon for now", new Runnable() { public void run() { hidden = true; hideIcon(); } });
     TextView tip = new TextView(this);
-    tip.setText("To save or download: tap Share, then Copy link, first.");
+    tip.setText("For a copied link: tap Share, then Copy link, in the app first.");
     tip.setTextColor(0xFFBDBAC9);
     tip.setTextSize(12);
     tip.setPadding(pad * 2, pad, pad * 2, pad);
@@ -166,7 +164,7 @@ public class HelperService extends AccessibilityService {
     WindowManager.LayoutParams at = window(width, WindowManager.LayoutParams.WRAP_CONTENT, 0);
     boolean leftSide = iconAt.x + 26 * dp < m.widthPixels / 2f;
     at.x = Math.max(0, Math.min(m.widthPixels - width, leftSide ? iconAt.x + (int) (60 * dp) : iconAt.x - width - (int) (8 * dp)));
-    at.y = Math.max(0, Math.min(iconAt.y, m.heightPixels - (int) (330 * dp)));
+    at.y = Math.max(0, Math.min(iconAt.y, m.heightPixels - (int) (380 * dp)));
     windows.addView(menu, at);
   }
   private void item(String label, final Runnable then) {
@@ -188,9 +186,10 @@ public class HelperService extends AccessibilityService {
   private void closeMenu() { if (menu != null) windows.removeView(menu); menu = null; }
 
   /** Android lets only an app on screen read the clipboard, so a screen of ours opens for a moment. */
-  private void copied(boolean download) {
-    startActivity(new Intent(this, ClipboardActivity.class).putExtra(ClipboardActivity.EXTRA_DOWNLOAD, download)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+  private void copied(String what) {
+    Intent i = new Intent(this, ClipboardActivity.class);
+    if (what != null) i.putExtra(what, true);
+    startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
   }
 
   private void startScroll() {

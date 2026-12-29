@@ -31,26 +31,29 @@ import java.io.InputStream;
 import java.util.UUID;
 
 /**
- * Downloads one shared TikTok or Instagram video. It opens the video's own page, in view, and takes the file that page
+ * Downloads one shared video. It opens the video's own page, in view, and takes the file that page
  * lists (assets/grab.js, the extension's own code). If the site asks something first (a puzzle, a sign-in), you answer it
  * here yourself; the app never does. YouTube's page lists no file, so its links are turned down.
  */
 public class GrabActivity extends Activity {
   static final String EXTRA_LINK = "link";
+  /** Only find out who made the video, and put them on the Competitors list. */
+  static final String EXTRA_CREATOR = "creator";
   static final String YOUTUBE = "YouTube doesn't give out its video files, so this one can't be downloaded. You can still save it to your library.";
-  static final String NO_LINK = "That isn't a TikTok or Instagram video link. Share a video, or copy its link first.";
+  static final String NO_LINK = "That isn't a link this app can download from. Share a video, or copy its link first.";
   /** Looks at the page this often, and says what may be wrong after so many looks. */
   private static final int LOOK_MS = 1000, SLOW = 15, GIVE_UP = 300;
   private final Handler ui = new Handler(Looper.getMainLooper());
   /** Known only to the app's own script: the page's other scripts can't hand over a file. */
   private final String token = UUID.randomUUID().toString();
-  private String script, link;
+  private String script, link, agent;
   private WebView web;
   private TextView line;
   private ProgressBar bar;
   private Button open, close;
   private VideoFileOut out;
-  private boolean started, ended, closed;
+  private volatile boolean closed, taken;
+  private boolean started, ended, creator;
   private int looks;
 
   @Override protected void onCreate(Bundle state) {
@@ -86,8 +89,9 @@ public class GrabActivity extends Activity {
     String shared = i.getStringExtra(EXTRA_LINK);
     if (shared == null) { CharSequence t = i.getCharSequenceExtra(Intent.EXTRA_TEXT); shared = t == null ? "" : t.toString(); }
     link = VideoLink.find(shared);
+    creator = i.getBooleanExtra(EXTRA_CREATOR, false);
     if (link == null) { end(VideoLink.youtube(shared) ? YOUTUBE : NO_LINK); return; }
-    if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+    if (!creator && Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
       line.setText("Allow storage, so the video can go to your gallery.");
       requestPermissions(new String[] { Manifest.permission.WRITE_EXTERNAL_STORAGE }, 1);
     } else begin();
@@ -99,7 +103,7 @@ public class GrabActivity extends Activity {
   }
 
   private void begin() {
-    line.setText("Getting the video…");
+    line.setText(creator ? "Looking who made this video…" : "Getting the video…");
     try { script = asset(); web = new WebView(this); }
     catch (Exception e) { end("This phone's web view isn't available. Update \"Android System WebView\" in the Play Store."); return; }
     WebSettings s = web.getSettings();
@@ -111,15 +115,16 @@ public class GrabActivity extends Activity {
     s.setLoadWithOverviewMode(true);
     s.setBuiltInZoomControls(true);
     s.setDisplayZoomControls(false);
-    s.setUserAgentString(desktopSite(s.getUserAgentString()));
+    agent = desktopSite(s.getUserAgentString());
+    s.setUserAgentString(agent);
     CookieManager.getInstance().setAcceptCookie(true);
     web.addJavascriptInterface(new Page(), "VLApp");
     web.setWebViewClient(new WebViewClient() {
-      // Only the two sites' own pages open here: no app links, no ads, no other sites
+      // Only the known sites' own pages open here: no app links, no ads, no other sites
       @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return r.isForMainFrame() && !VideoLink.ownPage(r.getUrl().toString()); }
       @Override public void onPageStarted(WebView v, String url, Bitmap icon) {
         looks = 0;
-        if (!started || ended) return;
+        if (!started || ended || taken) return;
         // The page went away under the download: begin again on the new one
         started = false;
         synchronized (GrabActivity.this) { if (out != null) { out.drop(); out = null; } }
@@ -141,14 +146,14 @@ public class GrabActivity extends Activity {
     public void run() {
       if (started || ended || closed) return;
       if (++looks > GIVE_UP) { end("The site didn't show the video. Try again later."); return; }
-      if (looks == SLOW) line.setText("Still waiting for the video. If the site asks you something below (a puzzle or a sign-in), answer it; the download then starts by itself.");
+      if (looks == SLOW) line.setText("Still waiting for the video. If the site asks you something below (a puzzle or a sign-in), answer it; this then goes on by itself.");
       int most = Saver.prefs(GrabActivity.this).getInt("quality", 0);
-      String ask = "(window.__vlGrabNow||0)&&__vlGrabNow(window,'" + token + "'," + (most > 0 ? String.valueOf(most) : "null") + ")";
+      String ask = "(window.__vlGrabNow||0)&&__vlGrabNow(window,'" + token + "'," + (most > 0 ? String.valueOf(most) : "null") + "," + creator + ")";
       web.evaluateJavascript(ask, new ValueCallback<String>() {
         public void onReceiveValue(String v) {
           if (started || ended || closed) return;
           if ("0".equals(v)) web.evaluateJavascript(script, null);
-          if ("\"started\"".equals(v)) { started = true; line.setText("Downloading…"); return; }
+          if ("\"started\"".equals(v)) { started = true; line.setText(creator ? "Adding the creator…" : "Downloading…"); return; }
           ui.postDelayed(look, LOOK_MS);
         }
       });
@@ -187,6 +192,18 @@ public class GrabActivity extends Activity {
         } catch (Exception e) { stop(e); }
       }
     }
+    /** Another site's page: the addresses its player has, best first ([{url, audio}]). Fetched by the app, as many sites don't let the page itself read them. */
+    @JavascriptInterface public void take(String t, final String files, final String name, final String handle, final String page) {
+      if (!token.equals(t) || taken || !VideoLink.ownPage(page)) return;
+      taken = true;
+      new Thread(new Runnable() { public void run() { fetch(files, name, handle, page); } }).start();
+    }
+    /** Who made the video, as its own page says. */
+    @JavascriptInterface public void creator(String t, final String url, final String name) {
+      if (!token.equals(t) || !creator) return;
+      final Outbox.Result r = Saver.addCompetitor(GrabActivity.this, link, url, name == null || name.isEmpty() ? null : name);
+      ui.post(new Runnable() { public void run() { end(r.message); } });
+    }
     @JavascriptInterface public void fail(String t, final String why) {
       if (token.equals(t)) ui.post(new Runnable() { public void run() { end(why); } });
     }
@@ -195,6 +212,36 @@ public class GrabActivity extends Activity {
       final String why = e.getMessage() == null ? "Is the phone's storage full?" : e.getMessage();
       ui.post(new Runnable() { public void run() { end("The video couldn't be saved. " + why); } });
     }
+  }
+
+  private void fetch(String files, String name, String handle, String page) {
+    java.io.File f = null;
+    String why = "The site gave no file.";
+    try {
+      org.json.JSONArray list = new org.json.JSONArray(files);
+      SiteFile.Progress p = new SiteFile.Progress() {
+        public void at(final int percent) { ui.post(new Runnable() { public void run() { if (!ended) { bar.setIndeterminate(false); bar.setProgress(percent); line.setText("Downloading… " + percent + "%"); } } }); }
+        public boolean stopped() { return closed; }
+      };
+      for (int i = 0; i < list.length() && i < 4 && f == null && !closed; i++) {
+        org.json.JSONObject o = list.getJSONObject(i);
+        try { f = new SiteFile(page, agent, p).get(this, o.getString("url"), o.isNull("audio") ? null : o.getString("audio")); }
+        catch (IOException e) { why = e.getMessage() == null || e.getMessage().contains("://") || !e.getMessage().contains(" ") ? "The site couldn't be reached. Try again." : e.getMessage(); }
+      }
+      if (f == null) throw new IOException(why);
+      VideoFileOut o = new VideoFileOut(this, name, handle);
+      try {
+        InputStream in = new java.io.FileInputStream(f);
+        try { byte[] b = new byte[65536]; for (int n; (n = in.read(b)) > 0; ) o.write(n == b.length ? b : java.util.Arrays.copyOf(b, n)); } finally { in.close(); }
+        final Uri at = o.finish();
+        final String place = o.place;
+        o = null;
+        ui.post(new Runnable() { public void run() { saved(at, place); } });
+      } finally { if (o != null) o.drop(); }
+    } catch (Exception e) {
+      final String say = "The video couldn't be downloaded. " + (e.getMessage() == null ? "Try again." : e.getMessage());
+      ui.post(new Runnable() { public void run() { if (!closed) end(say); } });
+    } finally { if (f != null) f.delete(); }
   }
 
   private void saved(final Uri at, String place) {

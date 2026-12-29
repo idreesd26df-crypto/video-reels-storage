@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
 
     final boolean builtIn = Connection.hasBuiltIn();
     TextView intro = new TextView(this);
-    intro.setText("Share any TikTok, Instagram or YouTube video to \"Video Library\" and it goes straight to your library's Inbox.\n\n"
+    intro.setText("Share a video to \"Video Library\" and it goes straight to your library's Inbox. \"Download video\" and \"Add to Competitors\" are in the Share menu too.\n\nWorks with " + Sites.NAMES + ".\n\n"
         + "In the web app open Settings, Save keys, tap Make a key, then paste the key here.");
     intro.setTextSize(16);
     box.addView(intro);
@@ -216,12 +216,12 @@ public class MainActivity extends Activity {
   private void renderHelper() {
     if (helperLine == null) return;
     boolean on = HelperService.isOn(this);
-    helperLine.setText(on ? "On. Open TikTok, Instagram or YouTube and tap the purple icon." : "A small icon over TikTok, Instagram and YouTube: save, download, or let it scroll for you.");
+    helperLine.setText(on ? "On. Open TikTok, Instagram or another video app and tap the purple icon." : "A small icon over TikTok, Instagram and the other video apps: save, download, or let it scroll for you.");
     helperButton.setText(on ? "Turn off" : "Turn on");
   }
   private void explainHelper() {
     confirm("Turn on the floating icon", "Android keeps this switch in its Accessibility settings, because the icon swipes to the next video for you.\n\n"
-        + "It sees which app is open, to show the icon only over TikTok, Instagram and YouTube. It can't read your screen, messages or what you type, and it scrolls only after you press Start.\n\n"
+        + "It sees which app is open, to show the icon only over the video apps. It can't read your screen, messages or what you type, and it scrolls only after you press Start.\n\n"
         + "On the next screen: Installed (or Downloaded) apps, then Video Library floating icon, then turn it on.\n\n"
         + "If the switch is grey (\"Restricted setting\"): open the phone's Settings, Apps, Video Library Saver, tap the three dots at the top, then Allow restricted settings, and try again.",
         "Open settings", new Runnable() { public void run() { openAccessibility(); } });

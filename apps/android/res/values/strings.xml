@@ -4,7 +4,8 @@
   <string name="share_label">Video Library</string>
   <string name="paste_label">Save copied link</string>
   <string name="download_label">Download video</string>
+  <string name="competitor_label">Add to Competitors</string>
   <string name="helper_label">Video Library floating icon</string>
-  <string name="helper_about">Shows a small icon over TikTok, Instagram and YouTube to save a video, download it, or start auto scroll. Auto scroll swipes to the next video for you: only after you press Start, until you press stop or leave the app. It sees which app is open, and nothing else: it can\'t read your screen, your messages or what you type.</string>
+  <string name="helper_about">Shows a small icon over TikTok, Instagram and other video apps to save a video, download it, add its creator to your Competitors, or start auto scroll. Auto scroll swipes to the next video for you: only after you press Start, until you press stop or leave the app. It sees which app is open, and nothing else: it can\'t read your screen, your messages or what you type.</string>
   <string name="tile_label">Save link</string>
 </resources>

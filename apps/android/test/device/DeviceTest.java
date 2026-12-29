@@ -70,9 +70,10 @@ public class DeviceTest {
     server = HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     server.setHttpsConfigurator(new HttpsConfigurator(tls));
     server.createContext("/", x -> {
-      String body = new String(x.getRequestBody().readAllBytes(), "UTF-8"), say;
-      try { JSONObject j = new JSONObject(body); got.add(j); say = j.optBoolean("whoami") ? "Connected as Alex Demo (a•••@example.com) · saves go to Made Up" : "Saved to the Inbox in Made Up"; } catch (Exception e) { throw new IOException(e); }
-      byte[] b = say.getBytes("UTF-8"); x.sendResponseHeaders(200, b.length); x.getResponseBody().write(b); x.close();
+      String body = new String(x.getRequestBody().readAllBytes(), "UTF-8"), say; int[] status = { 200 };
+      try { JSONObject j = new JSONObject(body); got.add(j); boolean byPage = j.optBoolean("competitor") && j.optString("text").contains("instagram.com") && !j.has("creator_url"); status[0] = byPage ? 422 : 200;
+        say = byPage ? "This link doesn't say who made the video." : j.optBoolean("competitor") ? "@made.up is now in Competitors in Made Up" : j.optBoolean("whoami") ? "Connected as Alex Demo (a•••@example.com) · saves go to Made Up" : "Saved to the Inbox in Made Up"; } catch (Exception e) { throw new IOException(e); }
+      byte[] b = say.getBytes("UTF-8"); x.sendResponseHeaders(status[0], b.length); x.getResponseBody().write(b); x.close();
     });
     server.start();
     SSLContext any = SSLContext.getInstance("TLS");
@@ -150,7 +151,7 @@ public class DeviceTest {
 
   @Test public void somethingElseIsRefusedAtOnce() throws Exception {
     share("A made-up page https://example.com/page");
-    until("the card says why", () -> card().contains("isn't a YouTube, TikTok or Instagram link"));
+    until("the card says why", () -> card().contains("isn't a video link the library knows"));
     assertEquals(0, got.size());
   }
 
@@ -336,5 +337,51 @@ public class DeviceTest {
     c.windowFocusChanged(true);
     assertEquals(GrabActivity.class.getName(), shadowOf(c.get()).getNextStartedActivity().getComponent().getClassName());
     assertEquals(0, got.size());
+  }
+
+  // ---------- 0.13.0: Competitors ----------
+  @Test public void aSharedVideosCreatorGoesToCompetitors() throws Exception {
+    ActivityController<CompetitorActivity> c = Robolectric.buildActivity(CompetitorActivity.class, new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, LINK)).setup();
+    until("the message", () -> "@made.up is now in Competitors in Made Up".equals(ShadowToast.getTextOfLatestToast()));
+    assertTrue(c.get().isFinishing());
+    assertTrue(got.get(0).getBoolean("competitor"));
+    assertEquals("nothing else is sent", 1, got.size());
+  }
+
+  @Test public void whenOnlyThePageNamesTheCreatorItIsOpened() throws Exception {
+    String reel = "https://www.instagram.com/reel/Cmadeup123/";
+    ActivityController<CompetitorActivity> c = Robolectric.buildActivity(CompetitorActivity.class, new Intent().putExtra(CompetitorActivity.EXTRA_LINK, reel)).setup();
+    until("the page opens", () -> c.get().isFinishing());
+    Intent next = shadowOf(c.get()).getNextStartedActivity();
+    GrabActivity a = Robolectric.buildActivity(GrabActivity.class, next).setup().get();
+    seconds(1);
+    WebView w = web(a);
+    java.util.regex.Matcher m = java.util.regex.Pattern.compile("'([0-9a-f-]{36})',null,true").matcher(shadowOf(w).getLastEvaluatedJavascript());
+    assertTrue(shadowOf(w).getLastEvaluatedJavascript(), m.find());
+    Object page = shadowOf(w).getJavascriptInterface("VLApp");
+    java.lang.reflect.Method creator = page.getClass().getDeclaredMethod("creator", String.class, String.class, String.class);
+    creator.setAccessible(true);
+    creator.invoke(page, "someone-else", "https://www.instagram.com/x/", "");
+    assertEquals(1, got.size());
+    creator.invoke(page, m.group(1), "https://www.instagram.com/made.up/", "");
+    until("it says so", () -> text(a.findViewById(android.R.id.content)).contains("is now in Competitors"));
+    assertEquals("https://www.instagram.com/made.up/", got.get(1).getString("creator_url"));
+  }
+
+  @Test public void theShareCardOffersCompetitors() throws Exception {
+    ActivityController<ShareActivity> c = share(LINK);
+    until("the card says Saved", () -> card().contains("Saved to the Inbox in Made Up"));
+    shot(ShadowDialog.getLatestDialog().getWindow().getDecorView(), "android-card");
+    find(ShadowDialog.getLatestDialog().getWindow().getDecorView(), Button.class, "Add creator to Competitors").performClick();
+    assertEquals(CompetitorActivity.class.getName(), shadowOf(c.get()).getNextStartedActivity().getComponent().getClassName());
+  }
+
+  @Test public void theCopiedCreatorIsAdded() throws Exception {
+    ((ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("", LINK));
+    HelperService h = helper();
+    front(h, "com.ss.android.ugc.aweme", "x"); press(h, "▶"); press(h, "Add copied creator to Competitors");
+    ActivityController<ClipboardActivity> c = Robolectric.buildActivity(ClipboardActivity.class, shadowOf(h).getNextStartedActivity()).setup();
+    c.windowFocusChanged(true);
+    assertEquals(CompetitorActivity.class.getName(), shadowOf(c.get()).getNextStartedActivity().getComponent().getClassName());
   }
 }

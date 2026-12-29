@@ -74,7 +74,7 @@ describe('which way a save goes', () => {
     }
   });
   it('refuses what is not a video here, with the server\'s words, without a round trip', async () => {
-    expect(routeSave({ text: 'hello there' })).toEqual({ kind: 'refused', message: 'No TikTok, Instagram or YouTube video link found in what was shared' });
+    expect(routeSave({ text: 'hello there' })).toEqual({ kind: 'refused', message: 'No video link found in what was shared. Share or copy the link of one video first' });
     expect(routeSave({ text: 'https://www.youtube.com/@madeupchannel' }).kind).toBe('refused');
     const { f, calls } = net({});
     await expect(saveLink({ text: 'https://example.com/page', client_id: CID }, f)).rejects.toBeInstanceOf(RefusedError);
@@ -150,7 +150,7 @@ describe('when the database says no, or nothing answers', () => {
     const save = (rpc: () => Response) => saveLink({ text: 'https://youtu.be/abcdefghijk', client_id: CID }, net({ rpc }).f);
     await expect(save(() => json({ code: 'VL403', message: 'You can only view this library' }, 400))).rejects.toThrow('You can only view this library');
     await expect(save(() => json({ code: 'VL403', message: 'You can only view this library' }, 400))).rejects.toBeInstanceOf(RefusedError);
-    await expect(save(() => json({ code: 'VL400', message: 'not a video link' }, 400))).rejects.toThrow(/No TikTok, Instagram or YouTube/);
+    await expect(save(() => json({ code: 'VL400', message: 'not a video link' }, 400))).rejects.toThrow(/No video link found/);
     await expect(save(() => json({ code: 'VL401', message: 'login required' }, 400))).rejects.toBeInstanceOf(AuthError);
     await expect(save(() => json({ code: 'PGRST301', message: 'JWT expired' }, 401))).rejects.toBeInstanceOf(AuthError);
     await expect(save(() => json({ code: '57014', message: 'canceling statement due to statement timeout' }, 500))).rejects.toBeInstanceOf(TransientError);

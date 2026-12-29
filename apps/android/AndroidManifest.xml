@@ -35,7 +35,17 @@
         <data android:mimeType="text/plain" />
       </intent-filter>
     </activity>
-    <!-- The floating icon over TikTok, Instagram and YouTube. Off until you switch it on in Accessibility settings -->
+    <!-- "Add to Competitors" in the Share menu: the creator of a shared video or profile -->
+    <activity android:name=".CompetitorActivity" android:exported="true" android:label="@string/competitor_label"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:taskAffinity="">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="text/plain" />
+      </intent-filter>
+    </activity>
+    <!-- The floating icon over TikTok, Instagram and the other video apps. Off until you switch it on in Accessibility settings -->
     <service android:name=".HelperService" android:exported="true" android:label="@string/helper_label"
         android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
       <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>

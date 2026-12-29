@@ -50,13 +50,10 @@ final class Saver {
     boolean inLibrary() { return Recent.SAVED.equals(status) || Recent.EXISTS.equals(status); }
   }
 
-  private static final java.util.regex.Pattern VIDEO_HOST = java.util.regex.Pattern.compile(
-      "https?://(?:[a-z0-9-]+\\.)*(?:youtube\\.com|youtu\\.be|tiktok\\.com|instagram\\.com)(?:[/?#:]|$)", java.util.regex.Pattern.CASE_INSENSITIVE);
+  /** True when the shared text holds a link of a site the library knows (the library checks the rest). */
+  static boolean hasVideoLink(String text) { return text != null && Sites.SAVED.matcher(text).find(); }
 
-  /** True when the shared text holds a YouTube, TikTok or Instagram link (the library checks the rest). */
-  static boolean hasVideoLink(String text) { return text != null && VIDEO_HOST.matcher(text).find(); }
-
-  static final String NOT_A_VIDEO = "That isn't a YouTube, TikTok or Instagram link, so nothing was saved. Share a video from one of those apps.";
+  static final String NOT_A_VIDEO = "That isn't a video link the library knows, so nothing was saved. Share a video from " + Sites.NAMES + ".";
 
   static Outcome saveWithOutcome(Context c, String text, String via) {
     SharedPreferences p = prefs(c);
@@ -94,6 +91,25 @@ final class Saver {
     Outbox.Result r = send(address, key, text, "android", n, CONNECT_MS, READ_MS);
     if (r.sent()) return null;
     return r.status == 0 ? "No connection. Try again when you're online." : r.message;
+  }
+
+  /** Puts the creator of a shared video or profile on the Competitors list; `creator` and `name` when the video's own page named them. Never kept for later. */
+  static Outbox.Result addCompetitor(Context c, String text, String creator, String name) {
+    SharedPreferences p = prefs(c);
+    String address = address(p), key = p.getString("key", "");
+    if (!validAddress(address) || !validKey(key)) return new Outbox.Result(400, "Open Video Library Saver and paste your save key first.");
+    if (!hasVideoLink(text)) return new Outbox.Result(400, "That isn't a video or profile link the library knows. Share a creator's video or profile.");
+    try {
+      JSONObject body = new JSONObject();
+      body.put("competitor", true);
+      body.put("text", text.length() > 2000 ? text.substring(0, 2000) : text);
+      if (creator != null) body.put("creator_url", creator);
+      if (name != null) body.put("creator_name", name);
+      Outbox.Result r = postBody(address, key, body, CONNECT_MS, READ_MS);
+      return r.status == 0 ? new Outbox.Result(0, "No connection. Try again when you're online.") : r;
+    } catch (Exception e) {
+      return new Outbox.Result(0, "No connection. Try again when you're online.");
+    }
   }
 
   static Recent recent(Context c) {

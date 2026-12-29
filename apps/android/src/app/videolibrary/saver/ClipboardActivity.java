@@ -12,6 +12,8 @@ import android.widget.Toast;
 public class ClipboardActivity extends Activity {
   /** From the floating icon: download the copied link instead of saving it. */
   static final String EXTRA_DOWNLOAD = "download";
+  /** From the floating icon: add the creator behind the copied link to Competitors. */
+  static final String EXTRA_COMPETITOR = "competitor";
   private boolean done;
 
   @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -23,6 +25,7 @@ public class ClipboardActivity extends Activity {
     CharSequence text = clip != null && clip.getItemCount() > 0 ? clip.getItemAt(0).coerceToText(this) : null;
     final String copied = text == null ? "" : text.toString();
     if (getIntent().getBooleanExtra(EXTRA_DOWNLOAD, false)) { startActivity(new Intent(this, GrabActivity.class).putExtra(GrabActivity.EXTRA_LINK, copied)); finish(); return; }
+    if (getIntent().getBooleanExtra(EXTRA_COMPETITOR, false)) { startActivity(new Intent(this, CompetitorActivity.class).putExtra(CompetitorActivity.EXTRA_LINK, copied)); finish(); return; }
     final Activity self = this;
     Toast.makeText(this, "Saving the copied link…", Toast.LENGTH_SHORT).show();
     new Thread(new Runnable() {

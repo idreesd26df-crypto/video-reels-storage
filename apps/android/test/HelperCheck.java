@@ -15,6 +15,7 @@ public class HelperCheck {
     check(HelperAccess.limit("") == 0 && HelperAccess.limit("15") == 15 && HelperAccess.limit("99999") == 1000, "stop after so many videos");
     check("https://vm.tiktok.com/ZMmadeup1/".equals(HelperAccess.link("Look https://vm.tiktok.com/ZMmadeup1/ nice")), "a TikTok short link");
     check("https://www.instagram.com/reel/Cmadeup123/?igsh=x".equals(HelperAccess.link("http://www.instagram.com/reel/Cmadeup123/?igsh=x")), "an Instagram link, always over https");
+    check("https://xhslink.com/a/MadeUp1".equals(HelperAccess.link("\u4e00\u76cf\u706fhttp://xhslink.com/a/MadeUp1\uff0c\u590d\u5236")), "a link with Chinese text right after it");
     check(HelperAccess.link("https://youtu.be/abcdefghijk") == null && HelperAccess.youtube("https://youtu.be/abcdefghijk"), "YouTube is told apart");
     check(!HelperAccess.ownPage("https://tiktok.com.example.net/x") && !HelperAccess.ownPage("https://nottiktok.com/x") && !HelperAccess.ownPage("https://a@example.com/tiktok.com"), "look-alike sites are never opened");
     check(!HelperAccess.ownPage("intent://www.tiktok.com/x") && !HelperAccess.ownPage("https://example.com/#https://www.tiktok.com/"), "nor app links or other sites");

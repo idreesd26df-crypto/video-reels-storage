@@ -3,15 +3,14 @@ package app.videolibrary.saver;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Which shared links can be downloaded: TikTok's and Instagram's. Only their own pages are ever opened for it. */
+/** Which shared links can be downloaded: those of the sites in Sites, YouTube apart. Only their own pages are ever opened for it. */
 final class VideoLink {
-  private static final Pattern URL = Pattern.compile("https?://[^\\s\"'<>]+", Pattern.CASE_INSENSITIVE);
-  private static final Pattern HOST = Pattern.compile("^https://([a-z0-9-]+\\.)*(tiktok|instagram)\\.com([/?#].*)?$", Pattern.CASE_INSENSITIVE);
-  private static final Pattern YOUTUBE = Pattern.compile("^https?://([a-z0-9-]+\\.)*(youtube\\.com|youtu\\.be)([/?#].*)?$", Pattern.CASE_INSENSITIVE);
+  /** Chinese text often follows a link without a space. */
+  private static final Pattern URL = Pattern.compile("https?://[^\\s\"'<>\\u3000-\\u303f\\u4e00-\\u9fff\\uff00-\\uffef]+", Pattern.CASE_INSENSITIVE);
   private VideoLink() {}
 
-  static boolean ownPage(String url) { return url != null && HOST.matcher(url).matches(); }
-  /** The first TikTok or Instagram address in a shared text, or null. */
+  static boolean ownPage(String url) { return url != null && Sites.OPENED.matcher(url).lookingAt(); }
+  /** The first address of a known site in a shared text, or null. */
   static String find(String text) {
     Matcher m = URL.matcher(text == null ? "" : text);
     while (m.find()) { String u = m.group().replaceFirst("(?i)^http:", "https:"); if (ownPage(u)) return u; }
@@ -19,7 +18,7 @@ final class VideoLink {
   }
   static boolean youtube(String text) {
     Matcher m = URL.matcher(text == null ? "" : text);
-    while (m.find()) if (YOUTUBE.matcher(m.group()).matches()) return true;
+    while (m.find()) if (Sites.YOUTUBE.matcher(m.group()).lookingAt()) return true;
     return false;
   }
   /** A name safe on every system, always ending in .mp4 (it comes from a web page). */
