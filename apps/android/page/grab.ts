@@ -3,7 +3,8 @@
 // Built into assets/grab.js: npx esbuild apps/android/page/grab.ts --bundle --minify --format=iife --outfile=apps/android/assets/grab.js
 import { parseInstagramFeed, parseTikTokItemList } from '../../../packages/core/src/creator-stats';
 import { embeddedVideoData, pickVideoFile } from '../../../packages/core/src/video-files';
-import { cleanVideos, findVideos, lines, order } from '../../extension/lib/any-video';
+import { type AnyFile, cleanVideos, findVideos, lines, order } from '../../extension/lib/any-video';
+import { isSiteFile, siteVideo } from '../../../packages/core/src/site-video';
 import { fetchVideo, fileName } from '../../extension/lib/download';
 import { joinMp4 } from '../../extension/lib/join';
 import { creatorOfVideo, parseAccountLink, parseVideoLink, type VideoLink } from '../../../supabase/functions/_shared/links';
@@ -27,26 +28,48 @@ export function pageVideo(href: string): { platform: 'tiktok' | 'instagram'; id:
 export function pageCreator(doc: Document, v: VideoLink): { url: string; name: string } | null {
   const own = creatorOfVideo(v.url);
   if (own) return { url: own.url, name: '' };
-  for (const sel of CREATOR[v.platform] ?? []) for (const a of doc.querySelectorAll<HTMLAnchorElement>(sel)) {
-    const c = parseAccountLink(a.href);
-    if (c?.platform === v.platform) return { url: c.url, name: (a.textContent ?? '').replace(/\s+/g, ' ').trim().replace(/^@/, '').slice(0, 100) };
+  const c = siteVideo(doc, v.platform, v.platform_id)?.creator;
+  if (c && parseAccountLink(c.url)?.platform === v.platform) return c;
+  for (const sel of CREATOR[v.platform] ?? []) {
+    const all = [...doc.querySelectorAll<HTMLAnchorElement>(sel)].flatMap((a) => {
+      // Weibo links the author's posts by the author's number
+      const c = parseAccountLink(v.platform === 'weibo' ? a.href.replace(/^(https:\/\/weibo\.com\/)(\d{6,})\/\w+.*$/, '$1u/$2') : a.href);
+      return c?.platform === v.platform ? [{ url: c.url, name: v.platform !== 'bilibili' ? '' : (a.textContent ?? '').replace(/\s+/g, ' ').trim().replace(/^@/, '').slice(0, 100) }] : [];
+    });
+    // The picture comes before the name
+    if (all[0]) return all.find((c) => c.name && c.url === all[0]!.url) ?? all[0];
   }
   return null;
 }
 /** Where each site's video page links its creator (not the signed-in user, not the suggestions). */
 const CREATOR: Partial<Record<VideoLink['platform'], string[]>> = {
+  snapchat: ['a[data-testid="spotlight-creator"]', 'a[data-testid="spotlight-context-creator"]'],
+  weibo: ['a[class*="Detail_date"]'],
+  bilibili: ['a.bstar-meta-up-follow__nickName', '.up-detail-top a.up-name'],
 };
 
 /** Another site's video: its player's addresses go to the app, which fetches the file itself. */
-function grabOther(win: W, app: Bridge, token: string, wanted: number | null, v: VideoLink): 'none' | 'started' {
+function grabOther(win: W, app: Bridge, token: string, wanted: number | null, v: VideoLink, doc: Document): 'none' | 'started' {
   const found = cleanVideos(findVideos());
   if (found.locked) { app.fail(token, 'This video is copy protected, so it can\'t be downloaded.'); return 'started'; }
-  const files = order(found.main, wanted).filter((f) => f.kind === 'file').slice(0, 4);
+  const own = siteVideo(doc, v.platform, v.platform_id);
+  const list: AnyFile[] = own ? own.files.map((f) => ({ ...f, kind: 'file' })) : found.main.filter((f) => isSiteFile(v.platform, f.url));
+  const files = order(list, wanted).filter((f) => f.kind === 'file').slice(0, 4);
   if (!files.length) return 'none';
-  const who = pageCreator(win.document, v), handle = who ? parseAccountLink(who.url)?.handle ?? '' : '', q = lines(files[0]!);
+  const who = pageCreator(doc, v), handle = who ? parseAccountLink(who.url)?.handle ?? '' : '', q = lines(files[0]!);
   app.take(token, JSON.stringify(files.map((f) => ({ url: f.url, audio: f.audio ?? null }))),
-    fileName({ platform: v.platform, platform_id: v.platform_id, handle: /^[\w.-]{1,30}$/.test(handle) ? handle : undefined, caption: found.title }, q ? `${q}p` : '') + '.mp4', handle, win.location.href);
+    fileName({ platform: v.platform, platform_id: v.platform_id, handle: /^[\w.-]{1,30}$/.test(handle) ? handle : undefined, caption: own?.title || found.title }, q ? `${q}p` : '') + '.mp4', handle, win.location.href);
   return 'started';
+}
+/** Pinterest takes its data out of the page once shown: read the page's own address once more. */
+let again: Document | null = null;
+function withData(win: W, v: VideoLink): Document {
+  if (v.platform !== 'pinterest') return win.document;
+  if (!again) {
+    again = win.document;
+    void win.fetch(win.location.href).then((r) => r.text()).then((t) => { again = new DOMParser().parseFromString(t, 'text/html'); }).catch(() => {});
+  }
+  return again;
 }
 
 /** One look at the page: 'none' while it has no file yet (still loading, or the site is asking you something). */
@@ -55,9 +78,9 @@ export function grab(win: W, token: string, wanted: number | null, creator = fal
   if (!app) return 'none';
   if (win.__vlBusy) return 'busy';
   const other = link && link.platform !== 'tiktok' && link.platform !== 'instagram' && link.platform !== 'youtube';
-  if (other && !creator) return grabOther(win, app, token, wanted, link);
+  if (other && !creator) return grabOther(win, app, token, wanted, link, withData(win, link));
   if (other) {
-    const c = pageCreator(win.document, link);
+    const c = pageCreator(withData(win, link), link);
     if (c) app.creator(token, c.url, c.name);
     return c ? 'started' : 'none';
   }

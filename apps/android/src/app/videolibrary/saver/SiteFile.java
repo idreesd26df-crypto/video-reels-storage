@@ -59,7 +59,7 @@ final class SiteFile {
         h.setRequestProperty("Accept-Encoding", "identity");
         int status = h.getResponseCode();
         String moved = h.getHeaderField("Location");
-        if (status >= 300 && status < 400 && moved != null) { next = new URL(new URL(next), moved).toString(); h.disconnect(); continue; }
+        if (status >= 300 && status < 400 && moved != null) { next = new URL(new URL(next), moved).toString().replaceFirst("^http:", "https:"); h.disconnect(); continue; }
         if (status != 200) throw new IOException("The site refused this file (" + status + ").");
         break;
       }

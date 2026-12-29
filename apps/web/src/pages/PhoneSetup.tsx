@@ -32,24 +32,38 @@ export function PhoneSetupPage() {
             <div className="stack-xs small"><span className="label">Save address</span><Val v={url} /></div>
           </section>
           <section className="card stack">
-            <h2>3. Shortcut for the Share menu</h2>
+            <h2>3. One Shortcut: save, or add to Competitors</h2>
             <ol className="steps">
-              <li>Open the Shortcuts app, tap +, and name it <strong>Save to Video Library</strong>.</li>
-              <li>Tap the info button and turn on <strong>Show in Share Sheet</strong>. Set it to receive URLs and Text.</li>
-              <li>Add <strong>Get Contents of URL</strong>. Paste the save address. Tap Show More: Method <strong>POST</strong>; add a header <code>x-save-key</code> with your key; Request Body <strong>JSON</strong> with <code>text</code> set to <strong>Shortcut Input</strong> and <code>saved_via</code> set to <code>share</code>.</li>
-              <li>Add <strong>Show Notification</strong> and set it to <strong>Contents of URL</strong>. It shows "Saved to the Inbox…" or who saved it before.</li>
+              <li>Open the Shortcuts app, tap +, and name it <strong>Video Library</strong>.</li>
+              <li>Tap the info button and turn on <strong>Show in Share Sheet</strong>. Set it to receive URLs and Text. For "If there's no input", pick <strong>Get Clipboard</strong>, so it also works on a copied link.</li>
+              <li>Add <strong>Text</strong> and paste your save key into it.</li>
+              <li>Add <strong>Choose from Menu</strong> with two choices: <strong>Save to library</strong> and <strong>Add to Competitors</strong>.</li>
+              <li>Under Save to library, add <strong>Get Contents of URL</strong>. Paste the save address. Tap Show More: Method <strong>POST</strong>; add a header <code>x-save-key</code> set to the <strong>Text</strong> from step 3; Request Body <strong>JSON</strong> with <code>text</code> set to <strong>Shortcut Input</strong> and <code>saved_via</code> set to <code>share</code>.</li>
+              <li>Under Add to Competitors, add the same action, but in the JSON put <code>text</code> and a <strong>Boolean</strong> called <code>competitor</code> set to true.</li>
+              <li>After the menu, add <strong>Show Notification</strong> and set it to <strong>Menu Result</strong>. It says what was saved, or why not.</li>
             </ol>
-            <p className="faint small">Use it: in TikTok, Instagram or YouTube tap Share, then Save to Video Library (you may need to tap More the first time).</p>
+            <p className="faint small">Use it: in TikTok, Instagram, Douyin, RedNote or another video app tap Share, then Video Library (tap More the first time). If a link doesn't say who made the video, open the creator's profile and share that link instead.</p>
           </section>
           <section className="card stack">
-            <h2>4. Save without the Share menu: Back Tap or the Action button</h2>
+            <h2>4. A floating button over every app</h2>
+            <p className="muted">Apple lets no app put its own icon over other apps. AssistiveTouch is the iPhone's own floating button, and it can start your Shortcut. Copy the video's link, then tap the button.</p>
             <ol className="steps">
-              <li>Duplicate the Shortcut above and name it <strong>Save copied link</strong>. Turn off Show in Share Sheet.</li>
-              <li>Add <strong>Get Clipboard</strong> at the top, and set <code>text</code> in the JSON to <strong>Clipboard</strong>, and <code>saved_via</code> to <code>shortcut</code>.</li>
-              <li><strong>Back Tap:</strong> Settings, Accessibility, Touch, Back Tap, Double Tap (or Triple Tap), then pick Save copied link.</li>
-              <li><strong>Action button</strong> (iPhone 15 Pro or later): Settings, Action Button, swipe to Shortcut, pick Save copied link.</li>
+              <li>Settings, Accessibility, Touch, <strong>AssistiveTouch</strong>: turn it on.</li>
+              <li>Under Custom Actions, tap <strong>Double-Tap</strong> (or Long Press) and pick <strong>Video Library</strong> from the Shortcuts at the bottom of the list.</li>
+              <li>No floating button wanted? <strong>Back Tap:</strong> Settings, Accessibility, Touch, Back Tap, Double Tap, Video Library. <strong>Action button</strong> (iPhone 15 Pro or later): Settings, Action Button, swipe to Shortcut, Video Library.</li>
             </ol>
-            <p className="faint small">Use it: tap Copy link in any app, then double-tap the back of the phone. A notification confirms the save.</p>
+          </section>
+          <section className="card stack">
+            <h2>5. Auto scroll and downloads</h2>
+            <ul className="steps">
+              <li><strong>Auto scroll:</strong> on an iPhone no app may swipe inside another app, so use the app's own. TikTok: hold a finger on a video, then Auto scroll. Instagram Reels: the three dots, then Auto scroll. Douyin, Kuaishou and RedNote call it 自动连播. Not every account has it yet.</li>
+              <li><strong>Download:</strong> open the video in the free Orion browser with our extension. The steps are on the <a href="./download#iphone">download page</a>.</li>
+            </ul>
+          </section>
+          <section className="card stack">
+            <h2>Give the Shortcut to friends</h2>
+            <p className="muted">In the Shortcut's info, open <strong>Setup</strong> and add a question for the Text with the save key. Then share it with <strong>Copy iCloud Link</strong>. Each friend is asked for their own key. Without that question your own key goes along with it.</p>
+            <p className="faint small">We had no iPhone to try these steps on. If a name differs on yours, tell the owner of the library.</p>
           </section>
           <section className="card stack">
             <h2>Or copy and paste</h2>
@@ -65,12 +79,14 @@ export function PhoneSetupPage() {
             <p className="muted">Open this page in Chrome, tap the menu, then <strong>Install app</strong> (or Add to Home screen). Video Library then shows up in every app's Share menu: tap Share, pick Video Library, tap Save to Inbox.</p>
           </section>
           <section className="card stack">
-            <h2>Faster: the Android app (optional)</h2>
+            <h2>Best: the Android app, with a floating icon</h2>
             <ol className="steps">
-              <li>Get <code>video-library-android-0.6.0.apk</code> from the download page onto the phone and open it. Android asks you to allow installs from that app (Chrome or Files) once.</li>
+              <li>Get the Android app (APK) from the <a href="./download#android">download page</a> and open it. Android asks once to allow installs from that app (Chrome or Files).</li>
               <li>Open Video Library Saver, paste a save key (Settings, Save keys) and tap Save settings.</li>
-              <li>Share any video to <strong>Video Library</strong>: it saves at once and shows a small confirmation, no screen to tap through.</li>
-              <li>Pull down Quick Settings, tap the pencil, and drag the <strong>Save link</strong> tile up. Copy a link, pull down, tap the tile.</li>
+              <li>For the floating icon, tap <strong>Turn on the floating icon</strong> there and switch on <strong>Video Library floating icon</strong> in Accessibility. If Android says "Restricted setting": Settings, Apps, Video Library Saver, three dots, <strong>Allow restricted settings</strong>, then try again.</li>
+              <li>Open TikTok, Instagram, Douyin, RedNote or another video app and tap the purple icon: save or download the copied link, add its creator to Competitors, or start auto scroll.</li>
+              <li>Or tap Share in any of those apps: <strong>Video Library</strong> saves at once, <strong>Download video</strong> puts the file in your gallery, and <strong>Add to Competitors</strong> follows the creator.</li>
+              <li>Optional: pull down Quick Settings, tap the pencil, and drag the <strong>Save link</strong> tile up.</li>
             </ol>
             <p className="faint small">From 2027, Google plans to check app developers before sideloaded apps install, region by region; a free account covers a small group of devices. If the app stops installing, the web app above still works.</p>
           </section>
@@ -82,7 +98,7 @@ export function PhoneSetupPage() {
           <h2>Telegram bot (any phone)</h2>
           <ol className="steps">
             <li>In <button className="link-btn" onClick={() => go('settings')}>Settings</button>, tap Link Telegram and send the code to the bot.</li>
-            <li>Then send or share any TikTok, Instagram or YouTube link to the bot. It saves it and shows tag buttons to tap.</li>
+            <li>Then send or share any video link to the bot. It saves it and shows tag buttons to tap.</li>
           </ol>
         </section>
       )}

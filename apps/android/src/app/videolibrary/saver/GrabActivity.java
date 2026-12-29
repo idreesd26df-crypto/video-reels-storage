@@ -115,13 +115,14 @@ public class GrabActivity extends Activity {
     s.setLoadWithOverviewMode(true);
     s.setBuiltInZoomControls(true);
     s.setDisplayZoomControls(false);
-    agent = desktopSite(s.getUserAgentString());
+    // Douyin's computer page often stays empty and RedNote's asks for a sign-in; their phone pages have the video (Douyin's with its mark on it)
+    agent = link.matches("(?i)https?://([\\w-]+\\.)*(douyin|iesdouyin|xhslink|xiaohongshu|rednote)\\.com/.*") ? s.getUserAgentString() + " VideoLibrarySaver" : desktopSite(s.getUserAgentString());
     s.setUserAgentString(agent);
     CookieManager.getInstance().setAcceptCookie(true);
     web.addJavascriptInterface(new Page(), "VLApp");
     web.setWebViewClient(new WebViewClient() {
-      // Only the known sites' own pages open here: no app links, no ads, no other sites
-      @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return r.isForMainFrame() && !VideoLink.ownPage(r.getUrl().toString()); }
+      // Only the known sites' own pages open here: no app links (oia. is RedNote's "open the app" page), no ads, no other sites
+      @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { String u = r.getUrl().toString(); return r.isForMainFrame() && (!VideoLink.ownPage(u) || u.startsWith("https://oia.")); }
       @Override public void onPageStarted(WebView v, String url, Bitmap icon) {
         looks = 0;
         if (!started || ended || taken) return;

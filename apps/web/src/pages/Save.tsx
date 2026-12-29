@@ -91,7 +91,7 @@ export function SavePage({ shared, autoPaste }: { shared?: string; autoPaste?: b
 
   function save() {
     setError('');
-    if (!found.links.length) return setError(/https?:\/\/|\w\.\w{2,}\//i.test(text) ? 'That is not a link to one TikTok, Instagram or YouTube video. Open the video and copy its own link (creators go in Competitors).' : 'Paste a TikTok, Instagram or YouTube video link first.');
+    if (!found.links.length) return setError(/https?:\/\/|\w\.\w{2,}\//i.test(text) ? 'That is not a video link the library knows. Open the video and copy its own link (creators go in Competitors).' : 'Paste a video link first.');
     if (!libId) return setError('You can only view your libraries. Ask the owner to make you an editor.');
     const via = isStandalone() ? 'app' : 'web';
     const details = open ? { folder_id: folder || null, notes: notes.trim() || undefined, tags } : {};

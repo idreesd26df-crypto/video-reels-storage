@@ -319,7 +319,7 @@ function PasteBox({ libs, lib, libraryId, setLibraryId, onSaved }: { libs: Libra
         )}
       </div>
       <textarea className="textarea" rows={3} value={text} autoFocus onChange={(e) => { setText(e.target.value); setResults(null); }}
-        placeholder="YouTube, TikTok or Instagram links. One or many, any order." aria-label="Video links"
+        placeholder="Video links. One or many, any order." aria-label="Video links"
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit(e); }} />
       <div className="row-between">
         <span className="faint small">{n ? `${n} video link${n === 1 ? '' : 's'}${found.truncated ? ' (first 50)' : ''}` : text.trim() ? 'No video links found' : 'Ctrl+Enter saves'}</span>
@@ -337,7 +337,7 @@ function PasteBox({ libs, lib, libraryId, setLibraryId, onSaved }: { libs: Libra
           {sum.failed.length > 1 && <ul className="plain-list">{sum.failed.slice(0, 4).map((f) => <li key={f.url} className="ellipsis">{f.outcome.ok ? '' : f.outcome.error}</li>)}</ul>}
         </Notice>
       )}
-      {sum && results?.length === 0 && <Notice kind="error">No YouTube, TikTok or Instagram video links in that text.</Notice>}
+      {sum && results?.length === 0 && <Notice kind="error">No video links the library knows in that text.</Notice>}
     </form>
   );
 }

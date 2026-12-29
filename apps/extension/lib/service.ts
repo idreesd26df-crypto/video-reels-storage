@@ -553,7 +553,7 @@ export class Service {
       const res = await Promise.all(batch.map((u) => this.saveUrl(u, target.library_id)));
       batch.forEach((u, j) => out.set(u, res[j]!));
     }
-    return links.map((url) => ({ url, outcome: out.get(url) ?? { ok: false, error: 'Not a YouTube, TikTok or Instagram video link' } }));
+    return links.map((url) => ({ url, outcome: out.get(url) ?? { ok: false, error: 'Not a video link the library knows' } }));
   }
 
   /**
@@ -650,7 +650,7 @@ export class Service {
   async saveUrl(url: string, library_id?: string): Promise<SaveOutcome> {
     const v = parseVideoLink(url);
     if (v) return this.save({ read: { platform: v.platform, platform_id: v.platform_id, format: v.format, url: v.url, unread_fields: ['title', 'caption', 'stats'] }, library_id });
-    if (!isShortLink(url)) return { ok: false, error: 'Not a YouTube, TikTok or Instagram video link' };
+    if (!isShortLink(url)) return { ok: false, error: 'Not a video link the library knows' };
     const config = await loadConfig(this.kv);
     if (!config) return { ok: false, error: UNREACHABLE };
     try {

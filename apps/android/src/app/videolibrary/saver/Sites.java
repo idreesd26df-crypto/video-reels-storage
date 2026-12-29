@@ -14,7 +14,7 @@ final class Sites {
   static final Set<String> APPS = new HashSet<String>(Arrays.asList(
       "com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.zhiliaoapp.musically.go", "com.instagram.android", "com.instagram.lite", "com.google.android.youtube",
       "com.ss.android.ugc.aweme", "com.ss.android.ugc.aweme.lite", "com.smile.gifmaker", "com.kuaishou.nebula", "com.kwai.video", "com.kwai.bulldog", "com.xingin.xhs",
-      "tv.danmaku.bili", "com.bstar.intl", "com.sina.weibo", "com.facebook.katana", "com.facebook.lite", "com.twitter.android", "com.pinterest", "com.snapchat.android", "video.like"));
+      "tv.danmaku.bili", "com.bilibili.app.in", "com.bstar.intl", "com.sina.weibo", "com.weico.international", "com.facebook.katana", "com.facebook.lite", "com.twitter.android", "com.pinterest", "com.snapchat.android", "video.like"));
 
   private static final String SHARED = "tiktok\\.com|instagram\\.com|douyin\\.com|iesdouyin\\.com|kuaishou\\.com|gifshow\\.com|chenzhongtech\\.com|kwai\\.com|kwai\\.app|kwai-video\\.com|kw\\.ai"
       + "|xiaohongshu\\.com|rednote\\.com|xhslink\\.com|bilibili\\.com|bilibili\\.tv|b23\\.tv|bili\\.im|weibo\\.com|weibo\\.cn|t\\.cn|facebook\\.com|fb\\.watch|fb\\.com|x\\.com|twitter\\.com|t\\.co"

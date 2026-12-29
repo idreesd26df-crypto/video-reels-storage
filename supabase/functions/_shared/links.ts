@@ -316,6 +316,8 @@ export function parseAccountLink(raw: string | null | undefined): AccountLink | 
 export function creatorOfVideo(link: string | null | undefined): AccountLink | null {
   const v = parseVideoLink(link); if (!v) return null;
   const u = new URL(v.url), p = u.pathname.split('/')[1] ?? '';
+  // Snapchat puts its own name there for everyone's Spotlight videos
+  if (p === '@snapchat') return null;
   return ['tiktok', 'x', 'snapchat', 'likee', 'weibo'].includes(v.platform) || u.hostname === 'www.kwai.com' ? parseAccountLink(`${u.origin}/${p}`) : null;
 }
 
