@@ -104,7 +104,7 @@ describe('on a creator’s page', () => {
   it('downloads one picked video in the chosen quality into the chosen folder', async () => {
     const { t, files, asked, save, left } = page(); t.settings.setQuality(720); t.settings.setFolder('Clients/Made up');
     const s = await t.selected(new Set([item(2).platform_id]));
-    expect(asked).toEqual(['https://v16.tiktok.com/2-720']); expect(files[0]).toMatch(/^Clients\/Made up\/.+-720p\.mp4$/); expect(s.text).toContain('Clients › Made up'); expect(left()).toBeUndefined();
+    expect(asked).toEqual(['https://v16.tiktok.com/2-720']); expect(files[0]).toMatch(/^Clients\/Made up\/.+-720p\.mp4$/); expect(s.text).toBe('Downloaded 1 video, 720p, in Downloads › Clients › Made up'); expect(left()).toBeUndefined();
     expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ quality: 720, folders: { 'tiktok @made.up': 'Clients/Made up' } }));
     t.settings.setFolder(''); expect(t.settings.folder()).toBe('Video Library/tiktok @made.up');
   });

@@ -120,7 +120,7 @@ export const CREATOR_CSS = `
   .cpanel .dls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .cpanel .dls:empty { display: none; }
   .cpanel .dls label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #6b6b80; }
   .cpanel .dls select, .cpanel .dls input { all: unset; box-sizing: border-box; height: 32px; line-height: 32px; padding: 0 10px; border-radius: 9px; background: #f1f1f5; color: #1c1c28; font-size: 12px; font-weight: 600; } .cpanel .dls input { width: 230px; max-width: 60vw; }
-  .cpanel .dl1 { all: unset; position: absolute; top: 40px; right: 6px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; background: rgba(0,0,0,.62); color: #fff; font-size: 15px; line-height: 1; }
+  .cpanel .dl1 { all: unset; position: absolute; top: 40px; left: 6px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; background: rgba(0,0,0,.62); color: #fff; font-size: 15px; line-height: 1; }
   .cpanel .dl1:hover { background: #0f766e; } .cpanel .dl1[disabled] { opacity: .4; cursor: default; }
   .cpanel .act[disabled] { opacity: .55; cursor: default; }
   .cpanel .msg { font-size: 12px; color: #15803d; } .cpanel .msg.err { color: #c42b2b; }
@@ -415,14 +415,14 @@ export function openCreatorPanel(root: ShadowRoot, deps: PanelDeps) {
     const sizes = w.sizes(sel.length ? sel : d.items.map((i) => i.platform_id));
     // Redrawn only when something in it changes, so an open list or a half-typed folder stays
     const now = JSON.stringify([sel.length, left, sizes, w.quality(), w.folder(), busy, downloading]);
-    if (now === dlsKey || dls.contains((panel.getRootNode() as ShadowRoot).activeElement) && (panel.getRootNode() as ShadowRoot).activeElement?.tagName === 'INPUT') return;
+    if (now === dlsKey || dls.contains((panel.getRootNode() as ShadowRoot).activeElement) && (panel.getRootNode() as ShadowRoot).activeElement?.matches('input, select')) return;
     dlsKey = now; dls.replaceChildren();
     if (downloading) { const b = el('button', 'act primary', 'Stop downloading'); b.type = 'button'; b.addEventListener('click', () => w.stop()); dls.append(b); return; }
     const q = el('label', undefined, 'Quality'), s = el('select'), cur = w.quality() ?? 0;
     const near = sizes.some((x) => x.q === cur) ? cur : cur > 720 ? 720 : cur > 540 ? 540 : 360;
     for (const x of sizes) { const op = el('option', undefined, `${x.name}${x.real && x.real !== x.name ? ` (${x.real})` : ''}${x.bytes ? ` · ${mb(x.bytes)}` : ''}`); op.value = String(x.q); op.selected = x.q === near; s.append(op); }
     s.title = sel.length ? 'Sizes are for the videos you ticked' : 'Sizes are for the videos loaded so far';
-    s.addEventListener('change', () => { w.setQuality(Number(s.value) || null); s.blur(); }); q.append(s);
+    s.addEventListener('change', () => { w.setQuality(Number(s.value) || null); }); q.append(s);
     const f = el('label', undefined, 'Folder in Downloads'), inp = el('input'); inp.type = 'text'; inp.value = w.folder(); inp.spellcheck = false; inp.title = 'Kept for this creator. Use / for a folder inside a folder.';
     inp.addEventListener('change', () => { w.setFolder(inp.value); inp.value = w.folder(); }); f.append(inp);
     const b = (text: string, on: (say: (t: string) => void) => Promise<{ ok: boolean; text: string }>, off = false) => { const x = el('button', 'act', text); x.type = 'button'; x.disabled = off || busy; x.addEventListener('click', () => { if (inp.value !== w.folder()) w.setFolder(inp.value); void runDownload(on); }); return x; };
