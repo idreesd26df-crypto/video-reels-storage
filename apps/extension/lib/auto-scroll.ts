@@ -3,18 +3,40 @@
 // built to hide from the sites: they can limit accounts that scroll for long stretches.
 
 export type ScrollSpeed = 'slow' | 'normal' | 'fast';
-export interface ScrollPrefs { speed: ScrollSpeed; /** Seconds between two scrolls. */ wait: number; /** Let each video play to its end first. */ finish: boolean }
-export const SCROLL_DEFAULTS: ScrollPrefs = { speed: 'normal', wait: 2, finish: true };
+export interface ScrollPrefs { speed: ScrollSpeed; /** Seconds between two scrolls. */ wait: number; /** Let each video play to its end first. */ finish: boolean;
+  /** 0.15: your own list of waits, one for each video, in place of the same one every time. */
+  own: boolean; times: number[]; /** After the last one: the same order again, or a new mixed order each round. */ order: 'repeat' | 'shuffle';
+  /** Stop by itself after so many videos; 0: go on. */ limit: number }
+export const SCROLL_DEFAULTS: ScrollPrefs = { speed: 'normal', wait: 2, finish: true, own: false, times: [2, 4, 5, 3], order: 'repeat', limit: 0 };
+export const MAX_TIMES = 20;
 export const GLIDE_MS: Record<ScrollSpeed, number> = { slow: 1500, normal: 850, fast: 420 };
 export const MAX_WAIT = 60;
 
 /** Settings read back from storage: anything missing or odd becomes the default. */
 export function cleanScrollPrefs(raw: unknown): ScrollPrefs {
   const p = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof ScrollPrefs, unknown>>;
+  const secs = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(MAX_WAIT, Math.max(0, Math.round(v))) : null);
+  const times = Array.isArray(p.times) ? p.times.slice(0, MAX_TIMES).map(secs).filter((n): n is number => n != null) : [];
   return {
     speed: typeof p.speed === 'string' && p.speed in GLIDE_MS ? (p.speed as ScrollSpeed) : SCROLL_DEFAULTS.speed,
     wait: typeof p.wait === 'number' && Number.isFinite(p.wait) ? Math.min(MAX_WAIT, Math.max(0, Math.round(p.wait))) : SCROLL_DEFAULTS.wait,
     finish: typeof p.finish === 'boolean' ? p.finish : SCROLL_DEFAULTS.finish,
+    own: p.own === true, times: times.length ? times : [...SCROLL_DEFAULTS.times], order: p.order === 'shuffle' ? 'shuffle' : 'repeat',
+    limit: typeof p.limit === 'number' && Number.isInteger(p.limit) && p.limit > 0 ? Math.min(1000, p.limit) : 0,
+  };
+}
+
+/** The wait for each next video: down your list, then again in the same order or mixed anew. */
+export function waitList(prefs: () => ScrollPrefs, random: () => number = Math.random): () => number {
+  let round: number[] = [];
+  return () => {
+    const p = prefs();
+    if (!p.own || !p.times.length) return p.wait;
+    if (!round.length) {
+      round = [...p.times];
+      if (p.order === 'shuffle') for (let i = round.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [round[i], round[j]] = [round[j]!, round[i]!]; }
+    }
+    return round.shift()!;
   };
 }
 
@@ -74,6 +96,7 @@ const NEXT = '[data-e2e="feed-navigation-next"], #navigation-button-down button,
 export function createAutoScroll(o: ScrollerOptions) {
   const { doc } = o; const win = doc.defaultView!;
   let timer = 0, frame = 0, moving = false, last = 0, waited = 0, ended = false, at = 0, tries = 0;
+  let nextWait = waitList(o.prefs), mine = 0, passed = 0;
   let key: unknown = null, box: Element | null = null, unsnap: (() => void) | null = null;
 
   const say = (text: string) => o.onState({ running: true, text });
@@ -108,9 +131,9 @@ export function createAutoScroll(o: ScrollerOptions) {
     const check = () => {
       if (!timer) return;
       moving = false;
-      if (here(kind).key !== from.key) { tries = 0; return; }
+      if (here(kind).key !== from.key) { tries = 0; const max = o.prefs().limit; if (max && ++passed >= max) stop(`Stopped after ${max} ${kind === 'feed' ? 'videos' : 'scrolls'}`); return; }
       if (++tries >= 5) { stop('Reached the end'); return; }
-      waited = Math.max(0, o.prefs().wait - 1.5); // more may still be loading: look again shortly
+      waited = Math.max(0, (o.prefs().own ? mine : o.prefs().wait) - 1.5); // more may still be loading: look again shortly
       say('Waiting for more videos…');
     };
     if (!target || dist == null) {
@@ -142,8 +165,8 @@ export function createAutoScroll(o: ScrollerOptions) {
     if (doc.hidden) { say('Paused: tab in the background'); return; }
     if (typing()) { say('Paused while you type'); return; }
     const pos = here(kind), p = o.prefs();
-    if (pos.key !== key) { key = pos.key; waited = 0; ended = false; at = 0; }
-    let wait = p.wait;
+    if (pos.key !== key) { key = pos.key; waited = 0; ended = false; at = 0; mine = nextWait(); }
+    let wait = p.own ? mine : p.wait;
     if (kind === 'feed') {
       const v = videoOnScreen(doc);
       if (!v) { wait = Math.max(wait, 3); ended = true; } // a photo post
@@ -165,7 +188,7 @@ export function createAutoScroll(o: ScrollerOptions) {
     get running() { return timer !== 0; },
     start() {
       if (timer) return;
-      last = win.performance.now(); waited = 0; ended = false; at = 0; tries = 0; key = null; box = null;
+      last = win.performance.now(); waited = 0; ended = false; at = 0; tries = 0; key = null; box = null; passed = 0; nextWait = waitList(o.prefs);
       win.addEventListener('wheel', byHand, { capture: true, passive: true }); win.addEventListener('touchmove', byHand, { capture: true, passive: true }); win.addEventListener('keydown', onKey, true);
       timer = win.setInterval(tick, TICK); say('Starting…'); tick();
     },

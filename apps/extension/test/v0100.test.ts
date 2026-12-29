@@ -97,7 +97,7 @@ describe('buttons', () => {
     expect(x.q('[data-speed="slow"]').getAttribute('aria-pressed')).toBe('true');
     x.q('[data-speed="fast"]').click();
     const r = x.q('input[type="range"]') as HTMLInputElement; r.value = '12'; r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change'));
-    expect(x.save).toHaveBeenLastCalledWith({ quality: null, all: { limit: null, skip: true }, scroll: { speed: 'fast', wait: 12, finish: false } });
+    expect(x.save).toHaveBeenLastCalledWith({ quality: null, all: { limit: null, skip: true }, folders: {}, scroll: { ...SCROLL_DEFAULTS, speed: 'fast', wait: 12, finish: false } });
     x.t.layout({ download: false, scroll: false, bottom: 144 });
     expect(x.root.querySelector('.toolmenu')).toBeNull();
   });
@@ -108,7 +108,7 @@ describe('hands-free scrolling', () => {
   const rect = (el: Element, y: () => number, h: number) => { el.getBoundingClientRect = () => ({ top: y(), bottom: y() + h, left: 0, right: 400, width: 400, height: h, x: 0, y: y(), toJSON: () => '' }) as DOMRect; };
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'] });
-    top = 0; states = []; videos = []; prefs = { speed: 'fast', wait: 2, finish: true };
+    top = 0; states = []; videos = []; prefs = { ...SCROLL_DEFAULTS, speed: 'fast' };
     box = document.createElement('div'); box.style.overflowY = 'scroll'; box.style.scrollSnapType = 'y mandatory'; document.body.append(box);
     rect(box, () => 0, H);
     Object.defineProperties(box, { scrollHeight: { value: H * 3 }, clientHeight: { value: H }, scrollTop: { get: () => top, set: (v) => { top = Math.min(H * 2, v); } } });
@@ -138,7 +138,7 @@ describe('hands-free scrolling', () => {
     start(); videos[0].currentTime = 9; vi.advanceTimersByTime(400); videos[0].currentTime = 0.2; vi.advanceTimersByTime(4000); expect(top).toBe(H);
   });
   it('goes by time alone when asked, and stops at the end', () => {
-    prefs = { speed: 'fast', wait: 1, finish: false }; const s = start();
+    prefs = { ...SCROLL_DEFAULTS, speed: 'fast', wait: 1, finish: false }; const s = start();
     vi.advanceTimersByTime(1100); expect(top).toBeGreaterThanOrEqual(0); vi.advanceTimersByTime(5000); expect(top).toBe(H * 2);
     vi.advanceTimersByTime(30000); expect(s.running).toBe(false); expect(text()).toBe('Reached the end');
   });
@@ -153,11 +153,16 @@ describe('hands-free scrolling', () => {
     prefs.finish = false; const s = start(); vi.advanceTimersByTime(1800); window.dispatchEvent(new Event('wheel')); vi.advanceTimersByTime(1500); expect(top).toBe(0);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); expect(s.running).toBe(false); vi.advanceTimersByTime(9000); expect(top).toBe(0);
   });
+  it('stays your own number of seconds on each video, and stops after as many as you set', () => {
+    prefs = { ...SCROLL_DEFAULTS, speed: 'fast', finish: false, own: true, times: [1, 6], limit: 2 }; const s = start();
+    vi.advanceTimersByTime(3500); expect(top).toBe(H); vi.advanceTimersByTime(3000); expect(top).toBe(H);
+    vi.advanceTimersByTime(4000); expect(top).toBe(H * 2); expect(s.running).toBe(false); expect(text()).toBe('Stopped after 2 videos');
+  });
   it('finds the videos inside one tall list', () => {
     const list = document.createElement('div'); list.append(...Array.from(box.children)); box.append(list); rect(list, () => -top, H * 3);
     expect(slides(box).next).toBe(list.children[1]);
   });
   it('reads odd settings as the defaults', () => {
-    expect(cleanScrollPrefs(null)).toEqual(SCROLL_DEFAULTS); expect(cleanScrollPrefs({ speed: 'warp', wait: 999, finish: 'x' })).toEqual({ speed: 'normal', wait: 60, finish: true });
+    expect(cleanScrollPrefs(null)).toEqual(SCROLL_DEFAULTS); expect(cleanScrollPrefs({ speed: 'warp', wait: 999, finish: 'x' })).toEqual({ ...SCROLL_DEFAULTS, wait: 60 });
   });
 });

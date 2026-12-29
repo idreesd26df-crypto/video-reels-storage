@@ -328,7 +328,8 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
         // 0.11.0: a stand-in extension that works through its creators, one per question
         let job = null;
         const answer = (m) => { if (m.type === 'vl-job-start') { job = { kind: m.job.kind, links: m.job.links, at: 0, running: true, text: '12 of 240+ · 96 MB · 6.1 MB/s', results: [], asked: m.job }; window.__job = m.job; return m.job.links.length; }
-          if (m.type === 'vl-job-status' && job?.running && job.seen) { job.results.push({ link: job.links[job.at], ok: job.at === 0, text: job.at ? 'No videos showed on this profile.' : 'Downloaded 240 videos' }); job.at++; if (job.at >= job.links.length) { job.running = false; job.text = 'Finished: 1 done, 1 failed'; } }
+          if (m.type === 'vl-job-status' && job?.running && job.seen) { job.results.push({ link: job.links[job.at], ok: job.at === 0, text: job.at ? 'No videos showed on this profile.' : 'Downloaded 240 videos' }); job.at++; if (job.asked.folder && job.at === 1 && !job.went) { job.running = false; job.paused = true; job.text = 'Paused: Chrome was closed'; } else if (job.at >= job.links.length) { job.running = false; job.text = 'Finished: 1 done, 1 failed'; } }
+          if (m.type === 'vl-job-resume') { job.running = true; job.paused = false; job.went = true; }
           if (job) job.seen = true; return m.type === 'vl-ping' ? '0.11.0' : structuredClone(job); };
         window.chrome = { ...window.chrome, runtime: { sendMessage: (_id, m, cb) => setTimeout(() => cb({ ok: true, data: answer(m) }), 20) } };
         localStorage.setItem('vl-web-config', JSON.stringify({ supabaseUrl: sb, anonKey: a }));
@@ -396,14 +397,17 @@ if (!process.env.ONLY || process.env.ONLY.split(',').some((x) => x !== 'extensio
       await page.getByRole('button', { name: 'Download creators' }).click();
       const many = page.getByRole('dialog', { name: 'Download creators’ videos' });
       check(await many.getByRole('button', { name: 'Download from 0 creators' }).isDisabled(), `${name}: nothing starts before a creator is picked`);
-      await many.getByLabel(/Made-up Kitchen/).check(); await many.getByLabel('Or paste profile links').fill('instagram.com/made.up.extra');
+      await many.getByLabel(/Made-up Kitchen/).check(); await many.getByLabel('Or paste profile links').fill('instagram.com/made.up.extra'); await many.getByLabel(/^Folder in Downloads/).fill('Clients/Made up');
       await page.screenshot({ path: join(out, `${name}-download-creators.png`) });
       check(await fits(), `${name}: the dialog fits the width`);
       await many.getByRole('button', { name: 'Download from 2 creators' }).click();
       await many.getByText(/96 MB/).waitFor({ timeout: 4000 }); await page.screenshot({ path: join(out, `${name}-downloading.png`) });
+      await many.getByText('Paused: Chrome was closed. 1 of 2 done').waitFor({ timeout: 9000 }); await page.screenshot({ path: join(out, `${name}-continue.png`) });
+      await many.getByRole('button', { name: 'Continue' }).click(); check(true, `${name}: a stopped download offers Continue`);
       await many.getByText('Finished: 1 done, 1 failed').waitFor({ timeout: 9000 }); await page.screenshot({ path: join(out, `${name}-downloaded.png`) });
       const asked = await page.evaluate(() => window.__job);
-      check(asked.links.length === 2 && asked.quality === null && asked.skip === true, `${name}: asks the extension for both creators, in the best quality`);
+      check(asked.links.length === 2 && asked.quality === null && asked.skip === true && asked.folder === 'Clients/Made up', `${name}: asks the extension for both creators, in the best quality, into the folder`);
+      check(await many.getByRole('button', { name: 'Try 1 again' }).isVisible(), `${name}: the failed one can be tried again`);
       await many.getByRole('button', { name: 'Done' }).click();
 
       // 0.12.0: film and post an idea, from the pipeline

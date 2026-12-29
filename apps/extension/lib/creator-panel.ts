@@ -33,7 +33,13 @@ export interface PanelDeps {
   live: boolean;
   send?(kind: SendKind, saveIds: string[], data: PanelData): Promise<{ ok: boolean; text: string }>;
   /** Downloads the ticked videos (TikTok and Instagram). */
-  download?(ids: string[]): Promise<{ ok: boolean; text: string }>;
+  download?(ids: string[], onText: (t: string) => void): Promise<{ ok: boolean; text: string }>;
+  /** 0.15: all of the creator's videos (or the rest of them), the quality with its sizes, and the folder. */
+  downloads?: {
+    all(resume: boolean, onText: (t: string) => void): Promise<{ ok: boolean; text: string }>; stop(): void; paused(): string | null;
+    quality(): number | null; setQuality(q: number | null): void; sizes(ids: readonly string[]): { q: number; name: string; bytes: number; real: string }[];
+    folder(): string; setFolder(raw: string): void;
+  };
   check?(): Promise<{ ok: boolean; text: string }>;
   track?(): Promise<{ ok: boolean; text: string }>;
   /** The site's own video grid: the sorted grid covers it, and scrolling on moves the page under it. */
@@ -111,6 +117,11 @@ export const CREATOR_CSS = `
   .cpanel .acts { display: flex; flex-wrap: wrap; gap: 8px; }
   .cpanel .act { all: unset; cursor: pointer; padding: 8px 12px; border-radius: 999px; font-weight: 700; font-size: 12px; background: #f1f1f5; color: #1c1c28; }
   .cpanel .act.primary { background: linear-gradient(135deg, #0f766e, #0d9488); color: #fff; }
+  .cpanel .dls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .cpanel .dls:empty { display: none; }
+  .cpanel .dls label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #6b6b80; }
+  .cpanel .dls select, .cpanel .dls input { all: unset; box-sizing: border-box; height: 32px; line-height: 32px; padding: 0 10px; border-radius: 9px; background: #f1f1f5; color: #1c1c28; font-size: 12px; font-weight: 600; } .cpanel .dls input { width: 230px; max-width: 60vw; }
+  .cpanel .dl1 { all: unset; position: absolute; top: 40px; right: 6px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; background: rgba(0,0,0,.62); color: #fff; font-size: 15px; line-height: 1; }
+  .cpanel .dl1:hover { background: #0f766e; } .cpanel .dl1[disabled] { opacity: .4; cursor: default; }
   .cpanel .act[disabled] { opacity: .55; cursor: default; }
   .cpanel .msg { font-size: 12px; color: #15803d; } .cpanel .msg.err { color: #c42b2b; }
   .cpanel .fine { font-size: 10.5px; color: #8a8a9c; }
@@ -122,7 +133,7 @@ export const CREATOR_CSS = `
     .cpanel .top, .cpanel .foot { border-color: #2a2a35; } .statsbtn:hover { background: #14302e; } .cpanel .chip { background: #2a2a35; color: #d5d5e0; } .cpanel .chip:hover { background: #353542; } .cpanel .chip[aria-pressed="true"] { background: #0d9488; color: #fff; } .cpanel .kpi dt, .cpanel .src, .cpanel .loaded, .cpanel .cs, .cpanel .ttl .h, .cpanel .fine { color: #a3a3b5; } .cpanel .msg { color: #4ade80; } .cpanel .msg.err { color: #f87171; } .cpanel th { background: #20202a; color: #bbb; border-color: #2a2a35; }
     .cpanel td { border-color: #24242e; } .cpanel td.cap a { color: #ececf1; } .cpanel .loaded strong { color: #ececf1; }
     .cpanel select, .cpanel input { background: #14141a; color: #ececf1; border-color: #3a3a48; }
-    .cpanel .act { background: #2a2a35; color: #ececf1; } .cpanel .x:hover { background: #2a2a35; } .cpanel .controls label { color: #ccc; } .cpanel .empty { color: #ccc; }
+    .cpanel .act, .cpanel .dls select, .cpanel .dls input { background: #2a2a35; color: #ececf1; } .cpanel .dls option { background: #2a2a35; } .cpanel .x:hover { background: #2a2a35; } .cpanel .controls label { color: #ccc; } .cpanel .empty { color: #ccc; }
   }
 `;
 
@@ -193,9 +204,9 @@ export function openCreatorPanel(root: ShadowRoot, deps: PanelDeps) {
   controls.append(sorts, el('span', 'gap'), minLab, views);
   top.append(head, kp, controls, loaded, src);
   const tbl = el('div', 'tbl');
-  const foot = el('div', 'foot'); const acts = el('div', 'acts'); const msg = el('div', 'msg'); msg.setAttribute('role', 'status');
+  const foot = el('div', 'foot'); const dls = el('div', 'dls'); const acts = el('div', 'acts'); const msg = el('div', 'msg'); msg.setAttribute('role', 'status');
   const fine = el('div', 'fine');
-  foot.append(acts, msg, fine);
+  foot.append(dls, acts, msg, fine);
   panel.append(top, tbl, foot);
   root.append(panel);
 
@@ -276,6 +287,7 @@ export function openCreatorPanel(root: ShadowRoot, deps: PanelDeps) {
     let cb: HTMLInputElement | null = null; let src = '';
     if (canPick) {
       const lab = el('label', 'pk'); cb = el('input'); cb.type = 'checkbox'; lab.title = 'Pick to save'; lab.append(cb); li.append(lab);
+      if (deps.download && deps.downloads) { const b1 = el('button', 'dl1', '↓'); b1.type = 'button'; b1.title = 'Download this video'; b1.setAttribute('aria-label', 'Download this video'); b1.addEventListener('click', () => void runDownload((say) => deps.download!([id], say))); li.append(b1); }
       cb.addEventListener('change', () => { if (cb!.checked) picked.add(id); else picked.delete(id); li.classList.toggle('on', cb!.checked); renderActs(); });
     }
     const update = (n: number, med: number | null) => {
@@ -387,8 +399,41 @@ export function openCreatorPanel(root: ShadowRoot, deps: PanelDeps) {
     fine.textContent = `${unknown ? `${unknown} ${unknown === 1 ? 'video has' : 'videos have'} no view count yet (listed last). ` : ''}Unknown numbers show “—”, never 0. Engagement = (likes + comments + shares + saves) ÷ views, calculated by Video Library.${data.platform === 'youtube' ? ' Numbers from the YouTube Data API.' : ''}`;
   }
 
+  let downloading = false;
+  /** Runs one download with its progress in the message line. */
+  async function runDownload(on: (say: (t: string) => void) => Promise<{ ok: boolean; text: string }>) {
+    if (busy) return;
+    busy = downloading = true; renderActs(); setMsg('Starting…');
+    try { const r = await on((t) => setMsg(t)); setMsg(r.text, r.ok); } catch (e) { setMsg(e instanceof Error ? e.message : String(e), false); }
+    busy = downloading = false; renderActs();
+  }
+  let dlsKey = '';
+  /** The download row: quality with the size it makes, the folder, and the buttons. */
+  function renderDownloads() {
+    const w = deps.downloads; if (!data || !w || !deps.download) return;
+    const d = data, sel = d.items.filter((i) => picked.has(i.platform_id)).map((i) => i.platform_id), left = w.paused();
+    const sizes = w.sizes(sel.length ? sel : d.items.map((i) => i.platform_id));
+    // Redrawn only when something in it changes, so an open list or a half-typed folder stays
+    const now = JSON.stringify([sel.length, left, sizes, w.quality(), w.folder(), busy, downloading]);
+    if (now === dlsKey || dls.contains((panel.getRootNode() as ShadowRoot).activeElement) && (panel.getRootNode() as ShadowRoot).activeElement?.tagName === 'INPUT') return;
+    dlsKey = now; dls.replaceChildren();
+    if (downloading) { const b = el('button', 'act primary', 'Stop downloading'); b.type = 'button'; b.addEventListener('click', () => w.stop()); dls.append(b); return; }
+    const q = el('label', undefined, 'Quality'), s = el('select'), cur = w.quality() ?? 0;
+    const near = sizes.some((x) => x.q === cur) ? cur : cur > 720 ? 720 : cur > 540 ? 540 : 360;
+    for (const x of sizes) { const op = el('option', undefined, `${x.name}${x.real && x.real !== x.name ? ` (${x.real})` : ''}${x.bytes ? ` · ${mb(x.bytes)}` : ''}`); op.value = String(x.q); op.selected = x.q === near; s.append(op); }
+    s.title = sel.length ? 'Sizes are for the videos you ticked' : 'Sizes are for the videos loaded so far';
+    s.addEventListener('change', () => { w.setQuality(Number(s.value) || null); s.blur(); }); q.append(s);
+    const f = el('label', undefined, 'Folder in Downloads'), inp = el('input'); inp.type = 'text'; inp.value = w.folder(); inp.spellcheck = false; inp.title = 'Kept for this creator. Use / for a folder inside a folder.';
+    inp.addEventListener('change', () => { w.setFolder(inp.value); inp.value = w.folder(); }); f.append(inp);
+    const b = (text: string, on: (say: (t: string) => void) => Promise<{ ok: boolean; text: string }>, off = false) => { const x = el('button', 'act', text); x.type = 'button'; x.disabled = off || busy; x.addEventListener('click', () => { if (inp.value !== w.folder()) w.setFolder(inp.value); void runDownload(on); }); return x; };
+    dls.append(q, f, b(`Download selected${sel.length ? ` (${sel.length})` : ''}`, (say) => deps.download!(sel, say), !sel.length),
+      b(d.stats?.video_count ? `Download all (${shortCount(d.stats.video_count)})` : 'Download all', (say) => w.all(false, say)), ...(left ? [b(`Continue (${left} done)`, (say) => w.all(true, say))] : []));
+  }
+  const mb = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1000))} KB` : n < 1e9 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e9).toFixed(1)} GB`);
+
   function renderActs() {
     if (!data) return;
+    renderDownloads();
     acts.replaceChildren();
     const btn = (text: string, primary: boolean, on: () => Promise<{ ok: boolean; text: string }>, disabled = false) => {
       const b = el('button', primary ? 'act primary' : 'act', text); b.type = 'button'; b.disabled = disabled || busy;
@@ -407,7 +452,6 @@ export function openCreatorPanel(root: ShadowRoot, deps: PanelDeps) {
       const sel = d.items.filter((i) => picked.has(i.platform_id)).map((i) => i.platform_id);
       acts.append(
         btn(`Save selected to Inbox${sel.length ? ` (${sel.length})` : ''}`, false, () => deps.send!('save-selected', sel, d), sel.length === 0),
-        ...(deps.download ? [btn(`Download selected${sel.length ? ` (${sel.length})` : ''}`, false, () => deps.download!(sel), sel.length === 0)] : []),
         // The 10 highest by the chosen column (whichever way the list is turned), among those shown
         btn('Save top 10', false, () => deps.send!('save-top', sortByStat(filterMinViews(d.items, min), key, 'desc').filter((i) => sortValueKnown(i, key)).slice(0, 10).map((i) => i.platform_id), d), d.items.length === 0),
         btn('Send stats to Competitors', true, () => deps.send!('stats', [], d), d.items.length === 0 && !d.stats),

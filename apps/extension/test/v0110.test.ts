@@ -68,7 +68,7 @@ describe('work from the web app', () => {
     for (const bad of ['https://www.tiktok.com/@made.up', 'https://evil.example/@a/video/7400000000000000901', 'javascript:alert(1)', 'https://www.youtube.com/watch?v=madeupid001', 5]) expect(jobLink('video', bad)).toBeNull();
     for (const bad of ['https://www.instagram.com/accounts/', 'https://www.tiktok.com/@made.up/video/7400000000000000901', 'http://www.tiktok.com/@made.up']) expect(jobLink('creator', bad)).toBeNull();
     expect(cleanJob({ kind: 'creator', links: Array.from({ length: 50 }, (_, i) => `https://www.tiktok.com/@made${i}`), limit: -1, quality: 'x' }, 1)).toMatchObject({ limit: null, quality: null, skip: true });
-    expect(cleanJob({ kind: 'creator', links: Array.from({ length: 50 }, (_, i) => `https://www.tiktok.com/@made${i}`) })!.links).toHaveLength(20);
+    expect(cleanJob({ kind: 'creator', links: Array.from({ length: 50 }, (_, i) => `https://www.tiktok.com/@made${i}`) })!.links).toHaveLength(50);
     expect(cleanJob({ kind: 'delete', links: ['https://www.tiktok.com/@made'] })).toBeNull();
   });
   const setup = () => {
@@ -90,7 +90,10 @@ describe('work from the web app', () => {
   });
   it('gives up a silent page, and stops with its window', async () => {
     const { api, jobs, pass } = setup(); await jobs.start(two);
-    await jobs.watch(); expect(api.go).not.toHaveBeenCalled(); pass(SILENT_MS + 1); await jobs.watch(); expect(api.go).toHaveBeenCalledTimes(1);
+    await jobs.watch(); expect(api.go).not.toHaveBeenCalled(); pass(SILENT_MS + 1); await jobs.watch();
+    // Opened once more first, then given up
+    expect(api.go).toHaveBeenLastCalledWith(7, 'https://www.tiktok.com/@one'); expect((await jobs.status())!.at).toBe(0);
+    pass(SILENT_MS + 1); await jobs.watch(); expect(api.go).toHaveBeenLastCalledWith(7, 'https://www.tiktok.com/@two');
     await jobs.closed(3); expect((await jobs.status())!.running).toBe(true); await jobs.closed(7);
     expect(await jobs.status()).toMatchObject({ running: false, text: 'Stopped: the window was closed' });
     await jobs.start(two); await jobs.stop(); expect(api.close).toHaveBeenCalledWith(7);
@@ -98,7 +101,7 @@ describe('work from the web app', () => {
   it('saves only files the page itself made, inside Downloads', () => {
     expect(savePath('Video Library/tiktok @made.up/tiktok-@made.up-1-720p.mp4')).toBe('Video Library/tiktok @made.up/tiktok-@made.up-1-720p.mp4');
     expect(savePath('Video Library/instagram @made.up./a.mp4')).toBe('Video Library/instagram @made.up/a.mp4');
-    for (const bad of ['../../x.mp4', '/etc/x.mp4', 'a.exe', 'a/b/c/d.mp4', 4]) expect(savePath(bad)).toBeNull();
+    for (const bad of ['../../x.mp4', '/etc/x.mp4', 'a.exe', 'a/b/c/d/e/f/g.mp4', 4]) expect(savePath(bad)).toBeNull();
     expect(ownBlob('blob:https://www.tiktok.com/1', 'https://www.tiktok.com/@a')).toBe(true);
     for (const [u, p] of [['https://www.tiktok.com/a.mp4', 'https://www.tiktok.com/'], ['blob:https://evil.example/1', 'https://www.tiktok.com/'], ['blob:https://evil.example/1', 'https://evil.example/']]) expect(ownBlob(u, p)).toBe(false);
     const page = { id: 'x', tab: {}, url: 'https://www.tiktok.com/' };

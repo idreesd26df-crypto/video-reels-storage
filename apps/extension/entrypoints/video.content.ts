@@ -5,7 +5,7 @@ import { FEED_READY, FEED_SOURCE, FeedStore } from '../lib/feed-hook';
 import { videoOnScreen, type ScrollKind } from '../lib/auto-scroll';
 import { saveBlob } from '../lib/download';
 import type { PageJob } from '../lib/jobs';
-import { createPageTools, TOOLS_CSS, TOOLS_KEY } from '../lib/page-tools';
+import { createPageTools, PAUSED_KEY, TOOLS_CSS, TOOLS_KEY, type Paused } from '../lib/page-tools';
 import { CREATOR_CSS, openCreatorPanel, type PanelData, type SendKind } from '../lib/creator-panel';
 import type { AccountStatus, CreatorInfo, CreatorSendOutcome, Folder, KnownVideo, Prefs, ProductOutcome, ProductsOutcome, ProductsSaveRequest, SaveOutcome, Tag, TrackOutcome } from '../lib/messages';
 import { BAG_ICON, openPickPanel, openProductPanel, PRODUCT_CSS, productButtonLabel, productResultText, productsButtonLabel } from '../lib/product-page';
@@ -152,6 +152,16 @@ export default defineContentScript({
       creator: () => { const c = feed && !orphaned && mode === 'track' ? creatorHere() : null; return c && c.platform !== 'youtube' ? { platform: c.platform, handle: c.handle, total: null } : null; },
       videos: (h) => feed!.forHandle(h).filter((i) => i.files?.length),
       toGrid: () => { const c = creatorHere(); if (c?.platform === 'instagram' && location.pathname.replace(/\/$/, '').toLowerCase() !== `/${c.handle}`) document.querySelector<HTMLElement>(`main a[href="/${c.handle}/" i]`)?.click(); },
+      openCompetitors: () => { void ask({ type: 'open-web', path: '#/accounts' }, 5000); },
+      paused: {
+        load: async () => { const v: unknown = (await chrome.storage.local.get(PAUSED_KEY))[PAUSED_KEY]; return v && typeof v === 'object' ? (v as Record<string, Paused>) : {}; },
+        // In line with the history, so no two writes cross; the 30 newest creators are kept
+        save: (who, p) => { const copy = p && structuredClone(p); hadLine = hadLine.then(async () => {
+          const v = ((await chrome.storage.local.get(PAUSED_KEY))[PAUSED_KEY] ?? {}) as Record<string, Paused>;
+          delete v[who]; if (copy) v[who] = copy;
+          await chrome.storage.local.set({ [PAUSED_KEY]: Object.fromEntries(Object.entries(v).sort((a, b) => b[1].at - a[1].at).slice(0, 30)) });
+        }).catch(() => undefined); },
+      },
       history: {
         load: async () => { const v: unknown = (await chrome.storage.local.get(HAD_KEY))[HAD_KEY]; return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; },
         // One after the other, so files that finish together are all remembered
@@ -344,7 +354,8 @@ export default defineContentScript({
         load: creatorPanelData,
         live: c.platform !== 'youtube',
         send: c.platform === 'youtube' ? undefined : sendCreator,
-        download: c.platform === 'youtube' ? undefined : async (ids) => { const s = await tools.selected(new Set(ids)); return { ok: s.saved > 0 && !s.failed, text: s.text }; },
+        download: c.platform === 'youtube' ? undefined : async (ids, say) => { const s = await tools.selected(new Set(ids), say); return { ok: s.saved > 0 && !s.failed, text: s.text }; },
+        downloads: c.platform === 'youtube' ? undefined : { ...tools.settings, stop: tools.stop, all: async (resume, say) => { const s = await tools.all(resume, say); return { ok: !s.failed && s.found > 0, text: s.text }; } },
         check: async () => {
           const id = profile?.status?.accountId;
           if (!id) return { ok: false, text: 'Track this channel first' };
@@ -711,11 +722,11 @@ export default defineContentScript({
       try {
         if (job.kind === 'video') {
           if (!(await until(() => !!itemHere()?.files?.length, 20000))) throw new Error('The page did not show its video file. It may be private, removed, or need you to sign in.');
-          text = await tools.one(job.quality, (t) => { said = t; }); ok = true;
+          text = await tools.one(job.quality, (t) => { said = t; }, job.folder); ok = true;
         } else if (!(await until(() => (job.kind === 'creator' ? !!creatorHere() && feed.forHandle(creatorHere()!.handle).some((i) => i.files?.length) : !!readCreatorPage()?.items.length), 25000))) {
           throw new Error('No videos showed on this profile. It may be private, or need you to sign in.');
         } else if (job.kind === 'creator') {
-          const s = await tools.creatorVideos({ quality: job.quality, limit: job.limit, skip: job.skip, onText: (t) => { said = t; } });
+          const s = await tools.creatorVideos({ quality: job.quality, limit: job.limit, skip: job.skip, folder: job.folder, resume: job.resume, onText: (t) => { said = t; } });
           ok = !s.failed && s.found > 0; text = s.text;
         } else {
           said = 'Sending the numbers…'; await new Promise((x) => setTimeout(x, 2500)); // the counts arrive just after the tiles

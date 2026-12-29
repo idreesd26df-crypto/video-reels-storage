@@ -2,8 +2,9 @@
 // work only on TikTok's and Instagram's own pages, so the web app can't fetch them itself.
 export const EXTENSION_ID = 'aimilfijkimeccbcamhalplfhclaeehb';
 export type JobKind = 'video' | 'creator' | 'refresh';
-export interface JobStatus { kind: JobKind; links: string[]; at: number; running: boolean; text: string; results: { link: string; ok: boolean; text: string }[] }
-export interface JobRequest { kind: JobKind; links: string[]; quality?: number | null; limit?: number | null; skip?: boolean }
+export interface JobStatus { kind: JobKind; links: string[]; at: number; running: boolean; paused?: boolean; text: string; results: { link: string; ok: boolean; text: string }[] }
+export interface JobRequest { kind: JobKind; links: string[]; quality?: number | null; limit?: number | null; skip?: boolean; folder?: string | null }
+export const MAX_CREATORS = 50;
 
 type Send = (id: string, msg: unknown, cb: (r: { ok?: boolean; data?: unknown; error?: string } | undefined) => void) => void;
 /** Chrome gives a page this only when an installed extension accepts messages from it. */
@@ -25,6 +26,7 @@ async function ask<T>(msg: unknown, ms = 15000): Promise<T> {
 export const extensionVersion = (): Promise<string | null> => ask<string>({ type: 'vl-ping' }, 4000).catch(() => null);
 export const startJob = (job: JobRequest) => ask<number>({ type: 'vl-job-start', job });
 export const jobStatus = () => ask<JobStatus | null>({ type: 'vl-job-status' });
+export const resumeJob = () => ask<number>({ type: 'vl-job-resume' });
 export const stopJob = () => ask<null>({ type: 'vl-job-stop' });
 
 /** Videos and creators that can be downloaded (YouTube's rules don't allow it). */

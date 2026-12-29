@@ -61,8 +61,10 @@ export default defineBackground(() => {
   // ---- 0.11.0: downloads and refreshes the web app asks for ----
   const JOB = 'vl-job';
   const jobs = createJobs({
-    load: async () => ((await chrome.storage.session.get(JOB))[JOB] as Job | undefined) ?? null,
-    store: (j) => chrome.storage.session.set({ [JOB]: j }),
+    // Kept on disk, so a job survives closing Chrome
+    load: async () => ((await chrome.storage.local.get(JOB))[JOB] as Job | undefined) ?? null,
+    store: (j) => chrome.storage.local.set({ [JOB]: j }),
+    online: () => navigator.onLine,
     open: async (url) => {
       const w = await chrome.windows.create({ url, focused: true, width: 1200, height: 860 });
       const id = w?.tabs?.[0]?.id; if (id == null) throw new Error('Could not open a window');
@@ -74,10 +76,10 @@ export default defineBackground(() => {
   chrome.tabs.onRemoved.addListener((id) => { void jobs.closed(id); });
   const webOrigin = (() => { try { return new URL(SOURCE.webAppUrl ?? '').origin; } catch { return null; } })();
   chrome.runtime.onMessageExternal.addListener((msg: { type?: unknown; job?: unknown } | null, sender, reply) => {
-    // Only our own web app, and only these four
+    // Only our own web app, and only these five
     if (!webOrigin || sender.origin !== webOrigin || !msg || typeof msg !== 'object') { reply({ ok: false, error: 'Not allowed' }); return false; }
     const work = msg.type === 'vl-ping' ? Promise.resolve(chrome.runtime.getManifest().version) : msg.type === 'vl-job-start' ? jobs.start(msg.job)
-      : msg.type === 'vl-job-status' ? jobs.status() : msg.type === 'vl-job-stop' ? jobs.stop() : Promise.reject(new Error('Unknown message'));
+      : msg.type === 'vl-job-status' ? jobs.status() : msg.type === 'vl-job-stop' ? jobs.stop() : msg.type === 'vl-job-resume' ? jobs.resume() : Promise.reject(new Error('Unknown message'));
     void (work as Promise<unknown>).then((data) => reply({ ok: true, data: data ?? null }), (e) => reply({ ok: false, error: friendlyError(e) }));
     return true;
   });
@@ -157,6 +159,7 @@ export default defineBackground(() => {
   }
 
   chrome.notifications.onClicked.addListener(async (id) => {
+    if (id === 'vl-job-continue') { chrome.notifications.clear(id); await jobs.resume().catch(() => undefined); return; }
     if (!id.startsWith('vl-alert-')) return;
     const alertId = id.slice('vl-alert-'.length);
     const state = await service.state().catch(() => null);
@@ -241,7 +244,12 @@ export default defineBackground(() => {
     void refreshBadge(false);
     void ensureAlarms(chrome.alarms).catch(() => undefined);
   });
-  chrome.runtime.onStartup.addListener(() => { void checkAlerts(false); service.flush().catch(() => undefined); void ensureAlarms(chrome.alarms).catch(() => undefined); });
+  chrome.runtime.onStartup.addListener(() => {
+    // A download cut off by closing Chrome is offered again; it goes on only when you press
+    void jobs.startup().then((left) => {
+      if (left) chrome.notifications.create('vl-job-continue', { type: 'basic', iconUrl: chrome.runtime.getURL('icon/128.png'), title: 'Continue your downloads?', message: `${left} ${left === 1 ? 'page is' : 'pages are'} left. Press here to go on where it stopped.` });
+    }).catch(() => undefined);
+    void checkAlerts(false); service.flush().catch(() => undefined); void ensureAlarms(chrome.alarms).catch(() => undefined); });
   // Each time the worker starts (Chrome may have dropped the timers on a restart)
   void ensureAlarms(chrome.alarms).catch(() => undefined);
 
