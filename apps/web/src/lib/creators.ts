@@ -1,6 +1,6 @@
 // 0.9.0 Competitors: creator totals, where they came from, top and lowest videos, and a creator's videos sorted.
 // Unknown numbers stay null and show as "—" with a reason; YouTube API numbers count as current for 30 days only.
-import { engagementRate, sortByStat, statReason, toCount, type Platform, type SortDir, type SortKey } from '@vl/core';
+import { engagementRate, hasNumbers, sortByStat, statReason, toCount, type Platform, type SortDir, type SortKey } from '@vl/core';
 import { sb } from './client';
 import { YOUTUBE_STATS_MAX_DAYS } from './model';
 
@@ -82,7 +82,7 @@ export function creatorCells(a: Pick<CreatorRow, 'platform' | 'followers' | 'fol
   const why = (v: number | null, what: Parameters<typeof statReason>[1]) => {
     if (v != null) return '';
     if (stale) return 'Older than 30 days: waiting for the next check';
-    if (!known) return a.platform === 'tiktok' ? 'Open the profile with the extension and send its stats' : a.tracked ? 'Waiting for the first check' : 'Track to check it daily';
+    if (!known) return !hasNumbers(a.platform) ? statReason(a.platform, what) : a.platform === 'tiktok' ? 'Open the profile with the extension and send its stats' : a.tracked ? 'Waiting for the first check' : 'Track to check it daily';
     return statReason(a.platform, what);
   };
   const cell = (label: string, v: number | null, what: Parameters<typeof statReason>[1]): StatCell => ({ label, value: v, why: why(v, what) });

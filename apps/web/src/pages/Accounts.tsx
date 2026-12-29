@@ -9,7 +9,7 @@ import { CompareCreators, signed } from './Compare';
 import { gain, lateCheck, loadHistory, monthlyRate, type Gain, type Point } from '../lib/growth';
 import { whatWorks, type Trait } from '../lib/what-works';
 import { GrowthChart } from '../ui/growth-chart';
-import { guessNiche, median, percent, statReason, type SortDir } from '@vl/core';
+import { guessNiche, hasNumbers, median, percent, PLATFORM_LABELS, statReason, type Platform, type SortDir } from '@vl/core';
 import { creatorCells, engagementOfRow, loadCreators, loadCreatorVideos, loadTopVideos, oldNumbers, postTitle, sortCreatorVideos, sourceLabel, type CreatorRow, type CreatorVideo, type CreatorSort, type TopVideo } from '../lib/creators';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
@@ -20,6 +20,8 @@ import { canEdit, useSession } from '../lib/session';
 import { Empty, Notice, PlatformBadge, SkeletonRows, Thumb, useDialog, useToast } from '../ui/kit';
 
 type AccountRow = CreatorRow;
+/** The server can read these through their official free APIs. */
+const checkable = (p: Platform) => p === 'youtube' || p === 'instagram';
 
 export function AccountsPage() {
   const { library } = useSession();
@@ -57,7 +59,7 @@ export function AccountsPage() {
     if (error) { toast(error.message, 'error'); return false; }
     toast(`Tracking ${accountLabel({ platform: parsed.platform, handle: parsed.handle, display_name: name })}`);
     void list.reload();
-    if (parsed.platform !== 'tiktok') void check(data!.id);
+    if (checkable(parsed.platform)) void check(data!.id);
     return true;
   }
   /** Asks the server to read the channel or account through its official API now (totals, newest videos). */
@@ -75,7 +77,8 @@ export function AccountsPage() {
     if (error) return toast(error.message, 'error');
     void list.reload();
     // Tracking a creator reads its numbers now; it used to wait for the next daily run with every number empty
-    if (values.tracked && all.find((a) => a.id === id)?.platform !== 'tiktok') void check(id);
+    const on = all.find((a) => a.id === id)?.platform;
+    if (values.tracked && on && checkable(on)) void check(id);
   }
   async function remove(a: AccountRow) {
     // Posts tracking collected belong to the creator; without them they stayed behind with no creator and no way to remove them together
@@ -131,8 +134,8 @@ export function AccountsPage() {
             <button className="btn btn-primary" disabled={!parsed || busy}><Plus /> Track</button>
           </div>
           <p className="hint">
-            {url.trim() && !parsed ? 'That link isn’t a TikTok profile, an Instagram profile, or a YouTube channel link (@name, /channel/ or /user/).' :
-              'YouTube channels and Instagram Business or Creator accounts are checked once a day through their official free APIs. TikTok has no free API: a tracked profile is read each time you open it with the extension (at most once an hour), or when you press Refresh.'}
+            {url.trim() && !parsed ? 'That link isn’t a creator’s profile. Open their profile and copy its link (a video’s link won’t do here).' :
+              'YouTube channels and Instagram Business or Creator accounts are checked once a day through their official free APIs. TikTok has no free API: a tracked profile is read each time you open it with the extension (at most once an hour), or when you press Refresh. Creators from Douyin, Kuaishou, RedNote, Bilibili, Weibo, Facebook, X, Pinterest, Snapchat and Likee are kept without numbers.'}
           </p>
         </form>
       )}
@@ -220,9 +223,9 @@ function CreatorCard({ a, points, edit, checking, top, insightOpen, libraryId, o
         <PlatformBadge platform={a.platform} />
         <div className="stack-xs grow" style={{ minWidth: 0 }}>
           <a className="ellipsis creator-name" href={`#/accounts/${a.id}`}><strong>{accountLabel(a)}</strong>
-            {a.display_name && a.platform !== 'youtube' && <span className="faint small"> @{a.handle}</span>}</a>
+            {a.display_name && a.platform !== 'youtube' && !accountLabel({ ...a, display_name: null }).endsWith(' creator') && <span className="faint small"> @{a.handle}</span>}</a>
           <span className="faint small">
-            {a.tracked ? 'Tracked' : 'Not tracked'}{checkedAt ? ` · checked ${timeAgo(checkedAt)}` : a.tracked && a.platform !== 'tiktok' ? ' · waiting for the first check' : ''}{src ? ` · from ${src}` : ''}
+            {a.tracked ? 'Tracked' : 'Not tracked'}{checkedAt ? ` · checked ${timeAgo(checkedAt)}` : a.tracked && checkable(a.platform) ? ' · waiting for the first check' : ''}{src ? ` · from ${src}` : ''}
           </span>
           {oldNumbers(a) && <span className="small warning-text">These numbers may have changed since. Press Refresh.</span>}
         </div>
@@ -241,8 +244,8 @@ function CreatorCard({ a, points, edit, checking, top, insightOpen, libraryId, o
         </dl>
       ) : (
         <div className="creator-nostats">
-          <span className="small muted grow">{checking ? 'Reading the numbers…' : a.platform === 'tiktok' ? 'Open the profile, then press “Send stats to Competitors” in the extension.' : a.tracked ? 'No numbers yet.' : 'Track this creator to see their numbers and top videos.'}</span>
-          {a.platform === 'tiktok' ? <a className="btn btn-secondary btn-sm" href={a.url} target="_blank" rel="noreferrer noopener"><ExternalLink /> Open profile</a>
+          <span className="small muted grow">{checking ? 'Reading the numbers…' : !hasNumbers(a.platform) ? `${PLATFORM_LABELS[a.platform]} numbers can’t be read here. Open the profile to see them.` : a.platform === 'tiktok' ? 'Open the profile, then press “Send stats to Competitors” in the extension.' : a.tracked ? 'No numbers yet.' : 'Track this creator to see their numbers and top videos.'}</span>
+          {!checkable(a.platform) ? <a className="btn btn-secondary btn-sm" href={a.url} target="_blank" rel="noreferrer noopener"><ExternalLink /> Open profile</a>
             : edit && <button className="btn btn-primary btn-sm" onClick={a.tracked ? onCheck : () => onPatch({ tracked: true })} disabled={checking}>{checking ? <span className="spinner" /> : <RefreshCw />} {a.tracked ? 'Get stats' : 'Track and get stats'}</button>}
         </div>
       )}

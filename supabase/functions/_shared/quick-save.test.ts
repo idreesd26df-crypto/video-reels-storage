@@ -116,3 +116,39 @@ describe('0.8.2: who a save key belongs to (the Android app shows "Connected as 
     expect(res.status).toBe(400);
   });
 });
+
+describe('0.19.0: add the creator to Competitors with a save key', () => {
+  const add = (body: unknown, headers: Record<string, string> = { 'x-save-key': 'vlk_' + 'a'.repeat(48) }) => handler(new Request('https://madeupproject01.supabase.co/functions/v1/quick-save?format=text', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ competitor: true, ...(body as object) }),
+  }));
+  let sent: any = null, answer: () => Response;
+  beforeEach(() => {
+    sent = null; answer = () => json({ status: 'added', handle: 'made.up', library_name: 'Made Up Library' });
+    routes = async (u, init) => {
+      if (u.endsWith('/rpc/use_save_key')) return json('00000000-0000-4000-8000-0000000000a1');
+      if (u.endsWith('/rpc/track_account_core')) { sent = JSON.parse(String(init?.body)); return answer(); }
+      throw new Error(`not expected: ${u}`);
+    };
+  });
+  it('from a video, as the key\'s own person; nothing is saved to the library', async () => {
+    const res = await add({ text: 'https://www.tiktok.com/@made.up/video/7400000000000000001' });
+    expect(await res.text()).toBe('@made.up is now in Competitors in Made Up Library');
+    expect(sent).toMatchObject({ uid: '00000000-0000-4000-8000-0000000000a1', p: { platform: 'tiktok', handle: 'made.up', url: 'https://www.tiktok.com/@made.up' } });
+  });
+  it('a creator named by the phone must be a real profile address', async () => {
+    expect((await add({ text: 'https://www.instagram.com/reel/Cmadeup123/', creator_url: 'https://www.instagram.com/made.up/', creator_name: 'Made Up' })).status).toBe(200);
+    expect(sent.p).toMatchObject({ platform: 'instagram', handle: 'made.up', display_name: 'Made Up' });
+    sent = null;
+    const res = await add({ text: 'https://www.instagram.com/reel/Cmadeup123/', creator_url: 'https://example.com/made.up' });
+    expect(res.status).toBe(422);
+    expect(await res.text()).toMatch(/Open the creator's profile/);
+    expect(sent).toBeNull();
+  });
+  it('needs a save key, and keeps the database\'s refusal', async () => {
+    expect((await add({ text: 'https://x.com/made_up' }, { Authorization: 'Bearer made-up' })).status).toBe(400);
+    answer = () => json({ code: 'VL403', message: "You can't add competitors in your libraries" }, 400);
+    const res = await add({ text: 'https://x.com/made_up' });
+    expect(res.status).toBe(403);
+    expect(await res.text()).toMatch(/can't add competitors/);
+  });
+});

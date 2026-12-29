@@ -1,3 +1,4 @@
+import { PLATFORM_LABELS } from '@vl/core';
 import { bestStats, hookOf, outlier, type VideoRow } from './model';
 
 /**
@@ -17,7 +18,7 @@ export function toCsv(headers: string[], rows: unknown[][]): string {
   return [headers, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
 
-const PLATFORM: Record<string, string> = { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram' };
+const PLATFORM: Record<string, string> = PLATFORM_LABELS;
 
 export function libraryCsv(rows: VideoRow[], folders: { id: string; name: string }[] = []): string {
   const folderName = new Map(folders.map((f) => [f.id, f.name]));

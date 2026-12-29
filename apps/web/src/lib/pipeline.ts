@@ -1,5 +1,6 @@
 import { sb } from './client';
 import { must } from './data';
+import type { Platform } from '@vl/core';
 import type { Stage } from './model';
 import type { Kind, Work } from './work';
 
@@ -13,7 +14,7 @@ export interface PipelineItem {
   hook: string | null; angle?: string | null; notes: string | null; script: Record<string, unknown> | null; product_id: string | null;
   platforms: PostPlatform[]; repurpose: Partial<Record<PostPlatform, boolean>>; kind: Kind; series: string | null; work: Work;
   /** 0.13: who added it, and when. */ added_by?: string | null; created_at?: string;
-  videos: { thumbnail_url: string | null; platform: 'youtube' | 'tiktok' | 'instagram'; url?: string | null } | null;
+  videos: { thumbnail_url: string | null; platform: Platform; url?: string | null } | null;
 }
 export interface Person { user_id: string; display_name: string; role: 'owner' | 'editor' | 'viewer' }
 

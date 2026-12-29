@@ -1,4 +1,5 @@
 import { Bell, Flame, CheckCheck } from 'lucide-react';
+import type { Platform } from '@vl/core';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { bestStats, formatCount, timeAgo, shownAsShort } from '../lib/model';
@@ -8,7 +9,7 @@ import { Empty, Notice, PlatformBadge, SkeletonRows, Thumb, useToast } from '../
 
 interface AlertRow {
   id: string; ratio: number; created_at: string; read_by: string[];
-  videos: { id: string; platform: 'youtube' | 'tiktok' | 'instagram'; format: 'long' | 'short'; url: string; title: string | null; caption: string | null; thumbnail_url: string | null;
+  videos: { id: string; platform: Platform; format: 'long' | 'short'; url: string; title: string | null; caption: string | null; thumbnail_url: string | null;
     accounts: { handle: string; display_name: string | null } | null; video_stats: { views: number | null; likes: number | null; comments: number | null; taken_at: string }[] } | null;
 }
 

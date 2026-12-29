@@ -1,4 +1,4 @@
-import { engagementRate, formatCount as coreFormatCount, toCount, type Platform, type TagKind } from '@vl/core';
+import { engagementRate, formatCount as coreFormatCount, hasNumbers, PLATFORM_LABELS, toCount, type Platform, type TagKind } from '@vl/core';
 
 export type Role = 'owner' | 'editor' | 'viewer';
 /** `areas` (0.13): null means the whole library; a list is what a team member with limited access may open (lib/team.ts). */
@@ -43,7 +43,7 @@ export const LIBRARY_SELECT = `${VIDEO_SELECT}, breakdowns(hook)`;
 
 /** What to call a video that may have no title yet: never its raw id. */
 export function videoTitle(v: Pick<VideoRow, 'platform' | 'title' | 'caption' | 'accounts'>): string {
-  const kind = v.platform === 'youtube' ? 'YouTube video' : v.platform === 'tiktok' ? 'TikTok video' : 'Instagram Reel';
+  const kind = v.platform === 'youtube' ? 'YouTube video' : v.platform === 'instagram' ? 'Instagram Reel' : `${PLATFORM_LABELS[v.platform]} video`;
   const who = v.accounts ? accountLabel({ platform: v.platform, handle: v.accounts.handle, display_name: v.accounts.display_name }) : null;
   return v.title?.trim() || v.caption?.trim() || (who ? `${kind} by ${who}` : `${kind} (no title yet)`);
 }
@@ -234,6 +234,8 @@ export function monthGrid(year: number, month0: number): { date: string; inMonth
 export function accountLabel(a: { platform: Platform; handle: string; display_name: string | null }): string {
   if (a.display_name) return a.display_name;
   if (a.platform === 'youtube') return a.handle.startsWith('@') ? a.handle : a.handle.startsWith('user:') ? a.handle.slice(5) : 'YouTube channel';
+  // Douyin, Bilibili and others know a creator only by a long code or number
+  if (!hasNumbers(a.platform) && (a.handle.length > 30 || !/[a-z]/i.test(a.handle) || a.platform === 'xiaohongshu' || a.platform === 'kuaishou')) return `${PLATFORM_LABELS[a.platform]} creator`;
   return `@${a.handle}`;
 }
 

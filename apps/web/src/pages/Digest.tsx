@@ -1,3 +1,4 @@
+import { PLATFORM_LABELS, type Platform } from '@vl/core';
 import { useMemo, useState } from 'react';
 import { Flame, Eye, Trophy, Users, Tag as TagIcon } from 'lucide-react';
 import { sb } from '../lib/client';
@@ -17,7 +18,7 @@ export function DigestPage() {
     .order('taken_at', { referencedTable: 'video_stats', ascending: false }).limit(5, { referencedTable: 'video_stats' }).limit(2000)) as Promise<VideoRow[]>,
     ['videos', 'alerts', 'video_stats', 'video_tags'], lib.id);
   const d = useMemo(() => (videos.data ? weeklyDigest(videos.data, Date.now(), days) : null), [videos.data, days]);
-  const plat = (p: string) => (p === 'youtube' ? 'YouTube' : p === 'tiktok' ? 'TikTok' : 'Instagram');
+  const plat = (p: string) => PLATFORM_LABELS[p as Platform] ?? p;
 
   return (
     <div className="page">

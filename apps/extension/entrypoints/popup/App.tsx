@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Bookmark, Bell, Settings, Sparkles, ExternalLink, CheckCircle2, Flame, Check, Library as LibraryIcon, Link2, Clock, X, Search } from 'lucide-react';
-import { cutText, formatCount, providersFrom, savingLine, runBreakdown, type AiSettings, type Breakdown, type ReadResult, type TagKind } from '@vl/core';
+import { cutText, formatCount, PLATFORM_LABELS, providersFrom, savingLine, runBreakdown, type AiSettings, type Breakdown, type Platform, type ReadResult, type TagKind } from '@vl/core';
 import type { AlertItem, Folder, KnownVideo, Library, LinkOutcome, RecentItem, SaveOutcome, State, Tag } from '../../lib/messages';
 import { knownLabel } from '../../lib/menus';
 import { extractVideoLinks, type TabRead } from '../../lib/detect';
@@ -18,7 +18,7 @@ import { PageVideo } from './PageVideo';
 
 /** Same short counts as the web app (6.28B, 32.5M, 12.3K). */
 const fmt = (n: number | undefined) => formatCount(n);
-const platformLabel = (p: string, short?: boolean) => (p === 'youtube' ? (short ? 'Shorts' : 'YouTube') : p === 'tiktok' ? 'TikTok' : 'Reels');
+const platformLabel = (p: string, short?: boolean) => (p === 'youtube' ? (short ? 'Shorts' : 'YouTube') : p === 'instagram' ? 'Reels' : PLATFORM_LABELS[p as Platform] ?? p);
 const glyph = (p: string) => (p === 'youtube' ? '▶' : p === 'tiktok' ? '♪' : '◎');
 /** The web app's address: the one set in Settings, else the one built in. */
 const webBase = (state: State) => (state.webAppUrl ?? SOURCE.webAppUrl)?.replace(/\/$/, '');

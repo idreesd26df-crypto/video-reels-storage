@@ -3,7 +3,8 @@
 // GET returns the public settings the app needs (the push key). Nothing secret.
 // Speed: the answer goes back as soon as the row is saved. Short links get 5 s in total to open; details, AI and
 // friends' push alerts run afterwards (EdgeRuntime.waitUntil), never before the answer.
-import { readLinkError, readSharedLinkDetailed } from '../_shared/links.ts';
+import { parseAccountLink, readLinkError, readSharedCreator, readSharedLinkDetailed } from '../_shared/links.ts';
+import { askCreator, creatorMessage } from '../_shared/creator-link.ts';
 import { Rest } from '../_shared/rest.ts';
 import { enrichVideo } from '../_shared/enrich-run.ts';
 import { notifyFriends } from '../_shared/push-run.ts';
@@ -126,6 +127,31 @@ Deno.serve(async (req) => {
     // @ts-ignore EdgeRuntime exists in Supabase's runtime
     if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(work); else await work;
     return reply({ ...counts, message: `${counts.saved} new, ${counts.existing} already saved, ${counts.skipped} skipped` }, 200, asText);
+  }
+
+  // 0.19.0: "Add to Competitors": the creator of the shared video, or the shared profile. Works with a save key only
+  // (the web app adds competitors itself, with the member's own login)
+  if (body.competitor === true) {
+    if (!uid) return reply({ error: 'Send your save key in the x-save-key header' }, 400, asText);
+    // A phone that has the video's page open may send the creator that page names
+    const named = parseAccountLink(typeof body.creator_url === 'string' ? body.creator_url.slice(0, 500) : null);
+    const r = named ? { ok: true as const, account: named } : await readSharedCreator({ url: body.url, text: body.text }, askCreator);
+    if (!r.ok) {
+      const error = r.reason === 'no_creator' ? `This link doesn't say who made the video. Open the creator's profile, copy its link, and add that.`
+        : r.reason === 'short_unresolved' ? readLinkError({ ok: false, reason: 'short_unresolved', found: r.found }) : 'No creator found in what was shared. Share a video or a profile link.';
+      return reply({ error, reason: r.reason }, r.reason === 'short_unresolved' || r.reason === 'no_creator' ? 422 : 400, asText);
+    }
+    try {
+      const lib = typeof body.library_id === 'string' && UUID.test(body.library_id) ? body.library_id : null;
+      const name = typeof body.creator_name === 'string' ? body.creator_name.replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 100) || null : null;
+      const done: any = await service.rpc('track_account_core', { uid, p: { ...r.account, display_name: name, library_id: lib } });
+      return reply({ ...done, platform: r.account.platform, url: r.account.url, message: creatorMessage(done) }, 200, asText);
+    } catch (e) {
+      const err = e as { code?: string; message: string };
+      if (err.code === 'timeout' || err.code === 'network') return reply({ error: 'The library is slow to answer right now. Try again in a moment.', retry: true }, 503, asText);
+      const known = err.code === 'VL403' || err.code === 'VL400';
+      return reply({ error: known ? err.message : 'Adding failed; try again', ...(known ? {} : { retry: true }) }, err.code === 'VL403' ? 403 : err.code === 'VL400' ? 400 : 500, asText);
+    }
   }
 
   const read = await readSharedLinkDetailed({ url: body.url, text: body.text, title: body.title });

@@ -1,6 +1,8 @@
 // 0.9.0 creator stats and sorting. Everything here reads what a page already shows or already loaded (its DOM, its
 // embedded JSON, or JSON the page itself fetched while the person scrolled), or what an official API answered. Nothing
 // here fetches anything. Pure functions (the DOM readers only query the document they are given), so all are testable.
+import { PLATFORM_LABELS } from '../../../supabase/functions/_shared/links';
+import { hasNumbers, type Platform } from './types';
 import { get, jsonScript } from './readers/common';
 import { instagramFiles, tiktokFiles, type VideoFile } from './video-files';
 
@@ -427,7 +429,8 @@ export function filterMinViews<T extends { views: number | null }>(items: T[], m
 }
 
 /** Why a number is missing, in a few words people understand. */
-export function statReason(platform: 'tiktok' | 'instagram' | 'youtube', what: StatKey | 'followers' | 'following' | 'total_likes' | 'video_count' | 'total_views', ctx: { loaded?: boolean; fromTile?: boolean; reelsTab?: boolean; hidden?: boolean } = {}): string {
+export function statReason(platform: Platform, what: StatKey | 'followers' | 'following' | 'total_likes' | 'video_count' | 'total_views', ctx: { loaded?: boolean; fromTile?: boolean; reelsTab?: boolean; hidden?: boolean } = {}): string {
+  if (!hasNumbers(platform)) return `${PLATFORM_LABELS[platform]} numbers can’t be read here`;
   if (ctx.hidden) return 'Hidden by the creator';
   if (platform === 'youtube') {
     if (what === 'following') return 'YouTube doesn’t show this';
