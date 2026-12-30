@@ -83,7 +83,7 @@ export function PhoneSetupPage() {
             <ol className="steps">
               <li>Get the Android app (APK) from the <a href="./download#android">download page</a> and open it. Android asks once to allow installs from that app (Chrome or Files).</li>
               <li>Open Video Library Saver and press <strong>Connect this phone</strong>. Your library opens; press <strong>Connect</strong>. There is no key to copy.</li>
-              <li>For the floating icon, tap <strong>Turn on the floating icon</strong> there and switch on <strong>Video Library floating icon</strong> in Accessibility. If Android says "Restricted setting": Settings, Apps, Video Library Saver, three dots, <strong>Allow restricted settings</strong>, then try again.</li>
+              <li>Under Floating icon, tap <strong>Turn on</strong> and switch on <strong>Video Library floating icon</strong> in Accessibility. If Android says "Restricted setting": Settings, Apps, Video Library Saver, three dots, <strong>Allow restricted settings</strong>, then try again.</li>
               <li>Open TikTok, Instagram, Douyin, RedNote or another video app and tap the purple icon: save or download the copied link, add its creator to Competitors, or start auto scroll. Drag it anywhere; drop it on the ✕ to close it. Bring it back in Video Library Saver, or with the <strong>Floating icon</strong> tile.</li>
               <li>Or tap Share in any of those apps: <strong>Video Library</strong> saves at once, <strong>Download video</strong> puts the file in your gallery, and <strong>Add to Competitors</strong> follows the creator.</li>
               <li>Optional: pull down Quick Settings, tap the pencil, and drag the <strong>Save link</strong> and <strong>Floating icon</strong> tiles up.</li>

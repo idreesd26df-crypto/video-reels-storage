@@ -14,7 +14,9 @@ First-time setup on a new computer: `docs/GETTING-STARTED.md`.
   `aimilfijkimeccbcamhalplfhclaeehb` (do not change the key, Google sign-in redirects depend on it).
 - `apps/web`: React 19 + Vite installable web app (PWA, hash routes like `#/library`, `#/accounts`, `#/week`).
   `public/sw.js` is the service worker: bump its `CACHE` name when caching rules change.
-- `apps/android`: small native Android helper (Share target, Quick Settings tile). Plain Java, built by `build.sh` without Gradle.
+- `apps/android`: native Android app (Share targets, floating icon with auto scroll, Download, Quick Settings tiles). Plain Java,
+  built by `build.sh` without Gradle. `page/grab.ts` becomes `assets/grab.js`, which runs in the video's own page. `docker/check.sh`
+  runs the screen tests (Robolectric), `docker/plain.sh` the rest.
 - `packages/core`: shared TypeScript used by all apps (link parsing, page readers for TikTok / Instagram / YouTube,
   creator stats, product readers, formatting, error messages). Most logic and most tests live here.
 - `supabase/migrations`: Postgres schema, RLS rules and RPCs, numbered `YYYYMMDDHHMMSS_vXYZ_name.sql`.
@@ -71,6 +73,8 @@ Names only are listed in `supabase/functions/.env.example`, `workers/*/.dev.vars
   **Continue** (0.15.0) goes on with a stopped download, also after Chrome was closed: offered, never started by itself.
   **Download on other sites** (0.16.0, `lib/any-video.ts`, `anywhere.ts`): only from the popup, only what the open page has loaded;
   encrypted (`#EXT-X-KEY`) and live streams are refused, never decrypted.
+  **Android app** (0.19.0): Download opens the shared video's page in a visible panel (`GrabActivity`) and fetches the file it lists;
+  auto scroll swipes in the open video app (`HelperService`), started from the floating icon, stopped when you leave the app.
   Never start any of them by itself or on a timer, never run them hidden, and add nothing meant to hide them from the sites or
   get past their challenge or sign-in pages. No YouTube downloads: its page lists
   no file that opens (403, checked in 0.17.1), and yt-dlp (0.17.0 only) met the "not a robot" question and can't run on phones.
