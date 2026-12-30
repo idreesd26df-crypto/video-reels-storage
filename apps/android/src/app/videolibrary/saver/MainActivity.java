@@ -1,6 +1,8 @@
 package app.videolibrary.saver;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
@@ -39,15 +41,19 @@ public class MainActivity extends Activity {
     pad = (int) (20 * getResources().getDisplayMetrics().density);
     LinearLayout box = new LinearLayout(this);
     box.setOrientation(LinearLayout.VERTICAL);
-    box.setPadding(pad, pad, pad, pad);
+    box.setPadding(pad * 4 / 5, pad, pad * 4 / 5, pad);
+    TextView name = new TextView(this);
+    name.setText(R.string.app_name);
+    name.setTextSize(24);
+    name.setTextColor(getColor(R.color.text));
+    name.setTypeface(Typeface.DEFAULT_BOLD);
+    name.setPadding(pad / 4, 0, 0, pad / 4);
+    box.addView(name);
+    LinearLayout page = box;
 
+    box = card(page, "Your library");
     final boolean builtIn = Connection.hasBuiltIn();
-    TextView intro = new TextView(this);
-    intro.setText("Share a video to \"Video Library\" and it goes straight to your library's Inbox. \"Download video\" and \"Add to Competitors\" are in the Share menu too.\n\nWorks with " + Sites.NAMES + ".\n\n"
-        + "In the web app open Settings, Save keys, tap Make a key, then paste the key here.");
-    intro.setTextSize(16);
-    box.addView(intro);
-    Button library = new Button(this);
+    Button library = soft();
     library.setText("Open your library");
     library.setOnClickListener(new View.OnClickListener() {
       public void onClick(View v) {
@@ -55,23 +61,22 @@ public class MainActivity extends Activity {
         catch (Exception e) { Toast.makeText(MainActivity.this, "No browser found on this phone", Toast.LENGTH_SHORT).show(); }
       }
     });
-    box.addView(library);
-
     // The save address comes from the library built into this app; only the save key is pasted
     final EditText key = field("Save key (vlk_…)", prefs.getString("key", ""), true);
+    key.setId(R.id.key);
     keyField = key;
-    box.addView(key);
 
     // Whose library this key saves to, and how to use another account's key instead
-    accountLine = new TextView(this);
-    accountLine.setPadding(0, pad / 2, 0, 0);
-    accountLine.setTextSize(15);
+    accountLine = words("");
+    accountLine.setTextColor(getColor(R.color.text));
+    accountLine.setTypeface(Typeface.DEFAULT_BOLD);
     box.addView(accountLine);
 
-    final TextView status = new TextView(this);
+    final TextView status = words("");
+    status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
     statusLine = status;
-    status.setPadding(0, pad / 2, 0, pad / 2);
-    status.setText(!builtIn ? "This build has no library address." : Saver.configured(this) ? "Ready. Share a video to Video Library." : "Paste your save key to finish.");
+    box.addView(status);
+    status.setText(!builtIn ? "This build has no library address." : Saver.configured(this) ? "Ready. Share a video to Video Library." : "To save here from this phone: in your library open Settings, Save keys, tap Make a key and copy it. Then tap Paste.");
 
     // No saved connection yet: fetch the built-in library's public connection once (background thread) and keep it on the phone
     if (builtIn && !Connection.saved(prefs)) {
@@ -82,8 +87,8 @@ public class MainActivity extends Activity {
         }
       }).start();
     }
-    Button save = new Button(this);
-    save.setText("Save settings");
+    final Button save = new Button(this);
+    save.setText("Save key");
     save.setOnClickListener(new View.OnClickListener() {
       public void onClick(View v) {
         String a = Saver.address(prefs), k = key.getText().toString().trim();
@@ -104,7 +109,29 @@ public class MainActivity extends Activity {
         storeKey(prefs, addr, newKey);
       }
     });
-    box.addView(save);
+    Button paste = soft();
+    paste.setText("Paste");
+    paste.setContentDescription("Paste the save key");
+    paste.setOnClickListener(new View.OnClickListener() {
+      public void onClick(View v) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        ClipData clip = cm.getPrimaryClip();
+        CharSequence t = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("vlk_[0-9a-f]{48}(?![0-9a-f])").matcher(t == null ? "" : t);
+        if (!m.find()) { status.setText("No save key was copied. In your library open Settings, Save keys, tap Make a key and copy it."); return; }
+        key.setText(m.group());
+        save.performClick();
+      }
+    });
+    LinearLayout row = new LinearLayout(this);
+    row.setGravity(Gravity.CENTER_VERTICAL);
+    row.addView(key, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+    LinearLayout.LayoutParams beside = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+    beside.setMarginStart(pad / 2);
+    row.addView(paste, beside);
+    box.addView(row, below());
+    box.addView(save, below());
+    box.addView(library, below());
 
     removeKey = new Button(this, null, android.R.attr.borderlessButtonStyle);
     removeKey.setText("Remove save key");
@@ -125,57 +152,57 @@ public class MainActivity extends Activity {
       }
     });
     box.addView(removeKey);
-    box.addView(status);
     renderAccount();
 
-    TextView tile = new TextView(this);
-    tile.setText("Save without the Share menu: pull down Quick Settings, tap the pencil, and drag the \"Save link\" tile up. "
-        + "Then copy a video's link anywhere and tap the tile. You can also long-press this app's icon and pick \"Save copied link\".");
-    tile.setPadding(0, pad, 0, 0);
-    box.addView(tile);
-
-    addHelper(box);
-
     // The last saves from this phone, with how each went
-    recentBox = new LinearLayout(this);
-    recentBox.setOrientation(LinearLayout.VERTICAL);
-    recentBox.setPadding(0, pad, 0, 0);
-    box.addView(recentBox);
+    recentBox = card(page, null);
     renderRecent();
 
+    addHelper(page);
+
+    box = card(page, "How to save a video");
+    box.addView(words("In a video app tap Share, then pick one:\n\u2022 Video Library: saves it to your Inbox\n\u2022 Download video: puts the file in your gallery\n\u2022 Add to Competitors: adds its creator\n\n"
+        + "Works with " + Sites.NAMES + ". Downloads don't work for YouTube and Snapchat: they don't give out their files here."));
+    TextView tile = words("Without the Share menu: pull down Quick Settings, tap the pencil and drag the \"Save link\" tile up. Then copy a video's link and tap the tile.");
+    box.addView(tile, below());
+
     ScrollView scroll = new ScrollView(this);
-    scroll.addView(box);
+    scroll.addView(page);
     setContentView(scroll);
   }
 
   /** The floating icon: its switch (Android keeps it in Accessibility), auto scroll's times, and the download quality. */
-  private void addHelper(LinearLayout box) {
+  private void addHelper(LinearLayout page) {
     final SharedPreferences prefs = Saver.prefs(this);
-    TextView title = heading("Floating icon");
-    box.addView(title);
-    helperLine = new TextView(this);
+    LinearLayout box = card(page, "Floating icon");
+    helperLine = words("");
     box.addView(helperLine);
     helperButton = new Button(this);
     helperButton.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (HelperService.isOn(MainActivity.this)) openAccessibility(); else explainHelper(); } });
-    box.addView(helperButton);
+    box.addView(helperButton, below());
     renderHelper();
 
-    box.addView(heading("Auto scroll"));
-    TextView about = new TextView(this);
-    about.setText("Seconds to stay on each video, one after the other. 2, 4, 5, 3 means: first video 2 seconds, second 4, and so on.");
-    box.addView(about);
+    box = card(page, "Auto scroll");
+    box.addView(words("Seconds to stay on each video, one after the other. 2, 4, 5, 3 means: first video 2 seconds, second 4, and so on."));
     final EditText times = field("2, 4, 5, 3", prefs.getString("times", Pace.DEFAULT), false);
+    times.setId(R.id.times);
+    times.setInputType(InputType.TYPE_CLASS_PHONE); // digits, commas and spaces
     times.setContentDescription("Seconds for each video");
-    box.addView(times);
+    box.addView(times, below());
     final CheckBox mix = new CheckBox(this);
-    mix.setText("Mix the order each round (off: repeat the same order)");
+    mix.setId(R.id.mix);
+    mix.setMinHeight(pad * 12 / 5);
+    mix.setText("Mix the order each round");
     mix.setChecked(prefs.getBoolean("shuffle", false));
     box.addView(mix);
     int stop = prefs.getInt("limit", 0);
-    final EditText limit = field("Stop after this many videos (empty: go on)", stop > 0 ? String.valueOf(stop) : "", false);
+    final EditText limit = field("Never: type a number to stop by itself", stop > 0 ? String.valueOf(stop) : "", false);
+    limit.setId(R.id.limit);
     limit.setInputType(InputType.TYPE_CLASS_NUMBER);
-    box.addView(limit);
-    Button keep = new Button(this);
+    limit.setContentDescription("Stop after this many videos");
+    box.addView(words("Stop after this many videos"), below());
+    box.addView(limit, below());
+    Button keep = soft();
     keep.setText("Save scroll times");
     keep.setOnClickListener(new View.OnClickListener() {
       public void onClick(View v) {
@@ -187,15 +214,16 @@ public class MainActivity extends Activity {
         Toast.makeText(MainActivity.this, "Scroll times saved", Toast.LENGTH_SHORT).show();
       }
     });
-    box.addView(keep);
+    box.addView(keep, below());
 
-    box.addView(heading("Download quality"));
+    box = card(page, "Download quality");
     final int[] sizes = { 0, 720, 540 };
     RadioGroup group = new RadioGroup(this);
     int now = prefs.getInt("quality", 0);
     for (int i = 0; i < sizes.length; i++) {
       RadioButton b = new RadioButton(this);
       b.setId(i + 1);
+      b.setMinHeight(pad * 12 / 5);
       b.setText(i == 0 ? "Best the site has (up to 1080p)" : i == 1 ? "720p, smaller file" : "540p, smallest file");
       group.addView(b);
       if (sizes[i] == now) group.check(i + 1);
@@ -205,19 +233,55 @@ public class MainActivity extends Activity {
     });
     box.addView(group);
   }
+  /** One rounded block of the page, with its title. */
+  private LinearLayout card(LinearLayout page, String title) {
+    LinearLayout c = new LinearLayout(this);
+    c.setOrientation(LinearLayout.VERTICAL);
+    c.setBackgroundResource(R.drawable.card);
+    int in = pad * 4 / 5;
+    c.setPadding(in, in, in, in);
+    LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+    at.topMargin = pad * 3 / 5;
+    page.addView(c, at);
+    if (title != null) c.addView(heading(title));
+    return c;
+  }
   private TextView heading(String text) {
     TextView t = new TextView(this);
     t.setText(text);
     t.setTextSize(18);
+    t.setTextColor(getColor(R.color.text));
     t.setTypeface(Typeface.DEFAULT_BOLD);
-    t.setPadding(0, pad, 0, pad / 4);
+    if (android.os.Build.VERSION.SDK_INT >= 28) t.setAccessibilityHeading(true);
     return t;
+  }
+  private TextView words(String text) {
+    TextView t = new TextView(this);
+    t.setText(text);
+    t.setTextSize(15);
+    t.setTextColor(getColor(R.color.quiet));
+    t.setLineSpacing(0, 1.15f);
+    t.setPadding(0, pad / 5, 0, 0);
+    return t;
+  }
+  private Button soft() {
+    Button b = new Button(this);
+    b.setBackgroundResource(R.drawable.button_soft);
+    b.setTextColor(getColor(R.color.on_soft));
+    return b;
+  }
+  private LinearLayout.LayoutParams below() {
+    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+    p.topMargin = pad * 3 / 5;
+    return p;
   }
   private void renderHelper() {
     if (helperLine == null) return;
     boolean on = HelperService.isOn(this);
     helperLine.setText(on ? "On. Open TikTok, Instagram or another video app and tap the purple icon." : "A small icon over TikTok, Instagram and the other video apps: save, download, or let it scroll for you.");
     helperButton.setText(on ? "Turn off" : "Turn on");
+    helperButton.setBackgroundResource(on ? R.drawable.button_soft : R.drawable.button);
+    helperButton.setTextColor(getColor(on ? R.color.on_soft : R.color.on_accent));
   }
   private void explainHelper() {
     confirm("Turn on the floating icon", "Android keeps this switch in its Accessibility settings, because the icon swipes to the next video for you.\n\n"
@@ -305,15 +369,12 @@ public class MainActivity extends Activity {
     recentBox.removeAllViews();
     final Recent recent = Saver.recent(this);
     List<Recent.Item> items = recent.list();
+    recentBox.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
     if (items.isEmpty()) return;
     LinearLayout head = new LinearLayout(this);
     head.setOrientation(LinearLayout.HORIZONTAL);
     head.setGravity(Gravity.CENTER_VERTICAL);
-    TextView title = new TextView(this);
-    title.setText("Recent saves");
-    title.setTextSize(18);
-    title.setTypeface(Typeface.DEFAULT_BOLD);
-    head.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+    head.addView(heading("Recent saves"), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
     Button clear = new Button(this, null, android.R.attr.borderlessButtonStyle);
     clear.setText("Clear");
     clear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { recent.clear(); renderRecent(); } });
@@ -367,10 +428,15 @@ public class MainActivity extends Activity {
 
   private EditText field(String hint, String value, boolean secret) {
     EditText e = new EditText(this);
+    e.setBackgroundResource(R.drawable.field);
+    e.setTextSize(16);
+    e.setPadding(pad * 3 / 5, 0, pad * 3 / 5, 0);
     e.setHint(hint);
     e.setText(value);
     e.setSingleLine(true);
     e.setInputType(secret ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD) : InputType.TYPE_CLASS_TEXT);
+    e.setMinHeight(pad * 12 / 5); // after the single line, which resets it
+    e.setTypeface(Typeface.DEFAULT); // a password field is typewriter text otherwise
     return e;
   }
 }

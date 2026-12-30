@@ -82,7 +82,7 @@ export function PhoneSetupPage() {
             <h2>Best: the Android app, with a floating icon</h2>
             <ol className="steps">
               <li>Get the Android app (APK) from the <a href="./download#android">download page</a> and open it. Android asks once to allow installs from that app (Chrome or Files).</li>
-              <li>Open Video Library Saver, paste a save key (Settings, Save keys) and tap Save settings.</li>
+              <li>Open Video Library Saver, copy a save key (Settings, Save keys) and tap Paste.</li>
               <li>For the floating icon, tap <strong>Turn on the floating icon</strong> there and switch on <strong>Video Library floating icon</strong> in Accessibility. If Android says "Restricted setting": Settings, Apps, Video Library Saver, three dots, <strong>Allow restricted settings</strong>, then try again.</li>
               <li>Open TikTok, Instagram, Douyin, RedNote or another video app and tap the purple icon: save or download the copied link, add its creator to Competitors, or start auto scroll.</li>
               <li>Or tap Share in any of those apps: <strong>Video Library</strong> saves at once, <strong>Download video</strong> puts the file in your gallery, and <strong>Add to Competitors</strong> follows the creator.</li>

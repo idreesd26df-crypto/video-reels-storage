@@ -27,6 +27,11 @@ final class VideoLink {
     if (s.length() > 110) s = s.substring(0, 110).trim();
     return (s.isEmpty() ? "video" : s) + ".mp4";
   }
-  /** The creator's folder, or "" when the name isn't a plain handle. */
-  static String folder(String handle) { return handle != null && handle.matches("[A-Za-z0-9_][A-Za-z0-9._]{0,40}") ? "@" + handle.replaceAll("\\.+$", "") : ""; }
+  /** The creator's folder: "@handle", else the name with only its letters, digits, spaces and -_ kept, or "". */
+  static String folder(String who) {
+    if (who == null) return "";
+    if (who.matches("[A-Za-z0-9_][A-Za-z0-9._]{0,40}")) return "@" + who.replaceAll("\\.+$", "");
+    String s = who.replaceAll("[^\\p{L}\\p{M}\\p{N} _-]+", " ").replaceAll("\\s+", " ").trim();
+    return s.length() > 40 ? s.substring(0, s.offsetByCodePoints(0, s.codePointCount(0, 40))).trim() : s;
+  }
 }

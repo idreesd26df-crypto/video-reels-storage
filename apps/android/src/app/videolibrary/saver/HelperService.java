@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
@@ -15,12 +16,14 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.Arrays;
@@ -38,8 +41,10 @@ public class HelperService extends AccessibilityService {
   private WindowManager windows;
   private TextView icon;
   private LinearLayout menu;
+  private ScrollView menuBox;
   private WindowManager.LayoutParams iconAt;
   private float dp;
+  private int wide, high; // the screen the icon was placed on
   private boolean running, hidden;
   private Pace pace;
   private int left, limit, passed;
@@ -90,10 +95,11 @@ public class HelperService extends AccessibilityService {
     if (icon != null) return;
     final DisplayMetrics m = getResources().getDisplayMetrics();
     final int size = (int) (52 * dp);
+    wide = m.widthPixels; high = m.heightPixels;
     icon = new TextView(this);
     icon.setGravity(Gravity.CENTER);
     icon.setTextColor(0xFFFFFFFF);
-    icon.setTextSize(20);
+    icon.setSingleLine(true);
     iconAt = window(size, size, 0);
     SharedPreferences p = Saver.prefs(this);
     iconAt.x = Math.max(0, Math.min(m.widthPixels - size, p.getInt("iconX", 0)));
@@ -128,10 +134,23 @@ public class HelperService extends AccessibilityService {
     windows.addView(icon, iconAt);
   }
 
+  /** The phone was turned: the icon keeps its side of the screen. */
+  @Override public void onConfigurationChanged(Configuration c) {
+    super.onConfigurationChanged(c);
+    if (icon == null) return;
+    closeMenu();
+    DisplayMetrics m = getResources().getDisplayMetrics();
+    int size = iconAt.width;
+    iconAt.x = Math.round((float) iconAt.x / Math.max(1, wide - size) * (m.widthPixels - size));
+    iconAt.y = Math.round((float) iconAt.y / Math.max(1, high - size) * (m.heightPixels - size));
+    wide = m.widthPixels; high = m.heightPixels;
+    windows.updateViewLayout(icon, iconAt);
+  }
+
   private void drawIcon() {
     if (icon == null) return;
     icon.setText(running ? "■ " + left : "▶");
-    icon.setTextSize(running ? 15 : 20);
+    icon.setTextSize(TypedValue.COMPLEX_UNIT_DIP, running ? 15 : 20); // the circle stays the same size with large text
     icon.setBackground(round(running ? RED : PURPLE, 26 * dp));
     icon.setAlpha(running ? 1f : 0.85f);
     icon.setContentDescription(running ? "Stop auto scroll. " + passed + " videos so far" : "Video Library menu");
@@ -141,7 +160,7 @@ public class HelperService extends AccessibilityService {
   private void openMenu() {
     menu = new LinearLayout(this);
     menu.setOrientation(LinearLayout.VERTICAL);
-    menu.setBackground(round(0xF01C1B22, 16 * dp));
+    menu.setBackground(round(0xFF1C1B22, 16 * dp));
     int pad = (int) (8 * dp);
     menu.setPadding(pad, pad, pad, pad);
     item("Start auto scroll", new Runnable() { public void run() { startScroll(); } });
@@ -165,7 +184,9 @@ public class HelperService extends AccessibilityService {
     boolean leftSide = iconAt.x + 26 * dp < m.widthPixels / 2f;
     at.x = Math.max(0, Math.min(m.widthPixels - width, leftSide ? iconAt.x + (int) (60 * dp) : iconAt.x - width - (int) (8 * dp)));
     at.y = Math.max(0, Math.min(iconAt.y, m.heightPixels - (int) (380 * dp)));
-    windows.addView(menu, at);
+    menuBox = new ScrollView(this); // large text or a phone on its side: the menu can be taller than the screen
+    menuBox.addView(menu);
+    windows.addView(menuBox, at);
   }
   private void item(String label, final Runnable then) {
     TextView t = new TextView(this);
@@ -183,7 +204,7 @@ public class HelperService extends AccessibilityService {
     final LinearLayout was = menu;
     ui.postDelayed(new Runnable() { public void run() { if (menu == was) closeMenu(); } }, 250);
   }
-  private void closeMenu() { if (menu != null) windows.removeView(menu); menu = null; }
+  private void closeMenu() { if (menu != null) windows.removeView(menuBox); menu = null; menuBox = null; }
 
   /** Android lets only an app on screen read the clipboard, so a screen of ours opens for a moment. */
   private void copied(String what) {

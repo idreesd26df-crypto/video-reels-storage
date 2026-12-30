@@ -20,7 +20,7 @@ public class HelperCheck {
     check(!HelperAccess.ownPage("https://tiktok.com.example.net/x") && !HelperAccess.ownPage("https://nottiktok.com/x") && !HelperAccess.ownPage("https://a@example.com/tiktok.com"), "look-alike sites are never opened");
     check(!HelperAccess.ownPage("intent://www.tiktok.com/x") && !HelperAccess.ownPage("https://example.com/#https://www.tiktok.com/"), "nor app links or other sites");
     check(HelperAccess.fileName("a/b\\c:..mp4").equals("a b c.mp4") && HelperAccess.fileName("../..").equals("video.mp4"), "a safe file name: " + HelperAccess.fileName("a/b\\c:..mp4"));
-    check(HelperAccess.folder("made.up.kitchen").equals("@made.up.kitchen") && HelperAccess.folder("../x").isEmpty() && HelperAccess.folder("..").isEmpty(), "a safe folder");
+    check(HelperAccess.folder("made.up.kitchen").equals("@made.up.kitchen") && HelperAccess.folder("../x").equals("x") && HelperAccess.folder("made/up \u5c0f\u738b!").equals("made up \u5c0f\u738b") && HelperAccess.folder("..").isEmpty(), "a safe folder");
     System.out.println("ANDROID HELPER CHECKS PASSED");
   }
   static void check(boolean ok, String what) { if (!ok) throw new AssertionError("FAIL: " + what); System.out.println("PASS: " + what); }

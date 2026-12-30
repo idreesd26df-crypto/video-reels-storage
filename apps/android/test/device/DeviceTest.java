@@ -168,10 +168,10 @@ public class DeviceTest {
     MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
     View root = a.findViewById(android.R.id.content);
     find(root, EditText.class, null).setText("vlk_123");
-    find(root, Button.class, "Save settings").performClick();
+    find(root, Button.class, "Save key").performClick();
     assertTrue(text(root).contains("48 letters and digits"));
     find(root, EditText.class, null).setText(KEY);
-    find(root, Button.class, "Save settings").performClick();
+    find(root, Button.class, "Save key").performClick();
     until("whose key it is", () -> text(root).contains("Connected as Alex Demo"));
     Saver.saveWithOutcome(app, LINK, "android");
     MainActivity again = Robolectric.buildActivity(MainActivity.class).setup().get();
@@ -280,6 +280,19 @@ public class DeviceTest {
     assertEquals("a drag isn't a press", 1, over(h).size());
   }
 
+  @Test public void theIconKeepsItsSideWhenThePhoneIsTurned() throws Exception {
+    Saver.prefs(app).edit().putInt("iconX", 780 - 104).putInt("iconY", 1688 - 104).commit();
+    HelperService h = helper();
+    front(h, TIKTOK, "x");
+    press(h, "▶");
+    RuntimeEnvironment.setQualifiers("w844dp-h390dp-land-xhdpi");
+    h.onConfigurationChanged(h.getResources().getConfiguration());
+    assertEquals("the menu closes", 1, over(h).size());
+    WindowManager.LayoutParams at = (WindowManager.LayoutParams) over(h).get(0).getLayoutParams();
+    assertEquals(1688 - 104, at.x);
+    assertEquals(780 - 104, at.y);
+  }
+
   // ---------- 0.13.0: Download ----------
   static WebView web(GrabActivity a) { return find2(a.findViewById(android.R.id.content), WebView.class); }
   static <T extends View> T find2(View v, Class<T> type) {
@@ -294,6 +307,38 @@ public class DeviceTest {
     assertTrue(text(a.findViewById(android.R.id.content)).contains("YouTube doesn't give out its video files"));
     assertNull(web(a));
     assertNull(web(grab("https://example.com/video.mp4")));
+  }
+
+  @Test public void downloadSaysSoWhenOfflineAndTriesAgain() throws Exception {
+    GrabActivity a = grab(LINK);
+    WebView w = web(a);
+    android.webkit.WebResourceRequest page = (android.webkit.WebResourceRequest) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] { android.webkit.WebResourceRequest.class }, (p, m, x) -> m.getName().equals("isForMainFrame") ? (Object) true : null);
+    android.webkit.WebResourceError off = new OfflineError();
+    shadowOf(w).getWebViewClient().onReceivedError(w, page, off);
+    String said = text(a.findViewById(android.R.id.content));
+    assertTrue(said, said.contains("couldn't be reached") && said.contains("Try again"));
+    assertNull(web(a));
+  }
+  static class OfflineError extends android.webkit.WebResourceError {
+    @Override public int getErrorCode() { return android.webkit.WebViewClient.ERROR_HOST_LOOKUP; }
+    @Override public CharSequence getDescription() { return ""; }
+  }
+
+  @Test public void aShareWithoutAKeySaysWhatToDo() throws Exception {
+    Saver.prefs(app).edit().remove("key").commit();
+    ActivityController<ShareActivity> c = share(LINK);
+    until("the card says so", () -> card().contains("Save key needed"));
+    ((AlertDialog) ShadowDialog.getLatestDialog()).getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+    assertEquals(MainActivity.class.getName(), shadowOf(c.get()).getNextStartedActivity().getComponent().getClassName());
+  }
+
+  @Test public void theCopiedKeyIsPasted() throws Exception {
+    Saver.prefs(app).edit().remove("key").commit();
+    ((ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("", "My key: " + KEY + "\n"));
+    View root = Robolectric.buildActivity(MainActivity.class).setup().get().findViewById(android.R.id.content);
+    find(root, Button.class, "Paste").performClick();
+    until("whose key it is", () -> text(root).contains("Connected as Alex Demo"));
+    assertEquals(KEY, Saver.prefs(app).getString("key", ""));
   }
 
   @Test public void downloadOpensTheVideosOwnPageAndKeepsTheFile() throws Exception {

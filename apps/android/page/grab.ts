@@ -56,9 +56,9 @@ function grabOther(win: W, app: Bridge, token: string, wanted: number | null, v:
   const list: AnyFile[] = own ? own.files.map((f) => ({ ...f, kind: 'file' })) : found.main.filter((f) => isSiteFile(v.platform, f.url));
   const files = order(list, wanted).filter((f) => f.kind === 'file').slice(0, 4);
   if (!files.length) return 'none';
-  const who = pageCreator(doc, v), handle = who ? parseAccountLink(who.url)?.handle ?? '' : '', q = lines(files[0]!);
+  const who = pageCreator(doc, v), id = who ? parseAccountLink(who.url)?.handle ?? '' : '', handle = /^(\d{5,}|[\da-f]{24}|MS4w[\w-]+)$/.test(id) ? '' : id, q = lines(files[0]!);
   app.take(token, JSON.stringify(files.map((f) => ({ url: f.url, audio: f.audio ?? null }))),
-    fileName({ platform: v.platform, platform_id: v.platform_id, handle: /^[\w.-]{1,30}$/.test(handle) ? handle : undefined, caption: own?.title || found.title }, q ? `${q}p` : '') + '.mp4', handle, win.location.href);
+    fileName({ platform: v.platform, platform_id: v.platform_id, handle: /^[\w.-]{1,30}$/.test(handle) ? handle : undefined, caption: own?.title || found.title }, q ? `${q}p` : '') + '.mp4', handle || who?.name || '', win.location.href);
   return 'started';
 }
 /** Pinterest takes its data out of the page once shown: read the page's own address once more. */

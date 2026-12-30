@@ -25,10 +25,11 @@
         <data android:mimeType="text/plain" />
       </intent-filter>
     </activity>
-    <!-- "Download video" in the Share menu: opens the video's own page, in view, and takes the file that page lists -->
+    <!-- "Download video" in the Share menu: opens the video's own page, in view, and takes the file that page lists.
+         Each video gets its own screen: some apps would otherwise bring back the last one -->
     <activity android:name=".GrabActivity" android:exported="true" android:label="@string/download_label"
         android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
-        android:taskAffinity="" android:excludeFromRecents="true">
+        android:documentLaunchMode="always" android:taskAffinity="" android:excludeFromRecents="true">
       <intent-filter>
         <action android:name="android.intent.action.SEND" />
         <category android:name="android.intent.category.DEFAULT" />

@@ -11,7 +11,7 @@ public class CompetitorActivity extends Activity {
 
   @Override protected void onCreate(Bundle state) {
     super.onCreate(state);
-    if (state != null) return; // the first one is still at it
+    if (state != null) { finish(); return; } // the first one is still at it; this one would stay, unseen, over the other app
     String given = getIntent().getStringExtra(EXTRA_LINK);
     CharSequence shared = getIntent().getCharSequenceExtra(Intent.EXTRA_TEXT);
     final String text = given != null ? given : shared == null ? "" : shared.toString();
