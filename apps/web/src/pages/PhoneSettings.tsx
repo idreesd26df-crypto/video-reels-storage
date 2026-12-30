@@ -54,7 +54,7 @@ function SaveKeys() {
   return (
     <section className="card stack">
       <h2 className="row"><KeyRound aria-hidden /> Save keys</h2>
-      <p className="muted">iPhone Shortcuts and the Android app save with a personal key. A key can only save links to your libraries, nothing else, and you can cancel it here any time.</p>
+      <p className="muted">The Android app connects by itself: press Connect this phone in it. For iPhone Shortcuts, make a key here. A key can only save links to your libraries, nothing else, and you can cancel it here any time.</p>
       {fresh && (
         <div className="stack-sm key-box">
           <Notice kind="warning">Copy this key now. It won't be shown again.</Notice>

@@ -15,6 +15,16 @@
       </intent-filter>
       <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
     </activity>
+    <!-- Your library hands this phone its save key here ("Connect this phone"); taken only with the code this app just made -->
+    <activity android:name=".ConnectActivity" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"
+        android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity="">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="videolibrary" android:host="connect" />
+      </intent-filter>
+    </activity>
     <!-- Shows as "Video Library" in every app's Share menu; saves at once, then a small card offers "Add note" -->
     <activity android:name=".ShareActivity" android:exported="true" android:label="@string/share_label"
         android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
@@ -29,7 +39,7 @@
          Each video gets its own screen: some apps would otherwise bring back the last one -->
     <activity android:name=".GrabActivity" android:exported="true" android:label="@string/download_label"
         android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
-        android:documentLaunchMode="always" android:taskAffinity="" android:excludeFromRecents="true">
+        android:theme="@style/Panel" android:windowSoftInputMode="adjustResize" android:documentLaunchMode="always" android:taskAffinity="" android:excludeFromRecents="true">
       <intent-filter>
         <action android:name="android.intent.action.SEND" />
         <category android:name="android.intent.category.DEFAULT" />
@@ -59,6 +69,10 @@
     <!-- Sends saves kept on the phone once the network is back -->
     <service android:name=".RetryJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
     <service android:name=".SaveTileService" android:exported="true" android:label="@string/tile_label"
+        android:icon="@drawable/ic_tile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+    </service>
+    <service android:name=".IconTileService" android:exported="true" android:label="@string/icon_tile_label"
         android:icon="@drawable/ic_tile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
       <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
     </service>

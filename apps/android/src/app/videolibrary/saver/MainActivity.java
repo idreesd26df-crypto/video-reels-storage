@@ -23,16 +23,18 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-/** Settings screen: the save key from the web app (Settings, Save keys), and the last saves made on this phone. */
+/** The app's own screen: connecting it to your library, the last saves made on this phone, and the floating icon's settings. */
 public class MainActivity extends Activity {
   static final String LIBRARY_URL = "https://reels-video-library.pages.dev/";
+  private static final String NOT_CONNECTED = "Your library opens; press Connect there. Nothing to copy or type.";
   private LinearLayout recentBox;
   private int pad;
   private TextView accountLine;
-  private Button removeKey;
+  private Button connect, haveKey, disconnect;
+  private LinearLayout keyRow;
   private EditText keyField;
   private TextView statusLine;
-  private Button helperButton;
+  private Button helperButton, helperOff;
   private TextView helperLine;
 
   @Override protected void onCreate(Bundle state) {
@@ -61,22 +63,14 @@ public class MainActivity extends Activity {
         catch (Exception e) { Toast.makeText(MainActivity.this, "No browser found on this phone", Toast.LENGTH_SHORT).show(); }
       }
     });
-    // The save address comes from the library built into this app; only the save key is pasted
-    final EditText key = field("Save key (vlk_…)", prefs.getString("key", ""), true);
-    key.setId(R.id.key);
-    keyField = key;
-
-    // Whose library this key saves to, and how to use another account's key instead
+    // Whose library this phone saves to
     accountLine = words("");
     accountLine.setTextColor(getColor(R.color.text));
     accountLine.setTypeface(Typeface.DEFAULT_BOLD);
     box.addView(accountLine);
-
-    final TextView status = words("");
-    status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-    statusLine = status;
-    box.addView(status);
-    status.setText(!builtIn ? "This build has no library address." : Saver.configured(this) ? "Ready. Share a video to Video Library." : "To save here from this phone: in your library open Settings, Save keys, tap Make a key and copy it. Then tap Paste.");
+    statusLine = words("");
+    statusLine.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+    box.addView(statusLine);
 
     // No saved connection yet: fetch the built-in library's public connection once (background thread) and keep it on the phone
     if (builtIn && !Connection.saved(prefs)) {
@@ -87,71 +81,43 @@ public class MainActivity extends Activity {
         }
       }).start();
     }
-    final Button save = new Button(this);
-    save.setText("Save key");
-    save.setOnClickListener(new View.OnClickListener() {
+    KeyBox.lockOld(prefs);
+    connect = new Button(this);
+    connect.setText("Connect this phone");
+    connect.setOnClickListener(new View.OnClickListener() {
       public void onClick(View v) {
-        String a = Saver.address(prefs), k = key.getText().toString().trim();
-        if (!Saver.validAddress(a)) { status.setText("This build has no library address."); return; }
-        if (!Saver.validKey(k)) { status.setText("The save key starts with vlk_ followed by 48 letters and digits."); return; }
-        final String old = prefs.getString("key", "");
-        final String addr = a, newKey = k;
-        // Another account's key: saves still waiting would otherwise go out with it, into the wrong library
-        int waiting = Saver.outbox(MainActivity.this).size();
-        if (!old.isEmpty() && !old.equals(k) && waiting > 0) {
-          confirm("Use the new save key?", waiting + (waiting == 1 ? " save is" : " saves are") + " still waiting to send with the old key. "
-              + "They are removed so they don't go into the new key's library.", "Use new key", new Runnable() {
-            public void run() { Saver.removeKey(MainActivity.this); storeKey(prefs, addr, newKey); }
-          });
-          return;
-        }
-        if (!old.equals(k)) { prefs.edit().remove("recent").apply(); renderRecent(); }
-        storeKey(prefs, addr, newKey);
+        try { startActivity(ConnectActivity.start(MainActivity.this)); statusLine.setText("Press Connect in your library to finish."); }
+        catch (Exception e) { statusLine.setText("No browser found on this phone."); }
       }
     });
+    box.addView(connect, below());
+    box.addView(library, below());
+
+    // For a key made by hand in the web app
+    haveKey = new Button(this, null, android.R.attr.borderlessButtonStyle);
+    haveKey.setText("I have a save key");
+    box.addView(haveKey);
+    keyRow = new LinearLayout(this);
+    keyRow.setGravity(Gravity.CENTER_VERTICAL);
+    keyField = field("Save key (vlk_…)", "", true);
+    keyField.setId(R.id.key);
+    keyRow.addView(keyField, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
     Button paste = soft();
     paste.setText("Paste");
     paste.setContentDescription("Paste the save key");
-    paste.setOnClickListener(new View.OnClickListener() {
-      public void onClick(View v) {
-        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        ClipData clip = cm.getPrimaryClip();
-        CharSequence t = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("vlk_[0-9a-f]{48}(?![0-9a-f])").matcher(t == null ? "" : t);
-        if (!m.find()) { status.setText("No save key was copied. In your library open Settings, Save keys, tap Make a key and copy it."); return; }
-        key.setText(m.group());
-        save.performClick();
-      }
-    });
-    LinearLayout row = new LinearLayout(this);
-    row.setGravity(Gravity.CENTER_VERTICAL);
-    row.addView(key, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+    paste.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { pasteKey(); } });
     LinearLayout.LayoutParams beside = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
     beside.setMarginStart(pad / 2);
-    row.addView(paste, beside);
-    box.addView(row, below());
-    box.addView(save, below());
-    box.addView(library, below());
+    keyRow.addView(paste, beside);
+    keyRow.setVisibility(View.GONE);
+    box.addView(keyRow, below());
+    haveKey.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { haveKey.setVisibility(View.GONE); keyRow.setVisibility(View.VISIBLE); } });
 
-    removeKey = new Button(this, null, android.R.attr.borderlessButtonStyle);
-    removeKey.setText("Remove save key");
-    removeKey.setContentDescription("Remove save key, to use another account's key");
-    removeKey.setOnClickListener(new View.OnClickListener() {
-      public void onClick(View v) {
-        int waiting = Saver.outbox(MainActivity.this).size();
-        String more = waiting > 0 ? " " + waiting + (waiting == 1 ? " save still waiting to send is" : " saves still waiting to send are") + " removed too." : "";
-        confirm("Remove the save key?", "This phone stops saving to that account until you paste a key again. Recent saves are cleared." + more,
-            "Remove", new Runnable() {
-          public void run() {
-            Saver.removeKey(MainActivity.this);
-            keyField.setText("");
-            statusLine.setText("Save key removed. Paste another account's key from its web app (Settings, Save keys) to save there.");
-            renderAccount(); renderRecent();
-          }
-        });
-      }
-    });
-    box.addView(removeKey);
+    disconnect = new Button(this, null, android.R.attr.borderlessButtonStyle);
+    disconnect.setText("Disconnect");
+    disconnect.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { askDisconnect(); } });
+    box.addView(disconnect);
+    statusLine.setText(!builtIn ? "This build has no library address." : Saver.configured(this) ? "Ready. Share a video to Video Library." : NOT_CONNECTED);
     renderAccount();
 
     // The last saves from this phone, with how each went
@@ -163,7 +129,7 @@ public class MainActivity extends Activity {
     box = card(page, "How to save a video");
     box.addView(words("In a video app tap Share, then pick one:\n\u2022 Video Library: saves it to your Inbox\n\u2022 Download video: puts the file in your gallery\n\u2022 Add to Competitors: adds its creator\n\n"
         + "Works with " + Sites.NAMES + ". Downloads don't work for YouTube and Snapchat: they don't give out their files here."));
-    TextView tile = words("Without the Share menu: pull down Quick Settings, tap the pencil and drag the \"Save link\" tile up. Then copy a video's link and tap the tile.");
+    TextView tile = words("Without the Share menu: pull down Quick Settings, tap the pencil and drag the \"Save link\" and \"Floating icon\" tiles up. For Save link, copy a video's link first, then tap the tile.");
     box.addView(tile, below());
 
     ScrollView scroll = new ScrollView(this);
@@ -178,8 +144,16 @@ public class MainActivity extends Activity {
     helperLine = words("");
     box.addView(helperLine);
     helperButton = new Button(this);
-    helperButton.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (HelperService.isOn(MainActivity.this)) openAccessibility(); else explainHelper(); } });
+    helperButton.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+      if (!HelperService.isOn(MainActivity.this)) { explainHelper(); return; }
+      prefs.edit().putBoolean("iconOff", !prefs.getBoolean("iconOff", false)).apply();
+      renderHelper();
+    } });
     box.addView(helperButton, below());
+    helperOff = new Button(this, null, android.R.attr.borderlessButtonStyle);
+    helperOff.setText("Turn off in phone settings");
+    helperOff.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openAccessibility(); } });
+    box.addView(helperOff);
     renderHelper();
 
     box = card(page, "Auto scroll");
@@ -277,11 +251,13 @@ public class MainActivity extends Activity {
   }
   private void renderHelper() {
     if (helperLine == null) return;
-    boolean on = HelperService.isOn(this);
-    helperLine.setText(on ? "On. Open TikTok, Instagram or another video app and tap the purple icon." : "A small icon over TikTok, Instagram and the other video apps: save, download, or let it scroll for you.");
-    helperButton.setText(on ? "Turn off" : "Turn on");
-    helperButton.setBackgroundResource(on ? R.drawable.button_soft : R.drawable.button);
-    helperButton.setTextColor(getColor(on ? R.color.on_soft : R.color.on_accent));
+    boolean on = HelperService.isOn(this), shown = on && !Saver.prefs(this).getBoolean("iconOff", false);
+    helperLine.setText(shown ? "On. Open TikTok, Instagram or another video app and tap the purple icon. Drag it anywhere, or down onto the ✕ to close it."
+        : on ? "Closed. Bring it back here, or with the \"Floating icon\" tile in Quick Settings." : "A small icon over TikTok, Instagram and the other video apps: save, download, or let it scroll for you.");
+    helperButton.setText(shown ? "Close the icon" : on ? "Show the icon" : "Turn on");
+    helperButton.setBackgroundResource(shown ? R.drawable.button_soft : R.drawable.button);
+    helperButton.setTextColor(getColor(shown ? R.color.on_soft : R.color.on_accent));
+    helperOff.setVisibility(on ? View.VISIBLE : View.GONE);
   }
   private void explainHelper() {
     confirm("Turn on the floating icon", "Android keeps this switch in its Accessibility settings, because the icon swipes to the next video for you.\n\n"
@@ -295,24 +271,77 @@ public class MainActivity extends Activity {
     catch (Exception e) { Toast.makeText(this, "Open the phone's Settings, then Accessibility", Toast.LENGTH_LONG).show(); }
   }
 
-  /** Saves the key, then asks the library whose it is (shown as "Connected as …"). */
-  private void storeKey(SharedPreferences prefs, String address, String key) {
-    prefs.edit().putString("address", address).putString("key", key).apply();
-    statusLine.setText("Saved. Share a video to Video Library, or use the Save link tile.");
-    Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show();
+  private void pasteKey() {
+    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+    ClipData clip = cm.getPrimaryClip();
+    CharSequence t = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+    java.util.regex.Matcher m = java.util.regex.Pattern.compile("vlk_[0-9a-f]{48}(?![0-9a-f])").matcher(keyField.length() > 0 ? keyField.getText() : t == null ? "" : t);
+    if (!m.find()) { statusLine.setText("No save key was copied. In your library open Settings, Save keys, tap Make a key and copy it."); return; }
+    if (keyField.length() == 0 && android.os.Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip(); // no other app reads it there
+    useKey(m.group(), false);
+  }
+
+  /** Takes a new key, handed over by Connect or pasted. */
+  private void useKey(final String key, final boolean byConnect) {
+    final SharedPreferences prefs = Saver.prefs(this);
+    if (!Saver.validAddress(Saver.address(prefs))) { statusLine.setText("This build has no library address."); return; }
+    String old = KeyBox.get(prefs);
+    // Another account's key: saves still waiting would otherwise go out with it, into the wrong library
+    int waiting = Saver.outbox(this).size();
+    if (!old.isEmpty() && !old.equals(key) && waiting > 0) {
+      confirm("Use the new connection?", waiting + (waiting == 1 ? " save is" : " saves are") + " still waiting to send with the old one. "
+          + "They are removed so they don't go into the other library.", "Use the new one", new Runnable() { public void run() { storeKey(key, byConnect); } });
+      return;
+    }
+    storeKey(key, byConnect);
+  }
+
+  /** Keeps the key, then asks the library whose it is (shown as "Connected as …"). */
+  private void storeKey(String key, boolean byConnect) {
+    SharedPreferences prefs = Saver.prefs(this);
+    if (!key.equals(KeyBox.get(prefs))) Saver.removeKey(this);
+    KeyBox.set(prefs, key);
+    prefs.edit().putBoolean("byConnect", byConnect).apply();
+    keyField.setText("");
+    statusLine.setText("Ready. Share a video to Video Library.");
+    Toast.makeText(this, "Connected", Toast.LENGTH_SHORT).show();
     renderAccount();
+    renderRecent();
     checkAccount();
   }
 
-  /** "Connected as …" (known from the last check) and the Remove button, once a key is saved. */
+  private void askDisconnect() {
+    final SharedPreferences prefs = Saver.prefs(this);
+    final boolean own = prefs.getBoolean("byConnect", false);
+    int waiting = Saver.outbox(this).size();
+    String more = waiting > 0 ? " " + waiting + (waiting == 1 ? " save still waiting to send is" : " saves still waiting to send are") + " removed too." : "";
+    confirm("Disconnect this phone?", "It stops saving to your library until you connect it again. Videos already saved stay there; the list of recent saves here is cleared." + more, "Disconnect", new Runnable() {
+      public void run() {
+        final String address = Saver.address(prefs), key = KeyBox.get(prefs);
+        Saver.removeKey(MainActivity.this);
+        statusLine.setText(own ? "Disconnected." : "Disconnected. To stop this key everywhere, cancel it in your library: Settings, Save keys.");
+        renderAccount(); renderRecent();
+        if (own) new Thread(new Runnable() {
+          public void run() {
+            if (!Saver.cancelKey(address, key)) runOnUiThread(new Runnable() { public void run() { statusLine.setText("Disconnected here. The library couldn't be reached: cancel \"Android phone\" there too, in Settings, Save keys."); } });
+          }
+        }).start();
+      }
+    });
+  }
+
+  /** "Connected as …" (known from the last check) and Disconnect once connected; Connect before that. */
   private void renderAccount() {
     if (accountLine == null) return;
     SharedPreferences p = Saver.prefs(this);
-    boolean has = Saver.validKey(p.getString("key", ""));
+    boolean has = Saver.validKey(KeyBox.get(p));
     String who = Saver.account(p);
     accountLine.setVisibility(has ? View.VISIBLE : View.GONE);
-    accountLine.setText(who.isEmpty() ? "Save key added. Checking whose it is…" : who);
-    removeKey.setVisibility(has ? View.VISIBLE : View.GONE);
+    accountLine.setText(who.isEmpty() ? "Connected. Checking whose library it is…" : who);
+    disconnect.setVisibility(has ? View.VISIBLE : View.GONE);
+    connect.setVisibility(has ? View.GONE : View.VISIBLE);
+    if (has) keyRow.setVisibility(View.GONE);
+    haveKey.setVisibility(has || keyRow.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
   }
 
   /** Asks the library whose key this is (background thread), then shows it. Offline it keeps the last answer. */
@@ -325,8 +354,8 @@ public class MainActivity extends Activity {
         runOnUiThread(new Runnable() {
           public void run() {
             renderAccount();
-            if (r.status == 401) accountLine.setText("This save key no longer works (it was cancelled or mistyped). Make a new one in the web app, Settings, Save keys.");
-            else if (!r.sent() && Saver.account(Saver.prefs(self)).isEmpty()) accountLine.setText("Save key added. Couldn't check whose it is right now.");
+            if (r.status == 401) { accountLine.setText("This connection was cancelled in the library. Connect again."); connect.setVisibility(View.VISIBLE); }
+            else if (!r.sent() && Saver.account(Saver.prefs(self)).isEmpty()) accountLine.setText("Connected. Couldn't check whose library it is right now.");
           }
         });
       }
@@ -342,6 +371,7 @@ public class MainActivity extends Activity {
   /** Opening the app also sends any saves kept on the phone. */
   @Override protected void onResume() {
     super.onResume();
+    if (ConnectActivity.offered != null) { String key = ConnectActivity.offered; ConnectActivity.offered = null; useKey(key, true); }
     renderRecent();
     renderAccount();
     renderHelper();

@@ -167,11 +167,13 @@ public class DeviceTest {
     Saver.prefs(app).edit().remove("key").commit();
     MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
     View root = a.findViewById(android.R.id.content);
-    find(root, EditText.class, null).setText("vlk_123");
-    find(root, Button.class, "Save key").performClick();
-    assertTrue(text(root).contains("48 letters and digits"));
-    find(root, EditText.class, null).setText(KEY);
-    find(root, Button.class, "Save key").performClick();
+    shot(root, "android-start");
+    find(root, Button.class, "I have a save key").performClick();
+    ((EditText) root.findViewById(R.id.key)).setText("vlk_123");
+    find(root, Button.class, "Paste").performClick();
+    assertTrue(text(root).contains("No save key was copied"));
+    ((EditText) root.findViewById(R.id.key)).setText(KEY);
+    find(root, Button.class, "Paste").performClick();
     until("whose key it is", () -> text(root).contains("Connected as Alex Demo"));
     Saver.saveWithOutcome(app, LINK, "android");
     MainActivity again = Robolectric.buildActivity(MainActivity.class).setup().get();
@@ -218,11 +220,15 @@ public class DeviceTest {
     shot(over(h).get(1), "android-menu");
     front(h, "com.example.notes", "com.example.notes.MainActivity");
     assertEquals("all gone in another app", 0, over(h).size());
-    front(h, TIKTOK, "x"); press(h, "▶"); press(h, "Hide icon for now");
-    front(h, TIKTOK, "x");
-    assertEquals("hidden while you stay", 0, over(h).size());
+    front(h, TIKTOK, "x"); press(h, "▶"); press(h, "Close icon");
     front(h, "com.example.notes", "y"); front(h, TIKTOK, "x");
-    assertEquals("back when you come back", 1, over(h).size());
+    assertEquals("closed until you bring it back", 0, over(h).size());
+    Saver.prefs(app).edit().putBoolean("iconOff", false).commit(); // the app's button and the tile do this
+    seconds(0);
+    assertEquals("back at once", 1, over(h).size());
+    front(h, "com.example.notes", "y");
+    Saver.prefs(app).edit().putBoolean("iconOff", true).commit(); Saver.prefs(app).edit().putBoolean("iconOff", false).commit(); seconds(0);
+    assertEquals("but not over other apps", 0, over(h).size());
   }
 
   @Test public void autoScrollSwipesOnlyAfterStartAndStopsWhenYouLeave() throws Exception {
@@ -273,15 +279,68 @@ public class DeviceTest {
     HelperService h = helper();
     front(h, TIKTOK, "x");
     View icon = over(h).get(0);
-    touch(icon, MotionEvent.ACTION_DOWN, 10, 600); touch(icon, MotionEvent.ACTION_MOVE, 310, 900); touch(icon, MotionEvent.ACTION_UP, 310, 900);
+    touch(icon, MotionEvent.ACTION_DOWN, 10, 600); touch(icon, MotionEvent.ACTION_MOVE, 510, 900);
+    assertEquals("the ✕ shows while it is dragged", 2, over(h).size());
+    touch(icon, MotionEvent.ACTION_UP, 510, 900);
     WindowManager.LayoutParams at = (WindowManager.LayoutParams) icon.getLayoutParams();
-    assertEquals(300, at.x);
-    assertEquals(300, Saver.prefs(app).getInt("iconX", -1));
+    assertEquals("it goes to the nearer side", 780 - 96, at.x);
+    assertEquals(780 - 96, Saver.prefs(app).getInt("iconX", -1));
     assertEquals("a drag isn't a press", 1, over(h).size());
   }
 
+  @Test public void droppingTheIconOnTheCrossClosesIt() throws Exception {
+    HelperService h = helper();
+    front(h, TIKTOK, "x");
+    View icon = over(h).get(0);
+    WindowManager.LayoutParams at = (WindowManager.LayoutParams) icon.getLayoutParams();
+    float y = 1688 - 96 - 72 - at.y; // from the icon's middle to the cross's
+    touch(icon, MotionEvent.ACTION_DOWN, 0, 0); touch(icon, MotionEvent.ACTION_MOVE, 390 - 48, y); touch(icon, MotionEvent.ACTION_UP, 390 - 48, y);
+    seconds(0);
+    assertEquals(0, over(h).size());
+    assertTrue(Saver.prefs(app).getBoolean("iconOff", false));
+    View root = Robolectric.buildActivity(MainActivity.class).setup().get().findViewById(android.R.id.content);
+    assertNotNull(root);
+  }
+
+  // ---------- 0.19.0: Connect this phone ----------
+  MainActivity handOver(String code, String key) {
+    Robolectric.buildActivity(ConnectActivity.class, new Intent(Intent.ACTION_VIEW, Uri.parse("videolibrary://connect")).putExtra("code", code).putExtra("key", key)).setup();
+    return Robolectric.buildActivity(MainActivity.class).setup().get();
+  }
+  @Test public void connectTakesTheKeyOnlyWithItsOwnCodeAndOnce() throws Exception {
+    Saver.prefs(app).edit().remove("key").commit();
+    MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+    handOver(null, KEY); handOver("", KEY);
+    assertFalse("nobody pressed Connect", Saver.configured(app));
+    find(a.findViewById(android.R.id.content), Button.class, "Connect this phone").performClick();
+    String page = shadowOf(a).getNextStartedActivity().getDataString();
+    assertTrue(page, page.matches("https://reels-video-library\\.pages\\.dev/#/connect-phone/[0-9a-f]{32}"));
+    String code = page.substring(page.length() - 32);
+    handOver("0".repeat(32), KEY);
+    assertFalse("another code", Saver.configured(app));
+    handOver(code, "vlk_123");
+    assertFalse("not a key", Saver.configured(app));
+    View root = handOver(code, KEY).findViewById(android.R.id.content);
+    until("whose library it is", () -> text(root).contains("Connected as Alex Demo"));
+    assertEquals(KEY, KeyBox.get(Saver.prefs(app)));
+    handOver(code, "vlk_" + "f".repeat(48));
+    assertEquals("the code works once", KEY, KeyBox.get(Saver.prefs(app)));
+    // Disconnect cancels the key in the library too
+    find(root, Button.class, "Disconnect").performClick();
+    ((AlertDialog) ShadowDialog.getLatestDialog()).getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    until("the library is told", () -> !got.isEmpty() && got.get(got.size() - 1).optBoolean("disconnect"));
+    assertFalse(Saver.configured(app));
+  }
+  @Test public void anOldConnectCodeIsRefused() throws Exception {
+    Saver.prefs(app).edit().remove("key").commit();
+    String page = ConnectActivity.start(app).getDataString();
+    Saver.prefs(app).edit().putLong("connectAt", System.currentTimeMillis() - 16 * 60000L).commit();
+    handOver(page.substring(page.length() - 32), KEY);
+    assertFalse(Saver.configured(app));
+  }
+
   @Test public void theIconKeepsItsSideWhenThePhoneIsTurned() throws Exception {
-    Saver.prefs(app).edit().putInt("iconX", 780 - 104).putInt("iconY", 1688 - 104).commit();
+    Saver.prefs(app).edit().putInt("iconX", 780 - 96).putInt("iconY", 1688 - 96).commit();
     HelperService h = helper();
     front(h, TIKTOK, "x");
     press(h, "▶");
@@ -289,8 +348,8 @@ public class DeviceTest {
     h.onConfigurationChanged(h.getResources().getConfiguration());
     assertEquals("the menu closes", 1, over(h).size());
     WindowManager.LayoutParams at = (WindowManager.LayoutParams) over(h).get(0).getLayoutParams();
-    assertEquals(1688 - 104, at.x);
-    assertEquals(780 - 104, at.y);
+    assertEquals(1688 - 96, at.x);
+    assertEquals(780 - 96, at.y);
   }
 
   // ---------- 0.13.0: Download ----------
@@ -327,7 +386,7 @@ public class DeviceTest {
   @Test public void aShareWithoutAKeySaysWhatToDo() throws Exception {
     Saver.prefs(app).edit().remove("key").commit();
     ActivityController<ShareActivity> c = share(LINK);
-    until("the card says so", () -> card().contains("Save key needed"));
+    until("the card says so", () -> card().contains("Connect this phone first"));
     ((AlertDialog) ShadowDialog.getLatestDialog()).getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
     assertEquals(MainActivity.class.getName(), shadowOf(c.get()).getNextStartedActivity().getComponent().getClassName());
   }
@@ -336,6 +395,7 @@ public class DeviceTest {
     Saver.prefs(app).edit().remove("key").commit();
     ((ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("", "My key: " + KEY + "\n"));
     View root = Robolectric.buildActivity(MainActivity.class).setup().get().findViewById(android.R.id.content);
+    find(root, Button.class, "I have a save key").performClick();
     find(root, Button.class, "Paste").performClick();
     until("whose key it is", () -> text(root).contains("Connected as Alex Demo"));
     assertEquals(KEY, Saver.prefs(app).getString("key", ""));
@@ -424,7 +484,7 @@ public class DeviceTest {
   @Test public void theCopiedCreatorIsAdded() throws Exception {
     ((ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("", LINK));
     HelperService h = helper();
-    front(h, "com.ss.android.ugc.aweme", "x"); press(h, "▶"); press(h, "Add copied creator to Competitors");
+    front(h, "com.ss.android.ugc.aweme", "x"); press(h, "▶"); press(h, "Add copied creator");
     ActivityController<ClipboardActivity> c = Robolectric.buildActivity(ClipboardActivity.class, shadowOf(h).getNextStartedActivity()).setup();
     c.windowFocusChanged(true);
     assertEquals(CompetitorActivity.class.getName(), shadowOf(c.get()).getNextStartedActivity().getComponent().getClassName());

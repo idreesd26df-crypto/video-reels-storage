@@ -212,6 +212,8 @@ function CreatorCard({ a, points, edit, checking, top, insightOpen, libraryId, o
   const [which, setWhich] = useState<'top' | 'low'>('top');
   const cells = creatorCells(a);
   const hasStats = cells.some((c) => c.value != null);
+  // Never answered by Instagram's official API (it needs its own setup): the extension reads the profile's page instead
+  const viaPage = a.platform === 'instagram' && a.tracked && !a.last_checked_at && downloadable(a);
   const videos = a.videos[0]?.count ?? 0;
   const checkedAt = a.stats_checked_at ?? a.account_snapshots[0]?.taken_at ?? null;
   const src = sourceLabel(a.stats_source);
@@ -225,7 +227,7 @@ function CreatorCard({ a, points, edit, checking, top, insightOpen, libraryId, o
           <a className="ellipsis creator-name" href={`#/accounts/${a.id}`}><strong>{accountLabel(a)}</strong>
             {a.display_name && a.platform !== 'youtube' && !accountLabel({ ...a, display_name: null }).endsWith(' creator') && <span className="faint small"> @{a.handle}</span>}</a>
           <span className="faint small">
-            {a.tracked ? 'Tracked' : 'Not tracked'}{checkedAt ? ` · checked ${timeAgo(checkedAt)}` : a.tracked && checkable(a.platform) ? ' · waiting for the first check' : ''}{src ? ` · from ${src}` : ''}
+            {a.tracked ? 'Tracked' : 'Not tracked'}{checkedAt ? ` · checked ${timeAgo(checkedAt)}` : a.tracked && a.platform === 'youtube' ? ' · waiting for the first check' : ''}{src ? ` · from ${src}` : ''}
           </span>
           {oldNumbers(a) && <span className="small warning-text">These numbers may have changed since. Press Refresh.</span>}
         </div>
@@ -244,9 +246,9 @@ function CreatorCard({ a, points, edit, checking, top, insightOpen, libraryId, o
         </dl>
       ) : (
         <div className="creator-nostats">
-          <span className="small muted grow">{checking ? 'Reading the numbers…' : !hasNumbers(a.platform) ? `${PLATFORM_LABELS[a.platform]} numbers can’t be read here. Open the profile to see them.` : a.platform === 'tiktok' ? 'Open the profile, then press “Send stats to Competitors” in the extension.' : a.tracked ? 'No numbers yet.' : 'Track this creator to see their numbers and top videos.'}</span>
+          <span className="small muted grow">{checking ? 'Reading the numbers…' : !hasNumbers(a.platform) ? `${PLATFORM_LABELS[a.platform]} numbers can’t be read here. Open the profile to see them.` : a.platform === 'tiktok' ? 'Open the profile, then press “Send stats to Competitors” in the extension.' : viaPage ? 'No numbers yet. Get stats opens the profile and reads them with the extension.' : a.tracked ? 'No numbers yet.' : 'Track this creator to see their numbers and top videos.'}</span>
           {!checkable(a.platform) ? <a className="btn btn-secondary btn-sm" href={a.url} target="_blank" rel="noreferrer noopener"><ExternalLink /> Open profile</a>
-            : edit && <button className="btn btn-primary btn-sm" onClick={a.tracked ? onCheck : () => onPatch({ tracked: true })} disabled={checking}>{checking ? <span className="spinner" /> : <RefreshCw />} {a.tracked ? 'Get stats' : 'Track and get stats'}</button>}
+            : edit && <button className="btn btn-primary btn-sm" onClick={viaPage ? () => onJob('refresh') : a.tracked ? onCheck : () => onPatch({ tracked: true })} disabled={checking}>{checking ? <span className="spinner" /> : <RefreshCw />} {a.tracked ? 'Get stats' : 'Track and get stats'}</button>}
         </div>
       )}
       {hasStats && (gain(points, 'followers', 7) || gain(points, 'views', 7)) && <div className="row wrap"><Growth g={gain(points, 'followers', 7)} what={a.platform === 'youtube' ? 'subscribers' : 'followers'} /><Growth g={gain(points, 'views', 7)} what="views" /></div>}

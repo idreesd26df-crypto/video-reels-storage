@@ -4,6 +4,7 @@
 // Speed: the answer goes back as soon as the row is saved. Short links get 5 s in total to open; details, AI and
 // friends' push alerts run afterwards (EdgeRuntime.waitUntil), never before the answer.
 import { parseAccountLink, readLinkError, readSharedCreator, readSharedLinkDetailed } from '../_shared/links.ts';
+import { checkAccount } from '../_shared/check-account.ts';
 import { askCreator, creatorMessage } from '../_shared/creator-link.ts';
 import { Rest } from '../_shared/rest.ts';
 import { enrichVideo } from '../_shared/enrich-run.ts';
@@ -89,6 +90,15 @@ Deno.serve(async (req) => {
     }
   }
 
+  // 0.19.0: the Android app's "Disconnect": the key cancels itself, so a copy of it is worth nothing afterwards
+  if (body.disconnect === true) {
+    if (!uid) return reply({ error: 'Send your save key in the x-save-key header' }, 400, asText);
+    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(saveKey!.trim())))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    try { await service.update('save_keys', `key_hash=eq.${hash}`, { cancelled_at: new Date().toISOString() }); }
+    catch { return reply({ error: 'The library is slow to answer right now. Try again in a moment.', retry: true }, 503, asText); }
+    return reply({ message: 'Disconnected' }, 200, asText);
+  }
+
   const anonRest = auth ? new Rest(base, Deno.env.get('SUPABASE_ANON_KEY')!, auth, DB_TIMEOUT_MS) : null;
   const save = (p: unknown) => (uid ? service.rpc('save_link_core', { uid, p }) : anonRest!.rpc('save_link', { p }));
 
@@ -145,6 +155,12 @@ Deno.serve(async (req) => {
       const lib = typeof body.library_id === 'string' && UUID.test(body.library_id) ? body.library_id : null;
       const name = typeof body.creator_name === 'string' ? body.creator_name.replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 100) || null : null;
       const done: any = await service.rpc('track_account_core', { uid, p: { ...r.account, display_name: name, library_id: lib } });
+      // Its numbers now, as when it is added in the web app; it used to wait for the next daily run
+      if (done.status === 'added') {
+        const work = checkAccount(background, done.account_id, true).catch(() => undefined);
+        // @ts-ignore EdgeRuntime exists in Supabase's runtime
+        if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(work); else await work;
+      }
       return reply({ ...done, platform: r.account.platform, url: r.account.url, message: creatorMessage(done) }, 200, asText);
     } catch (e) {
       const err = e as { code?: string; message: string };

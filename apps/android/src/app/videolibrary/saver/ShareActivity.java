@@ -20,7 +20,7 @@ import android.widget.Toast;
  */
 public class ShareActivity extends Activity {
   /** How long the confirmation stays when nobody touches it. */
-  static final int AUTO_CLOSE_MS = 4500, REFUSED_CLOSE_MS = 10000;
+  static final int AUTO_CLOSE_MS = 4500, WAITING_CLOSE_MS = 10000;
   private final Handler ui = new Handler(Looper.getMainLooper());
   private AlertDialog card;
   private boolean touched;
@@ -66,9 +66,9 @@ public class ShareActivity extends Activity {
     card.setMessage(r.message);
     Button note = card.getButton(AlertDialog.BUTTON_NEUTRAL);
     if (!Saver.configured(this)) {
-      card.setTitle("Save key needed");
-      card.setMessage("To save to your library, paste your save key in the app once. Download works without it.");
-      note.setText("Add key");
+      card.setTitle("Connect this phone first");
+      card.setMessage("To save to your library, press Connect this phone in the app, once. Download works without it.");
+      note.setText("Connect");
       note.setEnabled(true);
       note.setOnClickListener(new android.view.View.OnClickListener() { public void onClick(android.view.View v) { startActivity(new Intent(ShareActivity.this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); close(); } });
       return;
@@ -76,7 +76,8 @@ public class ShareActivity extends Activity {
     note.setEnabled(r.inLibrary());
     if (!r.inLibrary()) note.setVisibility(android.view.View.GONE);
     note.setOnClickListener(new android.view.View.OnClickListener() { public void onClick(android.view.View v) { touched = true; askNote(shared); } });
-    ui.postDelayed(new Runnable() { public void run() { if (!touched) close(); } }, r.inLibrary() ? AUTO_CLOSE_MS : REFUSED_CLOSE_MS);
+    if (Recent.REFUSED.equals(r.status)) return; // you still choose: add the creator, or Done
+    ui.postDelayed(new Runnable() { public void run() { if (!touched) close(); } }, r.inLibrary() ? AUTO_CLOSE_MS : WAITING_CLOSE_MS);
   }
 
   /** A note box in the same card: Save sends it with the link, so the library puts it on the video. */

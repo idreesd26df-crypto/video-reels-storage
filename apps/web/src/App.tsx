@@ -4,6 +4,7 @@ import { savingLine } from '@vl/core';
 import { Bell, CalendarDays, Clapperboard, KanbanSquare, Settings as SettingsIcon, ShoppingBag, Users, Radar, Plus, Inbox, Activity, Upload, PlusCircle, Menu, Trophy, AlertCircle, Quote, CalendarRange, ClipboardCheck, LockKeyhole } from 'lucide-react';
 import { connectBuiltIn, googleEnabled, loadWebConfig, refreshBuiltIn, rememberInvite, sb, takeRememberedInvite } from './lib/client';
 import { go, parseHash, useRoute } from './lib/router';
+import { rememberConnect, takeRememberedConnect } from './lib/connect-phone';
 import { libraryForVideo } from './lib/current-library';
 import { SessionProvider, useSession } from './lib/session';
 import { DialogProvider, Empty, Field, GoogleMark, Logo, Notice, OfflineBanner, PageBoundary, Spinner, ToastProvider, useToast, Avatar } from './ui/kit';
@@ -43,6 +44,7 @@ const StudyPage = page(() => import('./pages/Study'), 'StudyPage');
 const ActivityPage = page(() => import('./pages/Activity'), 'ActivityPage');
 const ImportPage = page(() => import('./pages/Import'), 'ImportPage');
 const PhoneSetupPage = page(() => import('./pages/PhoneSetup'), 'PhoneSetupPage');
+const ConnectPhonePage = page(() => import('./pages/ConnectPhone'), 'ConnectPhonePage');
 const DigestPage = page(() => import('./pages/Digest'), 'DigestPage');
 const WorkPage = page(() => import('./pages/Work'), 'WorkPage');
 const WeekPage = page(() => import('./pages/Week'), 'WeekPage');
@@ -135,6 +137,7 @@ function Auth() {
     setError(''); setBusy(true);
     // Read the address now, not at first render: the invite link may have been opened after this page
     if (location.hash.startsWith('#/invite/')) rememberInvite(location.hash.split('/')[2] ?? null);
+    if (location.hash.startsWith('#/connect-phone/')) rememberConnect(location.hash.split('/')[2]);
     // select_account: Google shows its account list every time, so another Google account can be picked (it used to
     // sign the last one straight back in, which made switching accounts impossible)
     const { error } = await sb().auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${location.origin}${location.pathname}`, queryParams: { prompt: 'select_account' } } });
@@ -249,6 +252,9 @@ function Shell() {
   // An invite link opened before a Google sign-in
   useEffect(() => { const code = takeRememberedInvite(); if (code && route[0] !== 'invite') go(`invite/${code}`); }, []);
 
+  // "Connect this phone", opened before a Google sign-in
+  useEffect(() => { const code = takeRememberedConnect(); if (code) go(`connect-phone/${code}`); }, []);
+
   // Accept an invite link
   useEffect(() => {
     if (route[0] !== 'invite' || !route[1]) return;
@@ -315,6 +321,7 @@ function Shell() {
           page === 'activity' ? <ActivityPage key={library.id} /> :
           page === 'import' ? <ImportPage key={library.id} /> :
           page === 'phone-setup' ? <PhoneSetupPage /> :
+          page === 'connect-phone' ? <ConnectPhonePage key={route[1]} code={route[1]} /> :
           page === 'library' || page === 'video' ? <LibraryPage key={library.id} openVideo={page === 'video' ? route[1] : undefined} /> :
           page === 'accounts' ? (route[1] ? <CreatorPage key={`${library.id}-${route[1]}`} id={route[1]} /> : <AccountsPage key={library.id} />) :
           page === 'alerts' ? <AlertsPage key={library.id} /> :

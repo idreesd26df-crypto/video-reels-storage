@@ -34,7 +34,7 @@ import java.io.InputStream;
 import java.util.UUID;
 
 /**
- * Downloads one shared video. It opens the video's own page, in view, and takes the file that page
+ * Downloads one shared video, in a small panel at the bottom of the screen. It opens the video's own page, in view, and takes the file that page
  * lists (assets/grab.js, the extension's own code). If the site asks something first (a puzzle, a sign-in), you answer it
  * here yourself; the app never does. YouTube's page lists no file, so its links are turned down.
  */
@@ -53,10 +53,10 @@ public class GrabActivity extends Activity {
   private WebView web;
   private TextView line;
   private ProgressBar bar;
-  private Button open, again, close;
+  private Button open, again, close, size;
   private VideoFileOut out;
   private volatile boolean closed, taken;
-  private boolean started, ended, creator;
+  private boolean started, ended, creator, isTall;
   private int looks, refused;
 
   @Override protected void onCreate(Bundle state) {
@@ -64,16 +64,17 @@ public class GrabActivity extends Activity {
     int pad = (int) (16 * getResources().getDisplayMetrics().density);
     LinearLayout box = new LinearLayout(this);
     box.setOrientation(LinearLayout.VERTICAL);
+    box.setBackgroundResource(R.drawable.panel);
     creator = getIntent().getBooleanExtra(EXTRA_CREATOR, false);
     TextView title = new TextView(this);
     title.setText(creator ? "Add to Competitors" : "Download video");
-    title.setTextSize(22);
+    title.setTextSize(18);
     title.setTextColor(getColor(R.color.text));
     title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
     title.setPadding(pad, pad, pad, 0);
     box.addView(title);
     line = new TextView(this);
-    line.setTextSize(16);
+    line.setTextSize(15);
     line.setTextColor(getColor(R.color.quiet));
     line.setPadding(pad, pad / 2, pad, pad / 2);
     line.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -90,6 +91,11 @@ public class GrabActivity extends Activity {
     again.setVisibility(View.GONE);
     again.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { recreate(); } });
     buttons.addView(again);
+    size = new Button(this, null, android.R.attr.borderlessButtonStyle);
+    size.setText("Bigger");
+    size.setVisibility(View.GONE);
+    size.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { tall(!isTall); } });
+    buttons.addView(size);
     open = new Button(this, null, android.R.attr.borderlessButtonStyle);
     open.setText("Open video");
     open.setVisibility(View.GONE);
@@ -100,6 +106,9 @@ public class GrabActivity extends Activity {
     buttons.addView(close);
     box.addView(buttons);
     setContentView(box);
+    getWindow().setGravity(Gravity.BOTTOM);
+    getWindow().setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+    getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL); // the rest of the screen stays the video app's
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
     Intent i = getIntent();
@@ -153,9 +162,19 @@ public class GrabActivity extends Activity {
       }
       @Override public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse a) { if (r.isForMainFrame()) refused = a.getStatusCode(); }
     });
-    ((LinearLayout) line.getParent()).addView(web, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+    ((LinearLayout) line.getParent()).addView(web);
+    size.setVisibility(View.VISIBLE);
+    tall(false);
     web.loadUrl(link);
     ui.postDelayed(look, LOOK_MS);
+  }
+
+  /** The page in the panel: a small view of it, or most of the screen when the site asks you something. */
+  private void tall(boolean yes) {
+    isTall = yes;
+    if (web == null) return;
+    web.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (int) (getResources().getDisplayMetrics().heightPixels * (yes ? 0.6f : 0.2f))));
+    size.setText(yes ? "Smaller" : "Bigger");
   }
 
   /** The site's computer page ("Desktop site" in a browser): Instagram's phone page lists no file. The app adds its own name. */
@@ -171,6 +190,7 @@ public class GrabActivity extends Activity {
     public void run() {
       if (started || ended || closed) return;
       if (++looks > GIVE_UP) { failed("The site didn't show the video."); return; }
+      if (looks == SLOW) tall(true);
       if (looks == SLOW) line.setText("Still waiting for the video. If the site asks you something below (a puzzle or a sign-in), answer it; this then goes on by itself. If it says the video is gone, tap Cancel.");
       if (looks % REFUSED == 0 && refused >= 400) web.evaluateJavascript(BARE, new ValueCallback<String>() {
         public void onReceiveValue(String v) {
@@ -306,7 +326,7 @@ public class GrabActivity extends Activity {
               p.setPadding(pad, pad / 2, pad, pad);
               p.setContentDescription("Open video");
               p.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { open.performClick(); } });
-              ((LinearLayout) line.getParent()).addView(p, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+              ((LinearLayout) line.getParent()).addView(p, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (int) (getResources().getDisplayMetrics().heightPixels * 0.2f)));
             }
           });
         } catch (Exception e) { /* the words are enough */ }
@@ -333,6 +353,7 @@ public class GrabActivity extends Activity {
     ((LinearLayout) line.getParent()).removeView(web);
     web.destroy();
     web = null;
+    size.setVisibility(View.GONE);
   }
 
   private String asset() throws IOException {

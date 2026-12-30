@@ -104,8 +104,9 @@ begin
   order by (m.library_id is not distinct from lib) desc, (m.library_id is not distinct from pr.default_library_id) desc, (m.role = 'owner') desc, l.created_at limit 1;
   if lib is null then raise exception 'You can''t add competitors in your libraries' using errcode = 'VL403'; end if;
 
+  -- By address too: once read, a YouTube @name is kept under its channel id
   select * into ex from accounts where library_id = lib and platform = plat
-    and (lower(handle) = lower(h) or platform_account_id = nullif(p->>'platform_account_id', '')) order by tracked desc, updated_at desc limit 1;
+    and (lower(handle) = lower(h) or lower(url) = lower(link) or platform_account_id = nullif(p->>'platform_account_id', '')) order by tracked desc, updated_at desc limit 1;
   if ex.id is null then
     insert into accounts (library_id, platform, handle, url, platform_account_id, display_name, tracked)
     values (lib, plat, h, link, nullif(p->>'platform_account_id', ''), nm, true)

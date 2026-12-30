@@ -25,7 +25,7 @@ final class Saver {
 
   static boolean configured(Context c) {
     SharedPreferences p = prefs(c);
-    return validAddress(address(p)) && validKey(p.getString("key", ""));
+    return validAddress(address(p)) && validKey(KeyBox.get(p));
   }
 
   /** The save address: always the built-in library's quick-save function (an address saved by an older version is ignored). */
@@ -57,8 +57,8 @@ final class Saver {
 
   static Outcome saveWithOutcome(Context c, String text, String via) {
     SharedPreferences p = prefs(c);
-    String address = address(p), key = p.getString("key", "");
-    if (!validAddress(address) || !validKey(key)) return new Outcome(Recent.REFUSED, "Open Video Library Saver and paste your save key first.");
+    String address = address(p), key = KeyBox.get(p);
+    if (!validAddress(address) || !validKey(key)) return new Outcome(Recent.REFUSED, "Open Video Library Saver and press Connect this phone first.");
     if (text == null || text.trim().isEmpty()) return new Outcome(Recent.REFUSED, "Nothing to save. Copy or share a video link first.");
     // A web page, a product or plain text: say so now, instead of keeping it offline and refusing it later
     if (!hasVideoLink(text)) return new Outcome(Recent.REFUSED, NOT_A_VIDEO);
@@ -84,8 +84,8 @@ final class Saver {
    */
   static String addNote(Context c, String text, String note) {
     SharedPreferences p = prefs(c);
-    String address = address(p), key = p.getString("key", "");
-    if (!validAddress(address) || !validKey(key)) return "Open Video Library Saver and paste your save key first.";
+    String address = address(p), key = KeyBox.get(p);
+    if (!validAddress(address) || !validKey(key)) return "Open Video Library Saver and press Connect this phone first.";
     String n = note == null ? "" : note.trim();
     if (n.isEmpty()) return "Type a note first.";
     Outbox.Result r = send(address, key, text, "android", n, CONNECT_MS, READ_MS);
@@ -96,8 +96,8 @@ final class Saver {
   /** Puts the creator of a shared video or profile on the Competitors list; `creator` and `name` when the video's own page named them. Never kept for later. */
   static Outbox.Result addCompetitor(Context c, String text, String creator, String name) {
     SharedPreferences p = prefs(c);
-    String address = address(p), key = p.getString("key", "");
-    if (!validAddress(address) || !validKey(key)) return new Outbox.Result(400, "Open Video Library Saver and paste your save key first.");
+    String address = address(p), key = KeyBox.get(p);
+    if (!validAddress(address) || !validKey(key)) return new Outbox.Result(400, "Open Video Library Saver and press Connect this phone first.");
     if (!hasVideoLink(text)) return new Outbox.Result(400, "That isn't a video or profile link the library knows. Share a creator's video or profile.");
     try {
       JSONObject body = new JSONObject();
@@ -131,7 +131,7 @@ final class Saver {
   /** Sends the saves kept on the phone. Runs on a background thread. */
   static Outbox.Summary flushQueued(Context c) {
     SharedPreferences p = prefs(c);
-    final String address = address(p), key = p.getString("key", "");
+    final String address = address(p), key = KeyBox.get(p);
     Outbox box = outbox(c);
     final Recent recent = recent(c);
     if (!validAddress(address) || !validKey(key)) { Outbox.Summary s = new Outbox.Summary(); s.left = box.size(); return s; }
@@ -192,18 +192,21 @@ final class Saver {
   /** "Connected as …" for the key saved on this phone, remembered so the screen shows it without a connection. */
   static Outbox.Result checkKey(Context c) {
     SharedPreferences p = prefs(c);
-    String address = address(p), key = p.getString("key", "");
-    if (!validAddress(address) || !validKey(key)) return new Outbox.Result(400, "Paste your save key first.");
+    String address = address(p), key = KeyBox.get(p);
+    if (!validAddress(address) || !validKey(key)) return new Outbox.Result(400, "Connect this phone first.");
     Outbox.Result r = whoami(address, key, CONNECT_MS, READ_MS);
-    if (r.sent() && r.message.startsWith("Connected as")) p.edit().putString("account", r.message).putString("accountKey", key).apply();
-    else if (r.status == 401) p.edit().remove("account").remove("accountKey").apply();
+    if (r.sent() && r.message.startsWith("Connected as")) p.edit().putString("account", r.message).apply();
+    else if (r.status == 401) p.edit().remove("account").apply();
     return r;
   }
 
-  /** The remembered "Connected as …" line, only while it belongs to the key saved now. */
-  static String account(SharedPreferences p) {
-    String key = p.getString("key", "");
-    return !key.isEmpty() && key.equals(p.getString("accountKey", "")) ? p.getString("account", "") : "";
+  /** The remembered "Connected as …" line (KeyBox.set forgets it with the old key). */
+  static String account(SharedPreferences p) { return KeyBox.get(p).isEmpty() ? "" : p.getString("account", ""); }
+
+  /** Cancels a key made by "Connect this phone" in the library itself, so no copy of it works any more. Runs on a background thread. */
+  static boolean cancelKey(String address, String key) {
+    try { return postBody(address, key, new JSONObject().put("disconnect", true), CONNECT_MS, READ_MS).sent(); }
+    catch (Exception e) { return false; }
   }
 
   /**
@@ -211,7 +214,7 @@ final class Saver {
    * send with it and the recent list go too, so nothing of the old account is sent with the next key.
    */
   static void removeKey(Context c) {
-    prefs(c).edit().remove("key").remove("account").remove("accountKey").remove("outbox").remove("recent").apply();
+    prefs(c).edit().remove("key").remove("account").remove("byConnect").remove("outbox").remove("recent").apply();
   }
 
   /** POSTs a JSON body to the save address with the key, with time limits. status 0 = no answer (offline or timed out). */
