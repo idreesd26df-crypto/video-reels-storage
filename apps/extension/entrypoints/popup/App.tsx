@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Bookmark, Bell, Settings, Sparkles, ExternalLink, CheckCircle2, Flame, Check, Library as LibraryIcon, Link2, Clock, X, Search } from 'lucide-react';
-import { cutText, formatCount, providersFrom, savingLine, runBreakdown, type AiSettings, type Breakdown, type ReadResult, type TagKind } from '@vl/core';
+import { cutText, formatCount, PLATFORM_LABELS, providersFrom, savingLine, runBreakdown, type AiSettings, type Breakdown, type Platform, type ReadResult, type TagKind } from '@vl/core';
 import type { AlertItem, Folder, KnownVideo, Library, LinkOutcome, RecentItem, SaveOutcome, State, Tag } from '../../lib/messages';
 import { knownLabel } from '../../lib/menus';
 import { extractVideoLinks, type TabRead } from '../../lib/detect';
@@ -18,7 +18,7 @@ import { PageVideo } from './PageVideo';
 
 /** Same short counts as the web app (6.28B, 32.5M, 12.3K). */
 const fmt = (n: number | undefined) => formatCount(n);
-const platformLabel = (p: string, short?: boolean) => (p === 'youtube' ? (short ? 'Shorts' : 'YouTube') : p === 'tiktok' ? 'TikTok' : 'Reels');
+const platformLabel = (p: string, short?: boolean) => (p === 'youtube' ? (short ? 'Shorts' : 'YouTube') : p === 'instagram' ? 'Reels' : PLATFORM_LABELS[p as Platform] ?? p);
 const glyph = (p: string) => (p === 'youtube' ? '▶' : p === 'tiktok' ? '♪' : '◎');
 /** The web app's address: the one set in Settings, else the one built in. */
 const webBase = (state: State) => (state.webAppUrl ?? SOURCE.webAppUrl)?.replace(/\/$/, '');
@@ -319,7 +319,7 @@ function PasteBox({ libs, lib, libraryId, setLibraryId, onSaved }: { libs: Libra
         )}
       </div>
       <textarea className="textarea" rows={3} value={text} autoFocus onChange={(e) => { setText(e.target.value); setResults(null); }}
-        placeholder="YouTube, TikTok or Instagram links. One or many, any order." aria-label="Video links"
+        placeholder="Video links. One or many, any order." aria-label="Video links"
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit(e); }} />
       <div className="row-between">
         <span className="faint small">{n ? `${n} video link${n === 1 ? '' : 's'}${found.truncated ? ' (first 50)' : ''}` : text.trim() ? 'No video links found' : 'Ctrl+Enter saves'}</span>
@@ -337,7 +337,7 @@ function PasteBox({ libs, lib, libraryId, setLibraryId, onSaved }: { libs: Libra
           {sum.failed.length > 1 && <ul className="plain-list">{sum.failed.slice(0, 4).map((f) => <li key={f.url} className="ellipsis">{f.outcome.ok ? '' : f.outcome.error}</li>)}</ul>}
         </Notice>
       )}
-      {sum && results?.length === 0 && <Notice kind="error">No YouTube, TikTok or Instagram video links in that text.</Notice>}
+      {sum && results?.length === 0 && <Notice kind="error">No video links the library knows in that text.</Notice>}
     </form>
   );
 }

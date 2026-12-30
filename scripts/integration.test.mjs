@@ -109,7 +109,9 @@ test('daily tracking refreshes a tracked channel and raises an outlier alert (lo
   assert.ifError(up.error);
   const bad = await fetch(`${URL_}/functions/v1/track-accounts`, { method: 'POST', headers: { Authorization: `Bearer ${ANON}`, 'x-cron-secret': 'wrong' } });
   assert.equal(bad.status, 403, 'wrong secret is refused');
-  const r = await fetch(`${URL_}/functions/v1/track-accounts`, { method: 'POST', headers: { Authorization: `Bearer ${ANON}`, 'x-cron-secret': 'test-cron-secret-not-real-0001' } });
+  const run = () => fetch(`${URL_}/functions/v1/track-accounts`, { method: 'POST', headers: { Authorization: `Bearer ${ANON}`, 'x-cron-secret': 'test-cron-secret-not-real-0001' } });
+  await (await run()).json(); // the first read of a creator only learns what is usual (0.9.1); the next one can alert
+  const r = await run();
   const report = await r.json();
   assert.equal(r.status, 200, JSON.stringify(report));
   assert.ok(report.channels >= 1, JSON.stringify(report));

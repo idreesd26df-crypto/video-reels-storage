@@ -1,4 +1,4 @@
-import type { AiSettings, Breakdown, CreatorProfile, ProductSource, ProfileSnapshot, ReadResult, TagKind } from '@vl/core';
+import type { AiSettings, Breakdown, CreatorProfile, Platform, ProductSource, ProfileSnapshot, ReadResult, TagKind } from '@vl/core';
 import type { BadgeMode } from './badge';
 import type { QuickPatch } from './quick-tag';
 import type { CoverSource } from './cover';
@@ -19,7 +19,7 @@ export interface SaveRequest {
 
 export interface AlertItem {
   id: string; ratio: number; created_at: string; library_id: string; libraryName: string;
-  video: { id: string; platform: 'youtube' | 'tiktok' | 'instagram'; format: 'long' | 'short'; url: string; title: string | null; caption: string | null; thumbnail_url: string | null; handle: string | null } | null;
+  video: { id: string; platform: Platform; format: 'long' | 'short'; url: string; title: string | null; caption: string | null; thumbnail_url: string | null; handle: string | null } | null;
 }
 
 export type Msg =
@@ -100,7 +100,7 @@ export type CreatorSendOutcome =
 
 /** A creator as the default library knows them (Competitors), for the Sort panel on YouTube channel pages and the popup. */
 export interface CreatorInfo {
-  platform: 'youtube' | 'tiktok' | 'instagram';
+  platform: Platform;
   handle: string;
   accountId: string | null;
   tracked: boolean;
@@ -155,10 +155,10 @@ export interface Prefs {
 }
 
 /** A creator profile link and whether the default library tracks it. */
-export interface AccountStatus { platform: 'youtube' | 'tiktok' | 'instagram'; handle: string; accountId: string | null; tracked: boolean; lastError: string | null }
+export interface AccountStatus { platform: Platform; handle: string; accountId: string | null; tracked: boolean; lastError: string | null }
 
 export type TrackOutcome =
-  | { ok: true; accountId: string; platform: 'youtube' | 'tiktok' | 'instagram'; handle: string; libraryName: string; note?: string }
+  | { ok: true; accountId: string; platform: Platform; handle: string; libraryName: string; note?: string }
   | { ok: false; error: string };
 
 export interface State {
@@ -195,7 +195,7 @@ export interface LinkOutcome { url: string; outcome: SaveOutcome }
 /** A recent save in the popup: waiting in this browser's outbox, refused, or in the library. */
 export interface RecentItem {
   key: string;
-  platform: 'youtube' | 'tiktok' | 'instagram';
+  platform: Platform;
   url: string;
   title: string | null;
   status: 'saved' | 'waiting' | 'failed';

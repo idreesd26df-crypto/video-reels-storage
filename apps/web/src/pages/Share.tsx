@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Copy, Link2, Trash2, ExternalLink, Eye } from 'lucide-react';
+import type { Platform } from '@vl/core';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
 import { formatCount, timeAgo, shownAsShort } from '../lib/model';
@@ -80,7 +81,7 @@ export function ShareFolder({ folder, editable, onClose }: { folder: { id: strin
   );
 }
 
-interface SharedVideo { platform: 'youtube' | 'tiktok' | 'instagram'; format: 'long' | 'short'; url: string; title: string | null; caption: string | null;
+interface SharedVideo { platform: Platform; format: 'long' | 'short'; url: string; title: string | null; caption: string | null;
   thumbnail_url: string | null; published_at: string | null; notes: string | null; hook: string | null; views: number | null; tags: string[] }
 
 /** What someone with a share link sees: no sign-in, read only. */

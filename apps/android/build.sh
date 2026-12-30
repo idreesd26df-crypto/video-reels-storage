@@ -8,8 +8,8 @@ OUT=${OUT:-$HERE/build}
 JAR=${ANDROID_JAR:?set ANDROID_JAR to an API 34 android.jar}
 AAPT2=${AAPT2:-$(command -v aapt2 || echo /usr/lib/android-sdk/build-tools/debian/aapt2)}
 KEYSTORE=${KEYSTORE:-$HERE/signing.keystore}
-VERSION=0.12.0
-VERSION_CODE=14
+VERSION=0.19.0
+VERSION_CODE=15
 # The built-in library (public values only; the public key is fetched at run time from CONFIG_URL)
 SUPABASE_URL=${SUPABASE_URL-https://uscxrjuwvhhoufkdkpnf.supabase.co}
 CONFIG_URL=${CONFIG_URL-https://video-library-config.idreesd26df.workers.dev/config}
@@ -26,7 +26,7 @@ final class BuildValues {
 }
 JAVA
 "$AAPT2" compile --dir "$HERE/res" -o "$OUT/res.zip"
-"$AAPT2" link -o "$OUT/base.apk" -I "$JAR" --manifest "$HERE/AndroidManifest.xml" --java "$OUT/gen" \
+"$AAPT2" link -o "$OUT/base.apk" -I "$JAR" -A "$HERE/assets" --manifest "$HERE/AndroidManifest.xml" --java "$OUT/gen" \
   --min-sdk-version 26 --target-sdk-version 34 --version-code "$VERSION_CODE" --version-name "$VERSION" "$OUT/res.zip"
 # The generated BuildValues replaces the empty checked-in one
 javac -encoding UTF-8 -nowarn --release 8 -Xlint:-options -cp "$JAR" -d "$OUT/classes" $(find "$HERE/src" "$OUT/gen" -name '*.java' ! -path "$HERE/src/*/BuildValues.java")

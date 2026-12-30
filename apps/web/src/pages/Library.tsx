@@ -3,7 +3,7 @@ import { Search, Flame, FolderPlus, Puzzle, GraduationCap, ExternalLink, Copy, A
 import { dropFilter, keepFilter, readFilters, sameFilters } from '../lib/saved-filters';
 import { sb } from '../lib/client';
 import { useLive, must } from '../lib/data';
-import { engagementRate, percent } from '@vl/core';
+import { engagementRate, hasNumbers, percent, PLATFORM_LABELS, PLATFORMS } from '@vl/core';
 import { accountLabel, applyFilters, bestStats, emptyFilters, formatCount, hookOf, LIBRARY_SELECT, LIBRARY_SORTS, moveCursor, outlier, sortValueOf, tagKey, type Filters, type VideoRow, shownAsShort, videoTitle, timeAgo } from '../lib/model';
 import { canEdit, useSession } from '../lib/session';
 import { goBack, go } from '../lib/router';
@@ -225,6 +225,7 @@ export function LibraryPage({ openVideo }: { openVideo?: string }) {
         </div>
         <select className="select w-auto" value={filters.platform} onChange={(e) => set('platform', e.target.value as Filters['platform'])} aria-label="Platform">
           <option value="">All platforms</option><option value="youtube">YouTube</option><option value="shorts">YouTube Shorts</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option>
+          {PLATFORMS.filter((p) => !hasNumbers(p)).map((p) => <option key={p} value={p}>{PLATFORM_LABELS[p]}</option>)}
         </select>
         <select className="select w-auto" value={filters.format} onChange={(e) => set('format', e.target.value as Filters['format'])} aria-label="Format">
           <option value="">Short and long</option><option value="short">Short</option><option value="long">Long</option>

@@ -64,7 +64,7 @@ Deno.serve(async (req) => {
   const code = text.match(/^\/(?:start|link)\s+([A-Fa-f0-9]{10})\b/);
   if (code) {
     const name = await service.rpc('claim_telegram_link', { c: code[1], chat }).catch(() => null);
-    await send(name ? `Linked to ${name}. Send or share me any TikTok, Instagram or YouTube link and I'll save it to your Inbox.`
+    await send(name ? `Linked to ${name}. Send or share me any video link and I'll save it to your Inbox.`
       : 'That code didn\'t work. Codes last 10 minutes; make a new one in Settings, Telegram.');
     return ok();
   }
@@ -76,7 +76,7 @@ Deno.serve(async (req) => {
   }
   const found = await readSharedLink({ text });
   if (!found) {
-    await send('Send me a TikTok, Instagram or YouTube video link and I\'ll save it to your Inbox.');
+    await send('Send me a video link (TikTok, Instagram, YouTube, Douyin, RedNote and more) and I\'ll save it to your Inbox.');
     return ok();
   }
   let saved: any;

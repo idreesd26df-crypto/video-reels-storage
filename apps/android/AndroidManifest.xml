@@ -4,6 +4,8 @@
   <uses-permission android:name="android.permission.INTERNET" />
   <!-- RetryJob waits for the network: without this, Android 14 and newer stop the app when a save is kept for later -->
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <!-- Only Android 9 and older ask for this, to put a downloaded video in the gallery -->
+  <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
   <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:allowBackup="false"
       android:usesCleartextTraffic="false" android:theme="@style/AppTheme">
     <activity android:name=".MainActivity" android:exported="true" android:label="@string/app_name">
@@ -12,6 +14,16 @@
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
       <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+    </activity>
+    <!-- Your library hands this phone its save key here ("Connect this phone"); taken only with the code this app just made -->
+    <activity android:name=".ConnectActivity" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"
+        android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity="">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="videolibrary" android:host="connect" />
+      </intent-filter>
     </activity>
     <!-- Shows as "Video Library" in every app's Share menu; saves at once, then a small card offers "Add note" -->
     <activity android:name=".ShareActivity" android:exported="true" android:label="@string/share_label"
@@ -23,6 +35,33 @@
         <data android:mimeType="text/plain" />
       </intent-filter>
     </activity>
+    <!-- "Download video" in the Share menu: opens the video's own page, in view, and takes the file that page lists.
+         Each video gets its own screen: some apps would otherwise bring back the last one -->
+    <activity android:name=".GrabActivity" android:exported="true" android:label="@string/download_label"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
+        android:theme="@style/Panel" android:windowSoftInputMode="adjustResize" android:documentLaunchMode="always" android:taskAffinity="" android:excludeFromRecents="true">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="text/plain" />
+      </intent-filter>
+    </activity>
+    <!-- "Add to Competitors" in the Share menu: the creator of a shared video or profile -->
+    <activity android:name=".CompetitorActivity" android:exported="true" android:label="@string/competitor_label"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:taskAffinity="">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="text/plain" />
+      </intent-filter>
+    </activity>
+    <!-- The floating icon over TikTok, Instagram and the other video apps. Off until you switch it on in Accessibility settings -->
+    <service android:name=".HelperService" android:exported="true" android:label="@string/helper_label"
+        android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+      <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+      <meta-data android:name="android.accessibilityservice" android:resource="@xml/helper" />
+    </service>
     <!-- Reads the copied link (Android only lets the app on screen read it), saves it, closes -->
     <activity android:name=".ClipboardActivity" android:exported="true" android:label="@string/paste_label"
         android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" android:noHistory="true"
@@ -30,6 +69,10 @@
     <!-- Sends saves kept on the phone once the network is back -->
     <service android:name=".RetryJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
     <service android:name=".SaveTileService" android:exported="true" android:label="@string/tile_label"
+        android:icon="@drawable/ic_tile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+    </service>
+    <service android:name=".IconTileService" android:exported="true" android:label="@string/icon_tile_label"
         android:icon="@drawable/ic_tile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
       <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
     </service>

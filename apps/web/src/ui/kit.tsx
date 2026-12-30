@@ -1,11 +1,11 @@
 import { Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AlertCircle, CheckCircle2, Info, X, Bookmark, WifiOff } from 'lucide-react';
-import { friendlyError, type Platform } from '@vl/core';
+import { friendlyError, PLATFORM_LABELS, type Platform } from '@vl/core';
 import { initials } from '../lib/model';
 export function Logo() { return <span className="logo" aria-hidden><Bookmark /></span>; }
 
 export function PlatformBadge({ platform, short }: { platform: Platform; short?: boolean }) {
-  const label = platform === 'youtube' ? (short ? 'Shorts' : 'YouTube') : platform === 'tiktok' ? 'TikTok' : 'Reels';
+  const label = platform === 'youtube' ? (short ? 'Shorts' : 'YouTube') : platform === 'instagram' ? 'Reels' : PLATFORM_LABELS[platform];
   return <span className={`badge badge-${platform}`}>{label}</span>;
 }
 

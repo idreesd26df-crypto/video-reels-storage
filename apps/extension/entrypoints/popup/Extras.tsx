@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Search, Inbox, Radar, Check, ExternalLink } from 'lucide-react';
-import { orFallback, type CreatorStats } from '@vl/core';
+import { hasNumbers, orFallback, type CreatorStats } from '@vl/core';
 import type { AccountStatus, CreatorInfo, State, TrackOutcome } from '../../lib/messages';
 import { kpis, type PanelData } from '../../lib/creator-panel';
 import type { SearchHit } from '../../lib/search';
@@ -104,7 +104,7 @@ export function TrackCard({ url, tabId }: { url: string; tabId?: number }) {
   if (!p) return null;
   return (
     <>
-      <CreatorStatsCard url={url} tabId={tabId} platform={p.platform} handle={p.handle} />
+      {hasNumbers(p.platform) && <CreatorStatsCard url={url} tabId={tabId} platform={p.platform} handle={p.handle} />}
       <TrackSection p={p} url={url} status={status} busy={busy} setBusy={setBusy} result={result} setResult={setResult} />
     </>
   );

@@ -95,10 +95,10 @@ final class Recent {
 
   void clear() { synchronized (LOCK) { store.write("[]"); } }
 
-  /** Short words for the list: "Saved", "Already saved", "Waiting to send", "Refused". */
+  /** Short words for the list: "Saved", "Already saved", "Waiting to send", "Not saved". */
   static String label(String status) {
     if (WAITING.equals(status)) return "Waiting to send";
-    if (REFUSED.equals(status)) return "Refused";
+    if (REFUSED.equals(status)) return "Not saved";
     if (EXISTS.equals(status)) return "Already saved";
     return "Saved";
   }

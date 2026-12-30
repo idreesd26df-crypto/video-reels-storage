@@ -1,5 +1,5 @@
 // Library search for the popup, kept free of chrome.* and of the client so it can be tested.
-import { cutText, tidyHashtags } from '@vl/core';
+import { cutText, tidyHashtags, type Platform } from '@vl/core';
 
 /** At most this many results in the popup. */
 export const SEARCH_LIMIT = 20;
@@ -36,7 +36,7 @@ export function searchFilter(q: string, accountIds: string[] = [], videoIds: str
 }
 
 export interface SearchHit {
-  id: string; platform: 'youtube' | 'tiktok' | 'instagram'; format: 'long' | 'short'; url: string;
+  id: string; platform: Platform; format: 'long' | 'short'; url: string;
   title: string | null; thumbnail_url: string | null; creator: string | null; tags: string[]; inInbox: boolean; at: string;
 }
 

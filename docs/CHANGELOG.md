@@ -1,5 +1,27 @@
 # Video Library changelog
 
+## 0.19.0 (Android app, web app, extension, database, functions), December 2026
+
+- **Android app: a floating icon** over TikTok, Instagram, Douyin, RedNote and other video apps. Tap it to start auto scroll
+  (your own waiting times, stop after so many), save or download the copied link, or add its creator to Competitors. It uses
+  Android's accessibility service, only over those apps. Drag it anywhere; drop it on the ✕ to close it, and bring it back in
+  the app or with the "Floating icon" Quick Settings tile.
+- **Download on the phone**, from the Share menu or the icon: TikTok, Instagram, Douyin, RedNote, Facebook, X, Pinterest and
+  Kwai, into the gallery (Movies/Video Library). It opens the video's own page in a small panel and saves the file that page
+  lists. If the site shows a puzzle or sign-in page, you answer it yourself. Not YouTube or Snapchat; Weibo, Kuaishou,
+  Likee and Bilibili are not proven.
+- **Connect this phone**: one press in the app, one in your library; no key to find or copy. The app takes a key only with its
+  own one-time code (15 minutes), keeps it locked with Android Keystore, and Disconnect cancels it in the library. The key can
+  only add videos and competitors.
+- **Links of ten more apps** can be saved: Douyin, Kuaishou, RedNote, Bilibili, Weibo, Facebook, X, Pinterest, Snapchat and Likee.
+- **Add to Competitors from a phone** (Android and the iPhone Shortcut). YouTube and Instagram numbers are read at once
+  instead of at the next daily run; TikTok's come with the extension; the other sites' creators are listed without numbers.
+- **iPhone**: one Shortcut saves or adds a competitor, and AssistiveTouch can start it from any app. Apple lets no app put its
+  own icon over other apps or scroll them.
+- Competitors: an Instagram creator the official connection never read says so, and Get stats reads it with the extension.
+- Checked on a virtual Android 14 phone (auto scroll in the real TikTok app) and in Chrome with made-up data; not on a real
+  Android phone or an iPhone.
+
 ## 0.18.0 (extension), December 2026
 
 - **The extension runs in phone browsers** that take Chrome extensions: Vivaldi on Android, Orion on iPhone (beta). It fills in

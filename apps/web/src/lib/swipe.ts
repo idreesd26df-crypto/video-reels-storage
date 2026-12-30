@@ -1,3 +1,4 @@
+import { PLATFORM_LABELS } from '@vl/core';
 import { toCsv } from './csv';
 import { accountLabel, formatCount } from './model';
 import type { HookEntry, HookSource } from './hooks';
@@ -5,7 +6,7 @@ import type { HookEntry, HookSource } from './hooks';
 /** The group for hooks nobody has given a hook type yet. */
 export const UNTYPED = 'No hook type yet';
 const SOURCE: Record<HookSource, string> = { breakdown: 'AI breakdown', caption: 'Caption opening line', title: 'Video title' };
-const PLATFORM: Record<string, string> = { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram' };
+const PLATFORM: Record<string, string> = PLATFORM_LABELS;
 
 export interface SwipeGroup { type: string; hooks: HookEntry[] }
 

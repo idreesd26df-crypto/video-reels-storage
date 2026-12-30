@@ -130,7 +130,7 @@ try {
   check(await p0.evaluate(() => location.hash) === '#/invite/abcdef123456', 'an older invite link with a connection part is cleaned to just the invite code');
   await shot(p0, '01-sign-in-google');
   let googleUrl = '';
-  p0.on('request', (r) => { if (r.url().startsWith('https://accounts.google.com/')) googleUrl = r.url(); });
+  p0.on('request', (r) => { if (!googleUrl && r.url().startsWith('https://accounts.google.com/')) googleUrl = r.url(); });
   await p0.goto('http://127.0.0.1:5174/#/invite/abcdef123456');
   await p0.getByRole('button', { name: 'Continue with Google' }).click();
   for (let i = 0; i < 30 && !googleUrl; i++) await sleep(500);
@@ -152,6 +152,7 @@ try {
   }
   await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
   await page.getByLabel('Search').fill('garlic');
+  await page.locator('.vcard').nth(1).waitFor({ state: 'detached', timeout: 5000 }).catch(() => {}); // the list follows the typing a moment later
   check(await page.locator('.vcard').count() === 1, 'search narrows to 1');
   await page.getByLabel('Search').fill('');
   await page.getByLabel('Sort').selectOption('views');
@@ -161,6 +162,7 @@ try {
   check(await page.locator('.vcard').count() === 2, 'tag filter shows 2 comparison videos');
   await page.getByLabel('Tag', { exact: true }).selectOption('');
   await page.getByLabel('Show tracked posts').check();
+  await page.locator('.vcard').nth(13).waitFor({ timeout: 10000 }).catch(() => {}); // they are read from the library now
   check(await page.locator('.vcard').count() === 14, 'showing tracked posts adds the 6 tracked ones');
   await page.getByLabel('Show tracked posts').uncheck();
 
@@ -234,12 +236,14 @@ try {
   await page.getByLabel('Name', { exact: true }).fill('Silicone lid set');
   await page.getByLabel('Price', { exact: true }).fill('12');
   await page.getByLabel('Commission %').fill('10');
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByText('Silicone lid set').waitFor({ timeout: 5000 });
   check(await page.getByText('$1.20').count() >= 1, 'new product shows $1.20 earned per sale');
 
   // Members: invite link, friend joins
   await page.goto('http://127.0.0.1:5174/#/members');
+  await page.getByRole('button', { name: 'Invite someone' }).click();
+  await page.getByRole('radio', { name: 'Editor' }).check();
   await page.getByRole('button', { name: 'Create invite link' }).click();
   const link = await page.locator('.invite-list code').first().textContent();
   check(/#\/invite\/[0-9a-f]{24}$/.test(link ?? ''), 'invite link created');
@@ -258,8 +262,10 @@ try {
   await fpage.getByText('Brand new save from the owner').waitFor({ timeout: 15000 }).then(() => check(true, 'friend sees the owner’s new save live'), () => check(false, 'friend sees the owner’s new save live'));
   await page.reload();
   await page.getByText('Sam Demo').waitFor({ timeout: 10000 });
-  await page.getByLabel('Role for Sam Demo').selectOption('viewer');
-  await page.getByText('Role changed').waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Change what Sam Demo can open' }).click();
+  await page.getByRole('radio', { name: 'Viewer' }).check();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByText('Access changed').waitFor({ timeout: 5000 });
   await fpage.reload();
   await fpage.locator('.vcard').first().waitFor({ timeout: 15000 });
   await fpage.locator('.vcard-hit').first().click();

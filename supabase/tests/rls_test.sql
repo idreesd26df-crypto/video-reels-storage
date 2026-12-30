@@ -3,6 +3,9 @@
 grant usage on schema public to authenticated;
 grant all on all tables in schema public to authenticated;
 grant usage on all sequences in schema public to authenticated;
+-- Read before the next line opens every function to the made-up members
+create temp table closed190 as select not has_function_privilege('authenticated', 'track_account_core(uuid, jsonb)', 'execute')
+  and not has_function_privilege('authenticated', 'save_link_core(uuid, jsonb)', 'execute') as ok;
 grant execute on all functions in schema public to authenticated;
 
 insert into auth.users (id, email) values
@@ -786,6 +789,27 @@ set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
 select pg_temp.check(account_history('11111111-1111-1111-1111-1111111114a0', 90) = '{}'::jsonb, 'v0.14: an outsider sees no history');
 reset role;
 delete from libraries where id = '11111111-1111-1111-1111-1111111114a0';
+
+-- ---------- 0.19.0: more apps, and Competitors from a phone ----------
+insert into libraries (id, name, owner_id) values ('11111111-1111-1111-1111-1111111119a0', 'More apps', '00000000-0000-0000-0000-00000000000a') on conflict do nothing;
+insert into library_members (library_id, user_id, role) values ('11111111-1111-1111-1111-1111111119a0', '00000000-0000-0000-0000-00000000000a', 'owner') on conflict do nothing;
+select pg_temp.check((select bool_and(save_link_core('00000000-0000-0000-0000-00000000000a', jsonb_build_object('library_id', '11111111-1111-1111-1111-1111111119a0', 'platform', x, 'platform_id', repeat('Ab3_', 20), 'url', 'https://example.com/v'))->>'status' = 'saved')
+  from unnest(array['douyin','kuaishou','xiaohongshu','bilibili','weibo','facebook','x','pinterest','snapchat','likee']) x), 'v0.19: the ten new sites save');
+select pg_temp.check(track_account_core('00000000-0000-0000-0000-00000000000a', '{"library_id":"11111111-1111-1111-1111-1111111119a0","platform":"tiktok","handle":"made.up.kitchen","url":"https://www.tiktok.com/@made.up.kitchen"}')->>'status' = 'added'
+  and (select tracked from accounts where library_id = '11111111-1111-1111-1111-1111111119a0' and handle = 'made.up.kitchen'), 'v0.19: a creator is added to Competitors');
+select pg_temp.check(track_account_core('00000000-0000-0000-0000-00000000000a', '{"library_id":"11111111-1111-1111-1111-1111111119a0","platform":"tiktok","handle":"Made.Up.Kitchen","url":"https://www.tiktok.com/@made.up.kitchen"}')->>'status' = 'exists'
+  and (select count(*) from accounts where library_id = '11111111-1111-1111-1111-1111111119a0' and platform = 'tiktok') = 1, 'v0.19: twice is one creator, whatever the letters');
+insert into library_members (library_id, user_id, role, areas) values ('11111111-1111-1111-1111-1111111119a0', '00000000-0000-0000-0000-00000000000c', 'viewer', '{library+}') on conflict do nothing;
+create or replace function pg_temp.adds190() returns boolean language plpgsql as $$ begin
+  return track_account_core('00000000-0000-0000-0000-00000000000c', '{"library_id":"11111111-1111-1111-1111-1111111119a0","platform":"x","handle":"made_up","url":"https://x.com/made_up"}')->>'library_id' = '11111111-1111-1111-1111-1111111119a0';
+exception when others then return false; end $$;
+select pg_temp.check(not pg_temp.adds190(), 'v0.19: a team member without Competitors adds none here');
+update library_members set areas = '{competitors+}' where user_id = '00000000-0000-0000-0000-00000000000c' and library_id = '11111111-1111-1111-1111-1111111119a0';
+select pg_temp.check(pg_temp.adds190(), 'v0.19: with it, they do');
+update library_members set paused = true where user_id = '00000000-0000-0000-0000-00000000000c' and library_id = '11111111-1111-1111-1111-1111111119a0';
+select pg_temp.check(not pg_temp.adds190(), 'v0.19: nor while paused');
+select pg_temp.check((select ok from closed190), 'v0.19: only the server may save or add in a person''s name');
+delete from libraries where id = '11111111-1111-1111-1111-1111111119a0';
 
 select 'ALL ROLE TESTS PASSED' as result;
 

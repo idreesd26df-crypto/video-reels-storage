@@ -10,6 +10,7 @@ export * from './timing';
 export * from './products';
 export * from './page-products';
 export * from './errors';
+export { PLATFORM_LABELS } from '../../../supabase/functions/_shared/links';
 export { tidyTitle, tidyHashtags, cutText, stripTrailingTags } from '../../../supabase/functions/_shared/titles';
 export * from './account-label';
 export * from './creator-stats';

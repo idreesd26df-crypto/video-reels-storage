@@ -1,8 +1,10 @@
 import { z } from 'zod';
 
-export const PLATFORMS = ['youtube', 'tiktok', 'instagram'] as const;
+export const PLATFORMS = ['youtube', 'tiktok', 'instagram', 'douyin', 'kuaishou', 'xiaohongshu', 'bilibili', 'weibo', 'facebook', 'x', 'pinterest', 'snapchat', 'likee'] as const;
 export const TAG_KINDS = ['hook', 'format', 'product', 'custom'] as const;
 export type Platform = (typeof PLATFORMS)[number];
+/** The sites whose creator numbers can be read (by the official APIs, or by the extension on an open profile). */
+export const hasNumbers = (p: Platform): p is 'youtube' | 'tiktok' | 'instagram' => p === 'youtube' || p === 'tiktok' || p === 'instagram';
 export type TagKind = (typeof TAG_KINDS)[number];
 
 const count = z.number().int().nonnegative().optional();
@@ -18,7 +20,7 @@ export const SavePayloadSchema = z.object({
   library_id: z.string().uuid(),
   folder_id: z.string().uuid().optional(),
   platform: z.enum(PLATFORMS),
-  platform_id: z.string().min(1).max(64),
+  platform_id: z.string().min(1).max(100),
   format: z.enum(['long', 'short']),
   url: httpUrl,
   title: z.string().max(500).optional(),
